@@ -234,6 +234,70 @@ describe("HTML audio rejection recovery", () => {
     }
   });
 
+  it("fails closed on a stuck seek outside retained audio despite foreground and playing events", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    Object.defineProperties(element, {
+      paused: { configurable: true, value: false },
+      seeking: { configurable: true, value: true },
+      readyState: { configurable: true, value: 4 },
+    });
+    const source = {
+      updating: false,
+      buffered: { length: 1, start: () => 720.984, end: () => 732.36 },
+    } as unknown as SourceBuffer;
+    const sink = new WebAudioSink(element, source);
+    try {
+      const failure = vi.fn();
+      sink.onPlaybackFailure = failure;
+      element.currentTime = 679.368;
+      element.dispatchEvent(new Event("play"));
+      element.dispatchEvent(new Event("playing"));
+      expect(sink.isPlaybackStalled).toBe(true);
+      for (let second = 0; second < 7; second++) {
+        window.dispatchEvent(new Event("focus"));
+        vi.advanceTimersByTime(1000);
+      }
+      expect(failure).toHaveBeenCalledOnce();
+      expect(sink.isPlaying).toBe(false);
+      expect(element.currentTime).toBe(679.368);
+      const report = sink.getPlaybackDiagnostics() as {
+        events: Array<{ event: string }>;
+      };
+      expect(
+        report.events.some((e) => e.event === "seek-watchdog-timeout"),
+      ).toBe(true);
+    } finally {
+      sink.destroy();
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not clamp a completed seek into a different retained range", () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    const sink = new WebAudioSink(element, {
+      buffered: { length: 1, start: () => 20, end: () => 30 },
+    } as unknown as SourceBuffer);
+    try {
+      element.currentTime = 10;
+      element.dispatchEvent(new Event("seeked"));
+      expect(element.currentTime).toBe(10);
+      expect(sink.isPlaybackStalled).toBe(true);
+      element.currentTime = 40;
+      element.dispatchEvent(new Event("seeked"));
+      expect(element.currentTime).toBe(40);
+      expect(sink.isPlaybackStalled).toBe(true);
+    } finally {
+      sink.destroy();
+    }
+  });
+
   it("keeps normal advancing playback alive during long foreground listening", () => {
     vi.useFakeTimers();
     try {

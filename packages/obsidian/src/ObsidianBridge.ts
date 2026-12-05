@@ -623,7 +623,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       !sink.retryBufferedAt(begin + Math.min(0.05, (end - begin) / 2))
     ) {
       new Notice(
-        "Current sentence is no longer in the audio buffer. No new audio was purchased.",
+        "Current sentence is unavailable in the native buffer. No new audio was purchased. Use Resume saved article to rebuild playback from the saved position.",
       );
       return false;
     }

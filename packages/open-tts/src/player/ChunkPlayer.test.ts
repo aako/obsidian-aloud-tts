@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AudioTextChunk } from "./AudioTextChunk";
-import { getPositionAccordingToPlayback } from "./ChunkPlayer";
+import {
+  getPositionAccordingToPlayback,
+  seekChunkWithDeadline,
+} from "./ChunkPlayer";
 import { ActiveAudioText } from "./ActiveAudioText";
 import { AudioSink, DecodedAudioData } from "./AudioSink";
 import { CancellablePromise } from "./CancellablePromise";
@@ -75,6 +78,44 @@ function createActiveAudioText(chunks: AudioTextChunk[]): ActiveAudioText {
     onMultiTextChanged: () => undefined,
   };
 }
+
+describe("bounded native navigation", () => {
+  it("registers the seek listener before assigning the media time", async () => {
+    const sink = createAudioSink(1);
+    const native = new EventTarget();
+    let time = 1;
+    sink.waitForSeeking = () =>
+      CancellablePromise.fromEvent(native, "seeking").thenCancellable(
+        () => undefined,
+      );
+    Object.defineProperty(sink, "currentTime", {
+      get: () => time,
+      set: (value: number) => {
+        time = value;
+        native.dispatchEvent(new Event("seeking"));
+      },
+    });
+    await seekChunkWithDeadline(sink, 9);
+    expect(time).toBe(9);
+  });
+
+  it("releases the listener and returns when WebKit emits no event", async () => {
+    vi.useFakeTimers();
+    try {
+      const sink = createAudioSink(1);
+      const cancel = vi.fn();
+      sink.waitForSeeking = () =>
+        CancellablePromise.cancelFn(new Promise<void>(() => undefined), cancel);
+      const result = seekChunkWithDeadline(sink, 9);
+      await vi.advanceTimersByTimeAsync(500);
+      await result;
+      expect(sink.currentTime).toBe(9);
+      expect(cancel).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("getPositionAccordingToPlayback with seek target", () => {
   it("resolves correct chunk when seeking before evicted buffer via timeline metadata", () => {
