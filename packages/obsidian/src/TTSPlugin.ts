@@ -514,7 +514,7 @@ export default class TTSPlugin extends Plugin {
         hidden: document.hidden,
       });
       new Notice(
-        "Aloud audio stopped. Use Retry current sentence in the player menu; no new audio will be generated.",
+        "Aloud audio stopped. Try Retry current sentence (buffered only). If unavailable, use Resume saved article (cache-first; missing audio may require synthesis).",
       );
     };
     const speechifyJournal = new SpeechifySynthesisJournal(

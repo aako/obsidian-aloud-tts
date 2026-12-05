@@ -210,15 +210,21 @@ export class ChunkPlayer {
             this._chunkHasCurrentEpochTimeline(targetChunk) &&
             timelineStart != null
           ) {
-            // Seek directly to the chunk's monotonic timeline start.
-            this.system.audioSink.currentTime = timelineStart;
+            // Register before assigning currentTime: a native event can be
+            // synchronous, delayed, or absent for a no-op seek.
+            try {
+              await seekChunkWithDeadline(this.system.audioSink, timelineStart);
+            } catch {
+              // A rejected seek must not leave playback reporting success.
+              this.system.audioSink.pause();
+              toReset = { all: true };
+            }
           } else {
             toReset = { all: true };
             await this._clearAudio();
             continue;
           }
-          // wait for seeking event to fire, otherwise seek will fire next iteration
-          await this.system.audioSink.waitForSeeking();
+          if (this.isDestroyed) return;
         } else {
           toReset = { all: true };
           // hard immediate reset if the position is outside the bounds of the loaded audio
@@ -400,6 +406,22 @@ export class ChunkPlayer {
           ) !== init,
       ),
     ).thenCancellable(() => "settings-changed");
+  }
+}
+
+/** A navigation request must never strand the chunk controller on a native event. */
+export async function seekChunkWithDeadline(
+  sink: AudioSink,
+  seconds: number,
+): Promise<void> {
+  const seeking = sink.waitForSeeking();
+  const deadline = CancellablePromise.delay(500);
+  try {
+    sink.currentTime = seconds;
+    await CancellablePromise.race([seeking, deadline]);
+  } finally {
+    seeking.cancel();
+    deadline.cancel();
   }
 }
 

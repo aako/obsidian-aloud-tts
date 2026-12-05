@@ -17,9 +17,12 @@ export class WebAudioSink implements AudioSink {
   _isPlaying = false;
   private readonly onAppForeground = (): void => {
     this.recordPlaybackEvent("foreground");
-    this.lastObservedMediaTime = undefined;
-    this.lastMediaProgressAt = undefined;
+    // Visibility/focus/pageshow can arrive in bursts. Only a real background
+    // transition invalidates elapsed foreground time; repeated visible events
+    // must not keep extending the deadline of a frozen seek.
+    if (document.hidden) this.resetHealthClock();
     this.reconcileNativePlaybackState();
+    if (!document.hidden && this._isPlaying) this.checkPlaybackHealth();
   };
   onPlaybackFailure?: (error: unknown) => void;
   private _isPlaybackStalled = false;
@@ -27,6 +30,8 @@ export class WebAudioSink implements AudioSink {
   private playbackWatchdog?: ReturnType<typeof setInterval>;
   private lastObservedMediaTime: number | undefined;
   private lastMediaProgressAt: number | undefined;
+  private blockedSince: number | undefined;
+  private static readonly SEEK_STALL_MS = 5000;
   private static readonly FOREGROUND_STALL_MS = 18000;
   private static readonly BUFFER_UNDERRUN_MS = 35000;
   private readonly playbackHistory: Array<{
@@ -66,7 +71,7 @@ export class WebAudioSink implements AudioSink {
       state: {
         isPlaying: this._isPlaying,
         trackStatus: this._trackStatus,
-        stalled: this._isPlaybackStalled,
+        stalled: this.isPlaybackStalled,
         playPending: this.playPending,
         currentTime: Number.isFinite(this._audio.currentTime)
           ? this._audio.currentTime
@@ -83,6 +88,36 @@ export class WebAudioSink implements AudioSink {
     };
   }
 
+  private resetHealthClock(): void {
+    this.lastMediaProgressAt = undefined;
+    this.lastObservedMediaTime = undefined;
+    this.blockedSince = undefined;
+  }
+
+  /** A position outside retained ranges is not proof of completed playback. */
+  private hasInvalidNativePosition(): boolean {
+    try {
+      const time = this._audio.currentTime;
+      const ranges = this._sourceBuffer.buffered;
+      if (!Number.isFinite(time) || !ranges.length) return false;
+      // Tolerate small MP3 timestamp rounding differences at range boundaries.
+      for (let i = 0; i < ranges.length; i++) {
+        if (time >= ranges.start(i) - 0.25 && time <= ranges.end(i) + 0.25)
+          return false;
+      }
+      return true;
+    } catch {
+      // A detached SourceBuffer is handled by the native error/buffer path.
+      return false;
+    }
+  }
+
+  private stopUnconfirmedPlayback(event: string, message: string): void {
+    this.recordPlaybackEvent(event);
+    this.pause();
+    this.onPlaybackFailure?.(new Error(message));
+  }
+
   /** A frozen native clock with playable audio must never advance a bookmark. */
   private readonly checkPlaybackHealth = (): void => {
     if (!this._isPlaying) {
@@ -90,8 +125,7 @@ export class WebAudioSink implements AudioSink {
       this.playbackWatchdog = undefined;
     }
     if (document.hidden || !this._isPlaying) {
-      this.lastMediaProgressAt = undefined;
-      this.lastObservedMediaTime = undefined;
+      this.resetHealthClock();
       return;
     }
     if (this._audio.paused) {
@@ -101,6 +135,20 @@ export class WebAudioSink implements AudioSink {
     const now = Date.now();
     const time = this._audio.currentTime;
     if (!Number.isFinite(time)) return;
+    // A native seek can remain pending even after a "playing" event and
+    // readyState=4. Neither a jumping clock nor focus events prove progress.
+    const blocked = this._audio.seeking || this.hasInvalidNativePosition();
+    if (blocked && !this._sourceBuffer.updating) {
+      this.blockedSince ??= now;
+      if (now - this.blockedSince >= WebAudioSink.SEEK_STALL_MS) {
+        this.stopUnconfirmedPlayback(
+          "seek-watchdog-timeout",
+          "Aloud paused because the native seek or buffer position was stuck.",
+        );
+      }
+      return;
+    }
+    this.blockedSince = undefined;
     if (
       this.lastObservedMediaTime == null ||
       this.lastMediaProgressAt == null ||
@@ -124,10 +172,9 @@ export class WebAudioSink implements AudioSink {
       ? WebAudioSink.FOREGROUND_STALL_MS
       : WebAudioSink.BUFFER_UNDERRUN_MS;
     if (now - this.lastMediaProgressAt < limit) return;
-    this.recordPlaybackEvent("watchdog-timeout");
-    this.pause();
-    this.onPlaybackFailure?.(
-      new Error("Aloud stopped after a prolonged native audio stall."),
+    this.stopUnconfirmedPlayback(
+      "watchdog-timeout",
+      "Aloud stopped after a prolonged native audio stall.",
     );
   };
 
@@ -137,7 +184,11 @@ export class WebAudioSink implements AudioSink {
    * active so iOS may automatically resume when the buffer recovers.
    */
   get isPlaybackStalled(): boolean {
-    return this._isPlaybackStalled;
+    return (
+      this._isPlaybackStalled ||
+      this._audio.seeking ||
+      this.hasInvalidNativePosition()
+    );
   }
 
   private resetStall(): void {
@@ -325,6 +376,8 @@ export class WebAudioSink implements AudioSink {
       this._lastActivePlayPosition = position;
     }
     if (this._audio.paused) return "paused";
+    if (this._audio.seeking || this.hasInvalidNativePosition())
+      return "playing";
     if (duration && position >= duration - safeMargin) {
       return "complete";
     }
@@ -400,7 +453,7 @@ export class WebAudioSink implements AudioSink {
   private async _evictOldBufferData(): Promise<void> {
     try {
       const buffered = this._sourceBuffer.buffered;
-      if (buffered.length === 0) return;
+      if (buffered.length === 0 || this.isPlaybackStalled) return;
 
       const currentTime = this._audio.currentTime;
       const bufferStart = buffered.start(0);
@@ -521,8 +574,8 @@ export class WebAudioSink implements AudioSink {
 
   _onplay = (): void => {
     this.recordPlaybackEvent("play");
-    this.lastObservedMediaTime = undefined;
-    this.lastMediaProgressAt = undefined;
+    // Duplicate play events must not reset an active health deadline.
+    if (!this._isPlaying) this.resetHealthClock();
     if (!this.playbackWatchdog) {
       this.playbackWatchdog = setInterval(this.checkPlaybackHealth, 1000);
     }
@@ -535,8 +588,7 @@ export class WebAudioSink implements AudioSink {
     this.recordPlaybackEvent("pause");
     if (this.playbackWatchdog) clearInterval(this.playbackWatchdog);
     this.playbackWatchdog = undefined;
-    this.lastObservedMediaTime = undefined;
-    this.lastMediaProgressAt = undefined;
+    this.resetHealthClock();
     this.resetStall();
     ++this.playGeneration;
     this.playPending = false;
@@ -583,14 +635,13 @@ export class WebAudioSink implements AudioSink {
 
   _onseeked = (): void => {
     this.recordPlaybackEvent("seeked");
-    if (!this._sourceBuffer.buffered.length) {
-      this._audio.currentTime = 0;
-    } else if (
-      this.audioElement.currentTime > this._sourceBuffer.buffered.end(0)
-    ) {
-      this._audio.currentTime = this._sourceBuffer.buffered.end(0);
-    } else if (this._audio.currentTime < this._sourceBuffer.buffered.start(0)) {
-      this._audio.currentTime = this._sourceBuffer.buffered.start(0);
+    // Never convert a native seek into a second implicit seek. A target
+    // outside retained audio must be handled by the chunk controller or
+    // surfaced as a stall, not silently clamped to a different sentence.
+    if (this.hasInvalidNativePosition()) {
+      this.recordPlaybackEvent("seeked-outside-buffer");
+    } else if (!this._audio.seeking) {
+      this.blockedSince = undefined;
     }
     this._updateTrackStatus();
     this.loopCheckCompletion();
