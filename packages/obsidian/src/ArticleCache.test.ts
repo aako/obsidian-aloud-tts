@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
+import { buildTrack } from "open-tts";
 import { ArticleCache } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 
@@ -72,6 +73,89 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("automatically persists cached full articles but does not buy missing audio for an unmetered provider", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    const first = audio.chunks[0];
+    cached.set(first.text, {
+      data: new Uint8Array([255, 251, 144, 1]).buffer,
+      format: "mp3",
+    });
+    const job = await manager.prepare(opts);
+    await manager.start(job, false, () => true);
+    expect(call).not.toHaveBeenCalled();
+    expect(job.chunks[0].state).toBe("cached");
+    expect(job.state).toBe("paused");
+  });
+
+  it("starts automatic work once for a full saved note with enough runway, not for a selection", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const opts = {
+        text,
+        filename: "Article.md",
+        sourcePath: "Article.md",
+        start: 0,
+        end: text.length,
+      };
+      const audio = buildTrack(opts, "sentence");
+      const selected = buildTrack(
+        { ...opts, text: text.slice(1), start: 1 },
+        "sentence",
+      );
+      const sink = {
+        currentTime: 0,
+        bufferedAheadSeconds: 10,
+        isPlaybackStalled: false,
+      };
+      Object.assign(manager.system.settings, { playbackSpeed: 1 });
+      Object.assign(manager.system, { audioSink: sink });
+      Object.assign(manager.system.audioStore, {
+        activeText: { audio: selected, isPlaying: true, position: 0 },
+      });
+      const start = vi.spyOn(manager, "start").mockResolvedValue(undefined);
+      await manager.maybeCacheActiveArticle();
+      expect(start).not.toHaveBeenCalled();
+      Object.assign(manager.system.audioStore, {
+        activeText: { audio, isPlaying: true, position: 0 },
+      });
+      await manager.maybeCacheActiveArticle();
+      expect(start).not.toHaveBeenCalled();
+      sink.bufferedAheadSeconds = 65;
+      await manager.maybeCacheActiveArticle();
+      await manager.maybeCacheActiveArticle();
+      expect(start).toHaveBeenCalledOnce();
+      expect(manager.jobs).toHaveLength(1);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
+  it("does not start an obsolete automatic reading job", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    await manager.start(job, false, () => false);
+    expect(call).not.toHaveBeenCalled();
+    expect(job.state).toBe("paused");
+  });
+
   it("plans a complete article without calling the speech provider", async () => {
     const { manager, call } = fixture();
     managers.push(manager);

@@ -537,6 +537,7 @@ export default class TTSPlugin extends Plugin {
       chunkLoader: (system) => new ChunkLoader({ system }),
       config: () => ({
         backgroundLoaderIntervalMillis: 1000,
+        playbackBuffer: { listeningSeconds: 120, maxChunks: 64 },
       }),
     });
     this.articleCache = new ArticleCache(
@@ -582,6 +583,7 @@ export default class TTSPlugin extends Plugin {
       audio,
     );
     this.progress.start();
+    this.articleCache?.startAutomaticCaching();
     this.mediaSession = new AloudMediaSession(this.player, audio);
     this.mediaSession.start();
   }

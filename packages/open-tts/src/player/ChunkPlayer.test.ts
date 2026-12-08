@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AudioTextChunk } from "./AudioTextChunk";
 import {
   getPositionAccordingToPlayback,
+  hasPlaybackRunway,
   seekChunkWithDeadline,
 } from "./ChunkPlayer";
 import { ActiveAudioText } from "./ActiveAudioText";
@@ -78,6 +79,19 @@ function createActiveAudioText(chunks: AudioTextChunk[]): ActiveAudioText {
     onMultiTextChanged: () => undefined,
   };
 }
+
+describe("duration-based native runway", () => {
+  it("scales the target with playback rate and refuses missing native data", () => {
+    const sink = createAudioSink(10);
+    expect(hasPlaybackRunway(sink, 120, 1)).toBe(false);
+    const buffered = { ...sink, bufferedAheadSeconds: 150 };
+    expect(hasPlaybackRunway(buffered, 120, 1)).toBe(true);
+    expect(hasPlaybackRunway(buffered, 120, 1.5)).toBe(false);
+    expect(
+      hasPlaybackRunway({ ...sink, bufferedAheadSeconds: 180 }, 120, 1.5),
+    ).toBe(true);
+  });
+});
 
 describe("bounded native navigation", () => {
   it("registers the seek listener before assigning the media time", async () => {

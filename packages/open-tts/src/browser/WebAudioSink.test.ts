@@ -343,6 +343,38 @@ describe("HTML audio rejection recovery", () => {
     sink.destroy();
   });
 
+  it("reports contiguous native audio and bounded anonymous pipeline timings", () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    const source = {
+      updating: false,
+      buffered: {
+        length: 2,
+        start: (i: number) => (i === 0 ? 0 : 30),
+        end: (i: number) => (i === 0 ? 10 : 60),
+      },
+      remove: vi.fn(),
+    } as unknown as SourceBuffer;
+    const sink = new WebAudioSink(element, source);
+    element.currentTime = 7;
+    expect(sink.bufferedAheadSeconds).toBe(3);
+    element.currentTime = 20;
+    expect(sink.bufferedAheadSeconds).toBe(0);
+    for (let i = 0; i < 100; i++)
+      sink.recordPipelineTiming("cache-read", i, "hit");
+    const report = sink.getPlaybackDiagnostics() as {
+      pipeline: Array<{ elapsedMs: number; stage: string; outcome: string }>;
+    };
+    expect(report.pipeline).toHaveLength(80);
+    expect(report.pipeline[79]).toMatchObject({
+      stage: "cache-read",
+      elapsedMs: 99,
+      outcome: "hit",
+    });
+    sink.destroy();
+  });
+
   it("retains only sanitized media diagnostics and a bounded event history", () => {
     const element = document.createElement("audio");
     vi.spyOn(element, "pause").mockImplementation(() => undefined);

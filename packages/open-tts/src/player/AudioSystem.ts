@@ -8,6 +8,8 @@ import { ChunkLoader } from "./ChunkLoader";
 // Configuration options for the AudioSystem
 export interface AudioSystemConfig {
   backgroundLoaderIntervalMillis: number;
+  /** Optional bounded native playback runway; other clients retain eight chunks. */
+  playbackBuffer?: { listeningSeconds: number; maxChunks: number };
 }
 
 export interface AudioSystem {

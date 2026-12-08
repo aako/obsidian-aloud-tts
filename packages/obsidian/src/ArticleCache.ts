@@ -95,6 +95,89 @@ export class ArticleCache {
   private writes: Promise<void> = Promise.resolve();
   private loader: ChunkLoader;
   private requestController?: AbortController;
+  private automaticTimer?: ReturnType<typeof setInterval>;
+  private automaticChecking = false;
+  private automaticAttempt?: string;
+
+  startAutomaticCaching(): void {
+    if (this.automaticTimer !== undefined || this.stopped) return;
+    this.automaticTimer = setInterval(() => {
+      void this.maybeCacheActiveArticle().catch(() => {
+        // Playback remains independent; manual cache controls can show errors.
+      });
+    }, 3000);
+  }
+
+  private stopAutomaticCaching(): void {
+    if (this.automaticTimer !== undefined) clearInterval(this.automaticTimer);
+    this.automaticTimer = undefined;
+  }
+
+  /** One attempt per reading session/voice; never expand a selection into paid work. */
+  async maybeCacheActiveArticle(): Promise<void> {
+    if (this.stopped || this.busy || this.automaticChecking || document.hidden)
+      return;
+    const active = this.system.audioStore.activeText;
+    if (
+      !active?.isPlaying ||
+      active.position < 0 ||
+      !active.audio.sourcePath ||
+      active.audio.sourceStart !== 0
+    )
+      return;
+    const voice = this.voice();
+    const chunkType = this.system.settings.chunkType;
+    const attempt = JSON.stringify([active.audio.id, voice, chunkType]);
+    if (this.automaticAttempt === attempt) return;
+    const sink = this.system.audioSink;
+    // Do not compete with the immediate audible chunk. Short articles can
+    // already have their complete remaining timeline appended.
+    const last = active.audio.chunks[active.audio.chunks.length - 1];
+    const rate = Math.max(0.1, this.system.settings.playbackSpeed);
+    const ahead = sink.bufferedAheadSeconds ?? 0;
+    const hasTail =
+      last?.timelineEndSeconds != null &&
+      ahead > 0 &&
+      sink.currentTime + ahead >= last.timelineEndSeconds - 0.25;
+    if (sink.isPlaybackStalled || (ahead < 30 * rate && !hasTail)) return;
+    this.automaticAttempt = attempt;
+    this.automaticChecking = true;
+    const path = active.audio.sourcePath;
+    const current = (): boolean =>
+      !this.stopped &&
+      this.system.audioStore.activeText === active &&
+      active.position >= 0 &&
+      active.audio.sourcePath === path &&
+      this.voice() === voice &&
+      this.system.settings.chunkType === chunkType;
+    try {
+      const text = await this.readNote(path);
+      if (
+        !current() ||
+        this.busy ||
+        active.audio.sourceEnd !== text.length ||
+        active.audio.sourceFingerprint !== readingFingerprint(text)
+      )
+        return;
+      const job = await this.prepare({
+        filename: path,
+        sourcePath: path,
+        text,
+        start: 0,
+        end: text.length,
+      });
+      if (
+        !current() ||
+        this.busy ||
+        job.state === "complete" ||
+        job.state === "cancelled"
+      )
+        return;
+      await this.start(job, false, current);
+    } finally {
+      this.automaticChecking = false;
+    }
+  }
   get isBusy(): boolean {
     return this.busy;
   }
@@ -372,15 +455,28 @@ export class ArticleCache {
     };
   }
 
-  async start(job: ArticleJob, consent = false): Promise<void> {
+  async start(
+    job: ArticleJob,
+    consent = false,
+    automatic?: () => boolean,
+  ): Promise<void> {
     if (this.busy)
       throw new Error("Pause the running article job before starting another.");
     this.busy = true;
     const controller = new AbortController();
     this.requestController = controller;
+    let disposeAutomatic: (() => void) | undefined;
     try {
-      const estimate = await this.estimate(job);
-      if (estimate.exceedsBudget && !consent)
+      if (automatic) {
+        disposeAutomatic = mobx.reaction(automatic, (keepGoing) => {
+          if (!keepGoing) controller.abort();
+        });
+      }
+      // Automatic work uses only the live provider limits, never a budget override.
+      // Avoid a second whole-article cache scan competing with live playback.
+      const estimate = automatic ? undefined : await this.estimate(job);
+      if (automatic && !automatic()) return;
+      if (estimate?.exceedsBudget && !consent)
         throw new Error(
           "This job exceeds the local monthly budget. Explicit approval is required.",
         );
@@ -400,23 +496,58 @@ export class ArticleCache {
         : google
           ? this.system.settings.googleChirpMonthlyBudget
           : this.system.settings.azureMonthlyBudget;
-      const limit = consent
-        ? Math.max(budget, gate.used + estimate.additionalCharacters)
-        : budget;
+      const limit =
+        consent && estimate
+          ? Math.max(budget, gate.used + estimate.additionalCharacters)
+          : budget;
+      const metered =
+        google || speechify || this.system.settings.modelProvider === "azure";
+      if (automatic && !automatic()) return;
+      const stillRunning = (): boolean =>
+        !this.stopped &&
+        !controller.signal.aborted &&
+        ["running", "waiting"].includes(job.state) &&
+        (!automatic || automatic());
       mobx.runInAction(() => {
         job.state = "running";
-        job.message = "Generating missing chunks.";
+        job.message = automatic
+          ? "Automatically caching the full article within the configured budget."
+          : "Generating missing chunks.";
       });
       await this.save(job);
       for (const [index, chunk] of chunks.entries()) {
-        if (this.stopped || !["running", "waiting"].includes(job.state)) break;
+        if (!stillRunning()) break;
         await this.options(job);
+        if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
             chunk.text,
             options,
             "mp3",
           );
+          if (!stillRunning()) break;
+          if (automatic && !cached) {
+            // Providers without a local ledger require an explicit Render All
+            // action for additional paid work. Never override a tracked budget.
+            const count = google
+              ? googleChirpCharacters(chunk.text)
+              : speechify
+                ? speechifyCharacters(chunk.text)
+                : azureCharacters(chunk.text);
+            const currentBudget = speechify
+              ? this.system.settings.speechifyMonthlyBudget
+              : google
+                ? this.system.settings.googleChirpMonthlyBudget
+                : this.system.settings.azureMonthlyBudget;
+            if (!metered || gate.used + count > currentBudget) {
+              mobx.runInAction(() => {
+                job.state = "paused";
+                job.message =
+                  "Automatic caching stopped at the provider budget or unmetered provider boundary. Cached audio is retained; use Render All explicitly for missing audio.";
+              });
+              break;
+            }
+          }
           const audio =
             cached ??
             (await this.loader.load(chunk.text, options, {
@@ -430,7 +561,7 @@ export class ArticleCache {
                 .join(""),
               request: {
                 priority: "background",
-                budgetLimit: limit,
+                budgetLimit: automatic ? undefined : limit,
                 signal: controller.signal,
                 onWait: () => {
                   mobx.runInAction(() => {
@@ -470,6 +601,15 @@ export class ArticleCache {
         }
         await this.save(job);
       }
+      if (
+        automatic &&
+        !automatic() &&
+        ["running", "waiting"].includes(job.state)
+      )
+        mobx.runInAction(() => {
+          job.state = "paused";
+          job.message = "Reading session changed. Completed audio is retained.";
+        });
       if (job.chunks.every((chunk) => chunk.state === "cached"))
         mobx.runInAction(() => {
           job.state = "complete";
@@ -485,6 +625,7 @@ export class ArticleCache {
       await this.save(job);
       throw error;
     } finally {
+      disposeAutomatic?.();
       this.busy = false;
       if (this.requestController === controller)
         this.requestController = undefined;
@@ -539,6 +680,7 @@ export class ArticleCache {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopAutomaticCaching();
     this.requestController?.abort();
     this.loader.destroy();
     await this.writes;
@@ -546,6 +688,7 @@ export class ArticleCache {
 
   destroy(): void {
     this.stopped = true;
+    this.stopAutomaticCaching();
     this.requestController?.abort();
     this.loader.destroy();
   }

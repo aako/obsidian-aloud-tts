@@ -1,6 +1,6 @@
 import * as mobx from "mobx";
 import { ActiveAudioText } from "./ActiveAudioText";
-import { AudioSink } from "./AudioSink";
+import { AudioSink, measureAudioStage } from "./AudioSink";
 import { AudioSystem } from "./AudioSystem";
 import { AudioTextChunk } from "./AudioTextChunk";
 import { ChunkLoader } from "./ChunkLoader";
@@ -141,7 +141,7 @@ export class ChunkPlayer {
   }
   /** should only be called when this.active is undefined or the current track is finished*/
   async _activate() {
-    const BUFFER_AHEAD = 8;
+    const BUFFER_AHEAD = this.system.config.playbackBuffer?.maxChunks ?? 8;
     const CHUNK_CONTEXT_SIZE = 3; // maybe make this configurable
 
     let toReset: { indexes: number[] } | { all: true } | undefined = undefined;
@@ -493,6 +493,20 @@ function getLoadedRange(active: ActiveAudioText): [number, number] {
   return [low, high];
 }
 
+/** A gap in native ranges never counts as playable listening time. */
+export function hasPlaybackRunway(
+  sink: AudioSink,
+  listeningSeconds: number,
+  rate: number,
+): boolean {
+  const ahead = sink.bufferedAheadSeconds;
+  return (
+    ahead !== undefined &&
+    Number.isFinite(ahead) &&
+    ahead >= listeningSeconds * Math.max(0.1, rate)
+  );
+}
+
 function nextToLoad(
   active: ActiveAudioText,
   maxBufferAhead: number,
@@ -697,7 +711,8 @@ const loadCheck = async (
 ): Promise<[AudioTextChunk, AudioData] | undefined> => {
   const activeText = system.audioStore.activeText!;
 
-  const indexes = indexesToLoad(activeText, maxBufferAhead);
+  // Queue only the immediate neighborhood even when the native runway grows.
+  const indexes = indexesToLoad(activeText, maxBufferAhead).slice(0, 8);
 
   if (indexes.length === 0) {
     return;
@@ -707,14 +722,6 @@ const loadCheck = async (
 
   // kick off the preload
   const modelOpts = system.ttsModel.convertToOptions(system.settings);
-
-  for (const index of indexes) {
-    const chunk = chunks[index];
-    const context = getContext(chunks, index, audioContextChunks);
-    if (chunk?.text.trim()) {
-      chunkLoader.preload(chunk.text, modelOpts, index, context);
-    }
-  }
 
   const position = indexes[0];
   const chunk = chunks[position];
@@ -726,7 +733,20 @@ const loadCheck = async (
 
   let audio: AudioData;
   try {
-    audio = await chunkLoader.load(text, modelOpts, context);
+    // Start the audible chunk at foreground priority before queuing preloads.
+    const pending = chunkLoader.load(text, modelOpts, context);
+    for (const index of indexes.slice(1)) {
+      const upcoming = chunks[index];
+      if (upcoming?.text.trim()) {
+        chunkLoader.preload(
+          upcoming.text,
+          modelOpts,
+          index,
+          getContext(chunks, index, audioContextChunks),
+        );
+      }
+    }
+    audio = await pending;
   } catch (e) {
     chunk.setFailed(e);
     throw e;
@@ -754,6 +774,21 @@ const loadCheckLoop = (
   let cancelled = false;
   const inner = (): Promise<void> => {
     if (cancelled || !system.audioStore.activeText) return Promise.resolve();
+    const active = system.audioStore.activeText;
+    const target = system.config.playbackBuffer;
+    // At least the current chunk must be mapped before trusting the runway.
+    // The cap remains in force if WebKit reports no contiguous native range.
+    if (
+      target &&
+      active.currentChunk?.timelineEndSeconds != null &&
+      hasPlaybackRunway(
+        system.audioSink,
+        target.listeningSeconds,
+        system.settings.playbackSpeed,
+      )
+    ) {
+      return Promise.resolve();
+    }
     // TODO - this process is not great between here and the loadCheck.
     // There's been some race conditions related to the current position.
     const position = nextToLoad(system.audioStore.activeText!, maxBufferAhead);
@@ -771,9 +806,14 @@ const loadCheckLoop = (
         chunk.setLoaded(result);
         // Clone the buffer before appending to prevent detachment during decodeAudioData
         const bufferForAppend = result.data.slice(0);
-        return system.audioSink
-          .appendMedia(bufferForAppend)
-          .then(() => system.audioSink.decodeAudioData(result.data))
+        return measureAudioStage(system.audioSink, "append", () =>
+          system.audioSink.appendMedia(bufferForAppend),
+        )
+          .then(() =>
+            measureAudioStage(system.audioSink, "decode", () =>
+              system.audioSink.decodeAudioData(result.data),
+            ),
+          )
           .then((buff) => {
             const chunk = activeText.audio.chunks[position];
             if (chunk.audio) {

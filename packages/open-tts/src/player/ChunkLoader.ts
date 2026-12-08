@@ -8,6 +8,7 @@ import {
 import { AudioData } from "../models/tts-model";
 import { convertToPlayableFormat } from "../util/audioProcessing";
 import { hashAudioInputs } from "./AudioCache";
+import { measureAudioStage } from "./AudioSink";
 
 const sharedRequests = new WeakMap<
   AudioSystem,
@@ -307,7 +308,12 @@ export class ChunkLoader {
     );
     // Preserve existing safety behavior: unreadable known caches must throw
     // rather than causing a new billable generation.
-    const cached = await this.system.storage.getAudio(text, options, "mp3");
+    const cached = await measureAudioStage(
+      this.system.audioSink,
+      "cache-read",
+      () => this.system.storage.getAudio(text, options, "mp3"),
+      (value) => (value ? "hit" : "miss"),
+    );
     if (cached) {
       this.synthesisSafety.unsavedSynthesisKeys.delete(requestKey);
       this.synthesisSafety.unplayableSynthesisKeys.delete(requestKey);
@@ -353,12 +359,17 @@ export class ChunkLoader {
           }
         : context;
     // Call provider and convert to playable format
-    const audio = await this.system.ttsModel.call(
-      text,
-      options,
-      this.system.settings,
-      dispatchContext,
-      context.request?.signal,
+    const audio = await measureAudioStage(
+      this.system.audioSink,
+      "synthesis",
+      () =>
+        this.system.ttsModel.call(
+          text,
+          options,
+          this.system.settings,
+          dispatchContext,
+          context.request?.signal,
+        ),
     );
     // Conversion happens AFTER the provider has returned (potentially paid)
     // audio. A conversion failure must not enter the synthesis retry loop.
@@ -374,7 +385,9 @@ export class ChunkLoader {
     // A storage failure is NOT a synthesis failure: retrying the whole
     // request would make another paid API call after audio was received.
     try {
-      await this.system.storage.saveAudio(text, options, playable);
+      await measureAudioStage(this.system.audioSink, "cache-write", () =>
+        this.system.storage.saveAudio(text, options, playable),
+      );
       this.synthesisSafety.unsavedSynthesisKeys.delete(requestKey);
     } catch (error) {
       this.synthesisSafety.unsavedSynthesisKeys.add(requestKey);
