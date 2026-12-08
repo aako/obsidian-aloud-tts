@@ -162,6 +162,51 @@ describe("durable progress", () => {
     expect(restored.positionFor(opts)).toBeUndefined();
   });
 
+  it("shares prepared checkpoints with stable playback", async () => {
+    const storage = new Map<string, string>();
+    const adapter = {
+      read: vi.fn(async (path: string) => {
+        const data = storage.get(path);
+        if (!data) throw new Error("not found");
+        return data;
+      }),
+      exists: vi.fn(async (path: string) => storage.has(path)),
+      write: vi.fn(async (path: string, data: string) => {
+        storage.set(path, data);
+      }),
+    } as unknown as DataAdapter;
+    const app = { vault: { configDir: ".obsidian" } } as unknown as App;
+    const player = { activeText: null } as AudioStore;
+    const settings = {
+      settings: { chunkType: "sentence" },
+    } as TTSPluginSettingsStore;
+    const progress = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud-ios-fork",
+    );
+    await progress.savePreparedPosition(opts, 2, "sentence");
+    const restored = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud-ios-fork",
+    );
+    await restored.load();
+    expect(restored.positionFor(opts)).toBe(2);
+    await expect(
+      restored.savePreparedPosition(opts, 99, "sentence"),
+    ).rejects.toThrow("Invalid prepared");
+    player.activeText = { audio: buildTrack(opts) } as AudioStore["activeText"];
+    await expect(
+      restored.savePreparedPosition(opts, 0, "sentence"),
+    ).rejects.toThrow("Stable playback");
+    expect(restored.positionFor(opts)).toBe(2);
+  });
+
   it("writes redundant checkpoints and restores across plugin instances", async () => {
     const storage = new Map<string, string>();
     const adapter = {

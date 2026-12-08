@@ -8,6 +8,8 @@ export class PreparedPlaybackModal extends Modal {
   private retired = false;
   private session?: PreparedPlaybackSession;
   private disposeStable?: mobx.IReactionDisposer;
+  private lastCheckpoint?: number;
+  private checkpointFailed = false;
 
   constructor(
     app: App,
@@ -15,6 +17,8 @@ export class PreparedPlaybackModal extends Modal {
     private readonly job: ArticleJob,
     private readonly released: () => void,
     private readonly format: "wav" | "mp3" = "wav",
+    private readonly startPosition = 0,
+    private readonly saveCheckpoint?: (position: number) => Promise<void>,
   ) {
     super(app);
   }
@@ -56,7 +60,7 @@ export class PreparedPlaybackModal extends Modal {
       return;
     }
     // The current reading checkpoint is captured by ReadingProgress when
-    // activeText becomes null. This experiment never overwrites bookmarks.
+    // activeText becomes null. Only an explicit handoff enables new writes.
     store.closePlayer();
     this.disposeStable = mobx.reaction(
       () => store.activeText,
@@ -83,10 +87,14 @@ export class PreparedPlaybackModal extends Modal {
         check();
         this.session = new PreparedPlaybackSession(audio, prepared, () => {
           if (this.session) status.textContent = this.session.message;
+          this.captureCheckpoint();
         });
         audio.hidden = false;
         meter.hidden = true;
-        this.session.attach(this.manager.system.settings.playbackSpeed);
+        this.session.attach(
+          this.manager.system.settings.playbackSpeed,
+          this.startPosition,
+        );
         copy.disabled = false;
       })
       .catch((error: unknown) => {
@@ -100,8 +108,29 @@ export class PreparedPlaybackModal extends Modal {
       });
   }
 
+  private captureCheckpoint(): void {
+    const position = this.session?.checkpointPosition;
+    if (
+      this.retired ||
+      position === undefined ||
+      position === this.lastCheckpoint ||
+      !this.saveCheckpoint ||
+      this.manager.system.audioStore.activeText
+    )
+      return;
+    this.lastCheckpoint = position;
+    void this.saveCheckpoint(position).catch(() => {
+      if (this.lastCheckpoint === position) this.lastCheckpoint = undefined;
+      if (!this.checkpointFailed) {
+        this.checkpointFailed = true;
+        new Notice("Prepared reading checkpoint could not be saved.");
+      }
+    });
+  }
+
   onClose(): void {
     if (this.retired) return;
+    this.captureCheckpoint();
     this.retired = true;
     this.disposeStable?.();
     this.session?.close();

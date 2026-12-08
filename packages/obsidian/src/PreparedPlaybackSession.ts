@@ -25,6 +25,9 @@ export class PreparedPlaybackSession {
   private url?: string;
   private closed = false;
   private failure?: string;
+  private ready = false;
+  private heard = false;
+  private initialPosition = 0;
   private events: PreparedEvent[] = [];
   private readonly onEvent = (event: Event): void => {
     if (this.closed) return;
@@ -46,6 +49,18 @@ export class PreparedPlaybackSession {
       this.failure = "Native duration does not match prepared audio.";
       this.audio.pause();
     }
+    if (event.type === "loadedmetadata" && !this.failure && !this.ready) {
+      try {
+        const chunk = this.prepared.chunks[this.initialPosition];
+        this.audio.currentTime = chunk.startFrame / this.prepared.sampleRate;
+        this.ready = true;
+      } catch {
+        this.failure = "Could not restore the prepared reading position.";
+        this.audio.pause();
+      }
+    }
+    if (event.type === "playing" && this.ready && !this.failure)
+      this.heard = true;
     if (event.type === "error")
       this.failure = "The native player could not read the prepared audio.";
     if (event.type === "play" && this.failure) this.audio.pause();
@@ -58,8 +73,11 @@ export class PreparedPlaybackSession {
     private readonly changed: () => void,
   ) {}
 
-  attach(rate: number): void {
+  attach(rate: number, position = 0): void {
     if (this.closed || this.url) throw new Error("Session is not reusable.");
+    if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
+      throw new Error("Invalid prepared start position.");
+    this.initialPosition = position;
     const source =
       "mp3" in this.prepared
         ? new Blob([this.prepared.mp3], { type: "audio/mpeg" })
@@ -85,8 +103,21 @@ export class PreparedPlaybackSession {
     return preparedChunkAtTime(this.prepared, this.mediaTime ?? NaN);
   }
 
+  /** Conservative checkpoint; never save an unplayed initial seek. */
+  get checkpointPosition(): number | undefined {
+    if (!this.ready || !this.heard || this.failure || this.audio.seeking)
+      return undefined;
+    const current = this.audio.ended
+      ? this.prepared.chunks.length - 1
+      : this.position;
+    if (current === undefined) return undefined;
+    const floor = Math.min(this.initialPosition, current);
+    return Math.max(floor, current - 1);
+  }
+
   get message(): string {
     if (this.failure) return this.failure;
+    if (!this.ready) return "Preparing native playback.";
     if (this.audio.ended) return "Article playback complete.";
     const index = this.position;
     return index === undefined

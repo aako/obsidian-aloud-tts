@@ -91,6 +91,18 @@ export const TTSControlMenuContent = observer(
               {bridge.preparationProgressLabel()}
             </div>
           )}
+          {active?.audio.sourcePath && bridge?.switchToPreparedPlayback && (
+            <button
+              type="button"
+              className="menu-item tappable"
+              onClick={() => {
+                onClose();
+                void bridge.switchToPreparedPlayback?.();
+              }}
+            >
+              Switch to Experimental (cached article)
+            </button>
+          )}
           {/* Playback controls group */}
           <div className="menu-group tts-menu-playback-group">
             <div className="tts-menu-row tts-menu-playback">

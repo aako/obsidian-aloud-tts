@@ -276,6 +276,43 @@ export class ReadingProgress {
     await pending;
   }
 
+  /** Save an experimental checkpoint in the existing bookmark format. */
+  async savePreparedPosition(
+    opts: AudioTextOptions,
+    position: number,
+    chunkType: "sentence" | "paragraph",
+  ): Promise<void> {
+    if (this.player.activeText)
+      throw new Error("Stable playback already owns reading progress.");
+    if (chunkType !== this.settings.settings.chunkType)
+      throw new Error("Reading chunk settings changed.");
+    const path = opts.sourcePath;
+    const chunks = buildTrack(opts, chunkType).chunks;
+    if (!path || !Number.isSafeInteger(position) || !chunks[position])
+      throw new Error("Invalid prepared reading checkpoint.");
+    const fingerprint = readingFingerprint(opts.text);
+    const key = readingKey(path, opts.start, opts.end, fingerprint);
+    this.state.readings[key] = {
+      path,
+      start: opts.start,
+      end: opts.end,
+      fingerprint,
+      chunk: position,
+      anchor: readingFingerprint(chunks[position].rawText),
+      updatedAt: Date.now(),
+    };
+    this.state.latestKey = key;
+    this.trimReadings();
+    this.state.generation += 1;
+    const slot = this.files[this.state.generation % 2];
+    const payload = JSON.stringify(this.state);
+    const pending = this.writeQueue.then(() =>
+      this.adapter.write(slot, payload),
+    );
+    this.writeQueue = pending.catch(() => undefined);
+    await pending;
+  }
+
   private capture(force: boolean): void {
     const active = this.active;
     const audio = active?.audio;

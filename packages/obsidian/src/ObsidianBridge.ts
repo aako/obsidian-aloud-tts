@@ -18,6 +18,7 @@ import {
   AudioStore,
   AudioTextOptions,
   azureRequestGate,
+  buildTrack,
   googleChirpRequestGate,
   speechifyRequestGate,
 } from "open-tts";
@@ -84,6 +85,7 @@ export interface ObsidianBridge
   retryCurrentSentence(): boolean;
   copyPlaybackDiagnostics(): Promise<boolean>;
   closePreparedPlayback?(): void;
+  switchToPreparedPlayback?(): Promise<void>;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
 }
@@ -433,6 +435,65 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       (this.activeViewType === "markdown" &&
         frontmatter?.voice_archive === true);
   };
+
+  /** Explicit cache-only handoff; no provider requests from switching. */
+  async switchToPreparedPlayback(): Promise<void> {
+    if (this.readingActionPending || this.preparedModal) return;
+    const active = this.audio.activeText;
+    const cache = this.articleCache;
+    const progress = this.progress;
+    if (!active || !cache || !progress || active.position < 0) {
+      new Notice("Start a fully cached saved article first.");
+      return;
+    }
+    if (cache.isBusy || this.audio.exportProgress) {
+      new Notice("Finish or pause the current article render/export first.");
+      return;
+    }
+    const job = cache.completedJobForActiveReading();
+    if (!job) {
+      new Notice("Prepare the entire article before switching engines.");
+      return;
+    }
+    this.readingActionPending = true;
+    try {
+      const opts = await cache.playbackOptions(job);
+      if (this.audio.activeText !== active || active.position < 0) return;
+      if (cache.isBusy || this.audio.exportProgress) {
+        new Notice("Finish or pause the current article render/export first.");
+        return;
+      }
+      const chunks = buildTrack(opts, job.chunkType).chunks;
+      if (
+        cache.completedJobForActiveReading() !== job ||
+        chunks.length !== active.audio.chunks.length ||
+        chunks.some((chunk, i) => chunk.rawText !== active.audio.chunks[i].rawText)
+      )
+        throw new Error("The active reading changed. Restart before switching.");
+      const save = async (position: number): Promise<void> => {
+        if (job.path !== opts.sourcePath)
+          throw new Error("Article moved during prepared playback.");
+        await progress.savePreparedPosition(opts, position, job.chunkType);
+      };
+      const modal = new PreparedPlaybackModal(
+        this.app,
+        cache,
+        job,
+        () => {
+          if (this.preparedModal === modal) this.preparedModal = undefined;
+        },
+        "mp3",
+        active.position,
+        save,
+      );
+      this.preparedModal = modal;
+      modal.open();
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : "Switch failed.");
+    } finally {
+      this.readingActionPending = false;
+    }
+  }
 
   closePreparedPlayback(): void {
     this.preparedModal?.close();

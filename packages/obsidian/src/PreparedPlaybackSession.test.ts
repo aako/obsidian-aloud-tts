@@ -64,6 +64,23 @@ describe("prepared playback session", () => {
     }
   });
 
+  it("restores a sentence but checkpoints only after playback", () => {
+    const { audio, session } = fixture();
+    try {
+      session.attach(1, 1);
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(audio.currentTime).toBe(1);
+      expect(session.checkpointPosition).toBeUndefined();
+      audio.dispatchEvent(new Event("playing"));
+      expect(session.checkpointPosition).toBe(1);
+      audio.currentTime = 0;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(session.checkpointPosition).toBe(0);
+    } finally {
+      session.close();
+    }
+  });
+
   it("rejects a mismatched native duration", () => {
     const { audio, pause, session } = fixture();
     try {

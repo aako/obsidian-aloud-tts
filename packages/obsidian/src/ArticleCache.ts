@@ -225,6 +225,12 @@ export class ArticleCache {
     return -1;
   }
 
+  completedJobForActiveReading(): ArticleJob | undefined {
+    return this.jobs.find(
+      (job) => job.state === "complete" && this.liveJobPosition(job) >= 0,
+    );
+  }
+
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
   activePreparationStatus(): PreparationStatus | undefined {
     const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
