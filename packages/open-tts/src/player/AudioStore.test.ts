@@ -78,6 +78,41 @@ describe("AudioStore", () => {
       });
       return active;
     }
+    test("pauses a rejected required load without advancing the bookmark", async () => {
+      const sink = Object.assign(new FakeAudioSink(), {
+        onPlaybackFailure: vi.fn(),
+        recordPipelineTiming: vi.fn(),
+      });
+      const storage = {
+        ...memoryStorage(),
+        checkSynthesisAllowed: vi
+          .fn()
+          .mockRejectedValue(
+            new DOMException("Blocked by recovery guard", "AbortError"),
+          ),
+      };
+      const model = createTestModel();
+      const provider = vi.spyOn(model, "call");
+      const active = await createActiveTrack(
+        { text: "This sentence cannot be synthesized yet." },
+        { audioSink: sink, storage, textToSpeech: model },
+      );
+      await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+      expect(active.position).toBe(0);
+      expect(provider).not.toHaveBeenCalled();
+      expect(sink.onPlaybackFailure).toHaveBeenCalledOnce();
+      expect(sink.recordPipelineTiming).toHaveBeenCalledWith(
+        "synthesis-guard",
+        expect.any(Number),
+        "error",
+      );
+      expect(sink.recordPipelineTiming).toHaveBeenCalledWith(
+        "load-demand",
+        0,
+        "error",
+      );
+    });
+
     test("should play", async () => {
       const active = await createActiveTrack();
       expect(active.isPlaying).toEqual(true);

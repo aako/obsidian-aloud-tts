@@ -3,11 +3,13 @@ import { CancellablePromise } from "./CancellablePromise";
 export type TrackStatus = "playing" | "paused" | "complete";
 export type AudioPipelineStage =
   | "cache-read"
+  | "synthesis-guard"
+  | "load-demand"
   | "synthesis"
   | "cache-write"
   | "append"
   | "decode";
-export type AudioPipelineOutcome = "ok" | "error" | "hit" | "miss";
+export type AudioPipelineOutcome = "ok" | "error" | "hit" | "miss" | "start";
 
 /** Only numeric timings and fixed labels leave the pipeline. */
 export async function measureAudioStage<T>(
@@ -28,6 +30,7 @@ export async function measureAudioStage<T>(
       // Diagnostics must never change playback or synthesis behavior.
     }
   };
+  if (stage === "synthesis" || stage === "synthesis-guard") record("start");
   try {
     const result = await operation();
     record(outcome(result));
@@ -66,6 +69,8 @@ export interface AudioSink {
   /** Native output reported waiting/stalled; playback intent may still be true. */
   readonly isPlaybackStalled?: boolean;
 
+  /** Safe, user-visible notification for a stopped playback pipeline. */
+  onPlaybackFailure?: (error: unknown) => void;
   play(): void;
   pause(): void;
   restart(): void;

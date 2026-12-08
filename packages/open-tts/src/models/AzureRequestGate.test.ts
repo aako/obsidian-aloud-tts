@@ -24,6 +24,30 @@ describe("Azure request gate", () => {
     return { gate, snapshots };
   }
 
+  it("reports a provider cooldown without dispatching queued work", async () => {
+    const { gate } = makeGate();
+    gate.defer(30000);
+    const controller = new AbortController();
+    const work = vi.fn().mockResolvedValue("audio");
+    const pending = gate.request(work, {
+      characters: 5,
+      budget: 10,
+      signal: controller.signal,
+    });
+    const rejected = expect(pending).rejects.toThrow("Cancelled");
+    expect(gate.getDiagnostics()).toEqual({
+      initialized: true,
+      active: false,
+      queued: 1,
+      charactersUsed: 0,
+      startsInLastMinute: 0,
+      waitMs: 30000,
+    });
+    expect(work).not.toHaveBeenCalled();
+    controller.abort();
+    await rejected;
+  });
+
   it("refuses billable calls until durable persistence is configured", async () => {
     const work = vi.fn().mockResolvedValue("audio");
     await expect(

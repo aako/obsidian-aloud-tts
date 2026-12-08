@@ -514,7 +514,9 @@ export default class TTSPlugin extends Plugin {
         hidden: document.hidden,
       });
       new Notice(
-        "Aloud audio stopped. Try Retry current sentence (buffered only). If unavailable, use Resume saved article (cache-first; missing audio may require synthesis).",
+        name === "AudioPreparationError"
+          ? "Aloud paused: required audio could not be prepared. Check the article cache and provider budget; copy playback diagnostics. No automatic recovery retry was started."
+          : "Aloud audio stopped. Try Retry current sentence (buffered only). If unavailable, use Resume saved article (cache-first; missing audio may require synthesis).",
       );
     };
     const speechifyJournal = new SpeechifySynthesisJournal(
