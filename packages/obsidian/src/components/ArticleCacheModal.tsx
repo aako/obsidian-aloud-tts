@@ -62,6 +62,7 @@ export const ArticleCacheView = observer(
     const [estimate, setEstimate] = React.useState<CacheEstimate>();
     const [consent, setConsent] = React.useState(false);
     const [confirmDelete, setConfirmDelete] = React.useState(false);
+    const [approveInterrupted, setApproveInterrupted] = React.useState(false);
     const [error, setError] = React.useState("");
     const [exportMessage, setExportMessage] = React.useState("");
     const [bytes, setBytes] = React.useState(0);
@@ -124,6 +125,7 @@ export const ArticleCacheView = observer(
     };
     React.useEffect(() => {
       setConfirmDelete(false);
+      setApproveInterrupted(false);
       run(refresh);
       return () => {
         refreshGeneration.current += 1;
@@ -219,6 +221,22 @@ export const ArticleCacheView = observer(
                 characters. This does not change my provider account or plan.
               </label>
             )}
+            {speechify && !fullyVerified && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={approveInterrupted}
+                  disabled={isRendering || checking || !estimate}
+                  onChange={(event) =>
+                    setApproveInterrupted(event.target.checked)
+                  }
+                />
+                Approve retrying interrupted Speechify requests for this
+                selection. Speechify may charge again. Close other devices'
+                Aloud players, restart Obsidian, and verify the cache first.
+                Active or invalid recovery records remain blocked.
+              </label>
+            )}
             <div className="tts-cache-actions">
               {onListen && (
                 <button type="button" onClick={() => run(() => onListen(job))}>
@@ -252,13 +270,23 @@ export const ArticleCacheView = observer(
                   (estimate.exceedsBudget && !consent) ||
                   isRendering
                 }
-                onClick={() => run(() => manager.start(job, consent))}
+                onClick={() => {
+                  const retry = speechify && approveInterrupted;
+                  setApproveInterrupted(false);
+                  run(() =>
+                    retry
+                      ? manager.start(job, consent, undefined, true)
+                      : manager.start(job, consent),
+                  );
+                }}
               >
                 {fullyVerified
                   ? "All Audio Verified"
-                  : job.state === "failed"
-                    ? "Retry Failed Render"
-                    : "Render All Missing Audio"}
+                  : speechify && approveInterrupted
+                    ? "Retry Interrupted Speechify Render"
+                    : job.state === "failed"
+                      ? "Retry Failed Render"
+                      : "Render All Missing Audio"}
               </button>
               {isRendering && (
                 <>

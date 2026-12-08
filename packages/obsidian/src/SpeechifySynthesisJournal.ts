@@ -8,6 +8,7 @@ export class SpeechifySynthesisNeedsReview extends TTSErrorInfo {
     super(
       "Speechify synthesis may already have been charged before Aloud stopped. Cached audio is safe to play, but automatic paid regeneration is blocked for this chunk. Check the cache and explicitly approve any new request before resetting its recovery marker.",
     );
+    this.name = "SpeechifySynthesisNeedsReview";
   }
   override get isRetryable(): boolean {
     return false;
@@ -50,21 +51,37 @@ export class SpeechifySynthesisJournal {
     return `${this.folder}/${name}.json`;
   }
 
-  async assertAllowed(text: string, options: TTSModelOptions): Promise<void> {
+  async assertAllowed(
+    text: string,
+    options: TTSModelOptions,
+    retryInterrupted = false,
+  ): Promise<void> {
     const filename = await this.filename(text, options);
-    if (this.active.has(filename) || (await this.adapter.exists(filename)))
+    const exists = await this.adapter.exists(filename);
+    // Explicit approval cannot override an active attempt in this session.
+    if (this.active.has(filename) || (exists && !retryInterrupted))
       throw new SpeechifySynthesisNeedsReview();
   }
 
-  async beforeDispatch(text: string, options: TTSModelOptions): Promise<void> {
+  async beforeDispatch(
+    text: string,
+    options: TTSModelOptions,
+    retryInterrupted = false,
+  ): Promise<void> {
     const filename = await this.filename(text, options);
-    await this.assertAllowed(text, options);
+    const exists = await this.adapter.exists(filename);
+    if (this.active.has(filename) || (exists && !retryInterrupted))
+      throw new SpeechifySynthesisNeedsReview();
     this.active.add(filename);
     try {
-      await ensureFolder(this.adapter, this.folder);
-      const marker = JSON.stringify({ schema: 1, createdAt: Date.now() });
-      // This must finish BEFORE the billable HTTP POST can be dispatched.
-      await this.adapter.write(filename, marker);
+      if (!exists) {
+        await ensureFolder(this.adapter, this.folder);
+        const marker = JSON.stringify({ schema: 1, createdAt: Date.now() });
+        // This must finish BEFORE the billable HTTP POST can be dispatched.
+        await this.adapter.write(filename, marker);
+      }
+      // An approved retry keeps its original durable marker in place. Invalid
+      // or unavailable markers still fail closed. No bulk marker deletion.
       const saved = JSON.parse(await this.adapter.read(filename)) as unknown;
       if (
         !saved ||

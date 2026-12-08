@@ -840,7 +840,7 @@ const loadCheckLoop = (
       }
     });
   };
-  const demand = inner().catch(() => {
+  const demand = inner().catch((cause: unknown) => {
     // A rejected required load is not an indefinitely playing media session.
     // An obsolete demand must never pause a replacement article.
     if (cancelled || !owner || system.audioStore.activeText !== owner) return;
@@ -854,7 +854,10 @@ const loadCheckLoop = (
     if (!sink.isPlaying) return;
     sink.pause();
     const error = new Error("Required audio preparation failed.");
-    error.name = "AudioPreparationError";
+    error.name =
+      cause instanceof Error && cause.name === "SpeechifySynthesisNeedsReview"
+        ? "SpeechifySynthesisNeedsReview"
+        : "AudioPreparationError";
     sink.onPlaybackFailure?.(error);
   });
   return CancellablePromise.cancelFn(demand, () => {

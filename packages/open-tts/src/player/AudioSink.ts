@@ -9,7 +9,13 @@ export type AudioPipelineStage =
   | "cache-write"
   | "append"
   | "decode";
-export type AudioPipelineOutcome = "ok" | "error" | "hit" | "miss" | "start";
+export type AudioPipelineOutcome =
+  | "ok"
+  | "error"
+  | "hit"
+  | "miss"
+  | "start"
+  | "recovery-required";
 
 /** Only numeric timings and fixed labels leave the pipeline. */
 export async function measureAudioStage<T>(
@@ -36,7 +42,13 @@ export async function measureAudioStage<T>(
     record(outcome(result));
     return result;
   } catch (error) {
-    record("error");
+    record(
+      stage === "synthesis-guard" &&
+        error instanceof Error &&
+        error.name === "SpeechifySynthesisNeedsReview"
+        ? "recovery-required"
+        : "error",
+    );
     throw error;
   }
 }

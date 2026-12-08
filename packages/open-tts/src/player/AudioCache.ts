@@ -17,10 +17,12 @@ export interface AudioCache {
   checkSynthesisAllowed?(
     text: string,
     settings: TTSModelOptions,
+    retryInterruptedSpeechify?: boolean,
   ): Promise<void>;
   beforeSynthesisDispatch?(
     text: string,
     settings: TTSModelOptions,
+    retryInterruptedSpeechify?: boolean,
   ): Promise<void>;
   expire(ageInMillis: number): Promise<void>;
 
