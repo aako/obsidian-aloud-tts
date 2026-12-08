@@ -93,11 +93,12 @@ export async function assemblePreparedMp3(
         left[i] = pcm(first[offset + i]);
         if (second) right[i] = pcm(second[offset + i]);
       }
-      append(
-        second
-          ? encoder.encodeBuffer(left.subarray(0, size), right.subarray(0, size))
-          : encoder.encodeBuffer(left.subarray(0, size)),
-      );
+      const leftBlock = left.subarray(0, size);
+      const rightBlock = right.subarray(0, size);
+      const encoded = second
+        ? encoder.encodeBuffer(leftBlock, rightBlock)
+        : encoder.encodeBuffer(leftBlock);
+      append(encoded);
     }
     chunks.push({ startFrame: frames, endFrame: frames + decoded.length });
     frames += decoded.length;
