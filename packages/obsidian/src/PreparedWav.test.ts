@@ -4,10 +4,7 @@ import { assemblePreparedWav, preparedChunkAtTime } from "./PreparedWav";
 
 const mp3: AudioData = { data: new ArrayBuffer(4), format: "mp3" };
 
-function decoded(
-  samples: number[][],
-  rate = 8000,
-): DecodedAudioData {
+function decoded(samples: number[][], rate = 8000): DecodedAudioData {
   return {
     length: samples[0].length,
     duration: samples[0].length / rate,
@@ -24,7 +21,12 @@ describe("bounded prepared WAV prototype", () => {
       .mockResolvedValueOnce(decoded([[-1, 0]]))
       .mockResolvedValueOnce(decoded([[1, 0.5, 0]]));
     const progress = vi.fn();
-    const result = await assemblePreparedWav(2, async () => mp3, decode, progress);
+    const result = await assemblePreparedWav(
+      2,
+      async () => mp3,
+      decode,
+      progress,
+    );
     const view = new DataView(result.wav);
     expect(view.getUint32(4, true)).toBe(46);
     expect(view.getUint16(20, true)).toBe(1);

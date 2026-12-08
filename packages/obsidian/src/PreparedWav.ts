@@ -81,8 +81,7 @@ export async function assemblePreparedWav(
     for (let frame = 0; frame < decoded.length; frame++) {
       for (let channel = 0; channel < channels; channel++) {
         const value = samples[channel][frame];
-        if (!Number.isFinite(value))
-          throw new Error("Invalid decoded sample.");
+        if (!Number.isFinite(value)) throw new Error("Invalid decoded sample.");
         const clamped = Math.max(-1, Math.min(1, value));
         const pcm = Math.round(clamped * (clamped < 0 ? 32768 : 32767));
         view.setInt16((frame * channels + channel) * 2, pcm, true);
