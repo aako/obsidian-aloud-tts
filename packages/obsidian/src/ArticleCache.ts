@@ -47,6 +47,12 @@ export interface ArticleJob {
   generation: number;
 }
 
+interface PreparationStatus {
+  recorded: number;
+  total: number;
+  state: ArticleJob["state"];
+}
+
 export interface CacheEstimate {
   characters: number;
   /** Playable on this device, including device-local cache. */
@@ -99,9 +105,9 @@ export function nextPreparationIndex(
   processed: ReadonlySet<number>,
   position: number,
 ): number | undefined {
-  const start = Number.isSafeInteger(position) && position >= 0
-    ? Math.min(position, count)
-    : 0;
+  let start = 0;
+  if (Number.isSafeInteger(position) && position >= 0)
+    start = Math.min(position, count);
   for (let index = start; index < count; index++)
     if (!processed.has(index)) return index;
   for (let index = 0; index < start; index++)
@@ -220,9 +226,7 @@ export class ArticleCache {
   }
 
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
-  activePreparationStatus():
-    | { recorded: number; total: number; state: ArticleJob["state"] }
-    | undefined {
+  activePreparationStatus(): PreparationStatus | undefined {
     const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
     if (!job) return undefined;
     return {
