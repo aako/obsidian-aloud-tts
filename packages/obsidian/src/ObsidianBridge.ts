@@ -464,12 +464,17 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         return;
       }
       const chunks = buildTrack(opts, job.chunkType).chunks;
+      const matches = chunks.every(
+        (chunk, i) => chunk.rawText === active.audio.chunks[i]?.rawText,
+      );
       if (
         cache.completedJobForActiveReading() !== job ||
         chunks.length !== active.audio.chunks.length ||
-        chunks.some((chunk, i) => chunk.rawText !== active.audio.chunks[i].rawText)
+        !matches
       )
-        throw new Error("The active reading changed. Restart before switching.");
+        throw new Error(
+          "The active reading changed. Restart before switching.",
+        );
       const save = async (position: number): Promise<void> => {
         if (job.path !== opts.sourcePath)
           throw new Error("Article moved during prepared playback.");
