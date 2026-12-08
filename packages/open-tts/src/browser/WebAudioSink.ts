@@ -1,5 +1,11 @@
 import * as mobx from "mobx";
-import { AudioSink, DecodedAudioData, TrackStatus } from "../player/AudioSink";
+import {
+  AudioSink,
+  DecodedAudioData,
+  TrackStatus,
+  AudioPipelineStage,
+  AudioPipelineOutcome,
+} from "../player/AudioSink";
 import { CancellablePromise } from "../player/CancellablePromise";
 
 type WindowWithManagedMediaSource = Window & {
@@ -42,6 +48,48 @@ export class WebAudioSink implements AudioSink {
     hidden: boolean;
   }> = [];
 
+  private readonly pipelineHistory: Array<{
+    stage: AudioPipelineStage;
+    elapsedMs: number;
+    outcome: AudioPipelineOutcome;
+    at: string;
+    mediaTime: number | null;
+    hidden: boolean;
+  }> = [];
+
+  recordPipelineTiming(
+    stage: AudioPipelineStage,
+    elapsedMs: number,
+    outcome: AudioPipelineOutcome,
+  ): void {
+    const time = this._audio.currentTime;
+    this.pipelineHistory.push({
+      stage,
+      elapsedMs,
+      outcome,
+      at: new Date().toISOString(),
+      mediaTime: Number.isFinite(time) ? Math.round(time * 100) / 100 : null,
+      hidden: document.hidden,
+    });
+    if (this.pipelineHistory.length > 80) this.pipelineHistory.shift();
+  }
+
+  get bufferedAheadSeconds(): number {
+    try {
+      const time = this._audio.currentTime;
+      if (!Number.isFinite(time) || this._audio.seeking) return 0;
+      const ranges = this._sourceBuffer.buffered;
+      for (let i = 0; i < ranges.length; i++) {
+        if (time >= ranges.start(i) && time < ranges.end(i)) {
+          return Math.max(0, ranges.end(i) - time);
+        }
+      }
+    } catch {
+      // A detached native buffer has no confirmed playable runway.
+    }
+    return 0;
+  }
+
   private recordPlaybackEvent(event: string): void {
     const value = this._audio.currentTime;
     this.playbackHistory.push({
@@ -83,8 +131,10 @@ export class WebAudioSink implements AudioSink {
         hidden: document.hidden,
         sourceBufferUpdating: this._sourceBuffer.updating,
         buffered: ranges,
+        bufferedAheadSeconds: this.bufferedAheadSeconds,
       },
       events: this.playbackHistory.slice(),
+      pipeline: this.pipelineHistory.slice(),
     };
   }
 

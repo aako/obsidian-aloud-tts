@@ -1,6 +1,42 @@
 import { CancellablePromise } from "./CancellablePromise";
 
 export type TrackStatus = "playing" | "paused" | "complete";
+export type AudioPipelineStage =
+  | "cache-read"
+  | "synthesis"
+  | "cache-write"
+  | "append"
+  | "decode";
+export type AudioPipelineOutcome = "ok" | "error" | "hit" | "miss";
+
+/** Only numeric timings and fixed labels leave the pipeline. */
+export async function measureAudioStage<T>(
+  sink: AudioSink | undefined,
+  stage: AudioPipelineStage,
+  operation: () => Promise<T>,
+  outcome: (value: T) => AudioPipelineOutcome = () => "ok",
+): Promise<T> {
+  const started = Date.now();
+  const record = (result: AudioPipelineOutcome): void => {
+    try {
+      sink?.recordPipelineTiming?.(
+        stage,
+        Math.max(0, Date.now() - started),
+        result,
+      );
+    } catch {
+      // Diagnostics must never change playback or synthesis behavior.
+    }
+  };
+  try {
+    const result = await operation();
+    record(outcome(result));
+    return result;
+  } catch (error) {
+    record("error");
+    throw error;
+  }
+}
 
 export interface DecodedAudioData {
   duration: number;
@@ -20,6 +56,13 @@ export interface AudioSink {
   currentTime: number;
   readonly trackStatus: TrackStatus;
   readonly bufferedStart: number | undefined;
+  /** Contiguous native media seconds ahead of the current clock, not disk cache. */
+  readonly bufferedAheadSeconds?: number;
+  recordPipelineTiming?(
+    stage: AudioPipelineStage,
+    elapsedMs: number,
+    outcome: AudioPipelineOutcome,
+  ): void;
   /** Native output reported waiting/stalled; playback intent may still be true. */
   readonly isPlaybackStalled?: boolean;
 
