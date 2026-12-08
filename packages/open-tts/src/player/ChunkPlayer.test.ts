@@ -4,6 +4,7 @@ import {
   getPositionAccordingToPlayback,
   hasPlaybackRunway,
   seekChunkWithDeadline,
+  waitForRecoveryBufferDrain,
 } from "./ChunkPlayer";
 import { ActiveAudioText } from "./ActiveAudioText";
 import { AudioSink, DecodedAudioData } from "./AudioSink";
@@ -79,6 +80,56 @@ function createActiveAudioText(chunks: AudioTextChunk[]): ActiveAudioText {
     onMultiTextChanged: () => undefined,
   };
 }
+
+describe("recovery-blocked lookahead", () => {
+  it("keeps available audio playing until its native buffer drains", async () => {
+    vi.useFakeTimers();
+    try {
+      let ahead = 65.6;
+      const sink = {
+        ...createAudioSink(3.25),
+        get bufferedAheadSeconds() {
+          return ahead;
+        },
+      };
+      const readyToPause = vi.fn();
+      const pending = waitForRecoveryBufferDrain(sink, () => true).then(
+        readyToPause,
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(readyToPause).not.toHaveBeenCalled();
+      ahead = 0;
+      await vi.advanceTimersByTimeAsync(100);
+      await pending;
+      expect(readyToPause).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not pause a replacement or cancelled playback demand", async () => {
+    vi.useFakeTimers();
+    try {
+      let current = true;
+      const sink = { ...createAudioSink(0), bufferedAheadSeconds: 60 };
+      const pending = waitForRecoveryBufferDrain(sink, () => current);
+      current = false;
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(pending).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails closed without a finite native buffer", async () => {
+    for (const ahead of [undefined, 0, NaN, Infinity]) {
+      const sink = { ...createAudioSink(0), bufferedAheadSeconds: ahead };
+      await expect(waitForRecoveryBufferDrain(sink, () => true)).resolves.toBe(
+        true,
+      );
+    }
+  });
+});
 
 describe("duration-based native runway", () => {
   it("scales the target with playback rate and refuses missing native data", () => {
