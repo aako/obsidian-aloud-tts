@@ -14,12 +14,17 @@ export class PreparedPlaybackModal extends Modal {
     private readonly manager: ArticleCache,
     private readonly job: ArticleJob,
     private readonly released: () => void,
+    private readonly format: "wav" | "mp3" = "wav",
   ) {
     super(app);
   }
 
   onOpen(): void {
-    this.titleEl.setText("Experimental Prepared Playback");
+    this.titleEl.setText(
+      this.format === "mp3"
+        ? "Experimental Compressed Playback"
+        : "Experimental Prepared Playback",
+    );
     const status = this.contentEl.createEl("p", {
       text: "Checking cached audio…",
     });
@@ -63,13 +68,17 @@ export class PreparedPlaybackModal extends Modal {
       if (this.retired || store.activeText)
         throw new Error("Prepared playback was cancelled.");
     };
-    void this.manager
-      .prepareCachedWav(this.job, (completed, total) => {
-        check();
-        meter.max = total;
-        meter.value = completed;
-        status.textContent = `Preparing cached audio: ${completed}/${total}.`;
-      })
+    const progress = (completed: number, total: number): void => {
+      check();
+      meter.max = total;
+      meter.value = completed;
+      status.textContent = `Preparing cached audio: ${completed}/${total}.`;
+    };
+    const preparation =
+      this.format === "mp3"
+        ? this.manager.prepareCachedMp3(this.job, progress)
+        : this.manager.prepareCachedWav(this.job, progress);
+    void preparation
       .then((prepared) => {
         check();
         this.session = new PreparedPlaybackSession(audio, prepared, () => {

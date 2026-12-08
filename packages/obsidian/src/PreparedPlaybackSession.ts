@@ -1,3 +1,4 @@
+import type { PreparedMp3 } from "open-tts";
 import { preparedChunkAtTime, type PreparedWav } from "./PreparedWav";
 
 const mediaEvents = [
@@ -39,7 +40,8 @@ export class PreparedPlaybackSession {
     if (
       event.type === "loadedmetadata" &&
       (!Number.isFinite(this.audio.duration) ||
-        Math.abs(this.audio.duration - this.prepared.duration) > 0.1)
+        Math.abs(this.audio.duration - this.prepared.duration) >
+          ("mp3" in this.prepared ? 0.25 : 0.1))
     ) {
       this.failure = "Native duration does not match prepared audio.";
       this.audio.pause();
@@ -52,15 +54,17 @@ export class PreparedPlaybackSession {
 
   constructor(
     private readonly audio: HTMLAudioElement,
-    private readonly prepared: PreparedWav,
+    private readonly prepared: PreparedWav | PreparedMp3,
     private readonly changed: () => void,
   ) {}
 
   attach(rate: number): void {
     if (this.closed || this.url) throw new Error("Session is not reusable.");
-    this.url = URL.createObjectURL(
-      new Blob([this.prepared.wav], { type: "audio/wav" }),
-    );
+    const source =
+      "mp3" in this.prepared
+        ? new Blob([this.prepared.mp3], { type: "audio/mpeg" })
+        : new Blob([this.prepared.wav], { type: "audio/wav" });
+    this.url = URL.createObjectURL(source);
     for (const name of mediaEvents)
       this.audio.addEventListener(name, this.onEvent);
     this.audio.addEventListener("timeupdate", this.onEvent);
@@ -94,6 +98,8 @@ export class PreparedPlaybackSession {
     return {
       schema: "aloud-prepared-playback-v1",
       engine: "prepared-experimental",
+      format: "mp3" in this.prepared ? "mp3" : "wav",
+      approximateTimeline: "mp3" in this.prepared,
       expectedDuration: this.prepared.duration,
       duration: Number.isFinite(this.audio.duration)
         ? this.audio.duration

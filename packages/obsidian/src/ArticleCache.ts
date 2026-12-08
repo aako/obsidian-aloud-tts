@@ -5,6 +5,10 @@ import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
 import {
   AudioSystem,
   AudioTextOptions,
+  AudioData,
+  DecodedAudioData,
+  assemblePreparedMp3,
+  PreparedMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -248,6 +252,26 @@ export class ArticleCache {
     job: ArticleJob,
     progress: (done: number, total: number) => void = () => undefined,
   ): Promise<PreparedWav> {
+    return this.prepareCachedAudio(job, assemblePreparedWav, progress);
+  }
+
+  async prepareCachedMp3(
+    job: ArticleJob,
+    progress: (done: number, total: number) => void = () => undefined,
+  ): Promise<PreparedMp3> {
+    return this.prepareCachedAudio(job, assemblePreparedMp3, progress);
+  }
+
+  private async prepareCachedAudio<T>(
+    job: ArticleJob,
+    assemble: (
+      count: number,
+      read: (index: number) => Promise<AudioData | null>,
+      decode: (data: ArrayBuffer) => Promise<DecodedAudioData>,
+      progress: (done: number, total: number) => void,
+    ) => Promise<T>,
+    progress: (done: number, total: number) => void,
+  ): Promise<T> {
     const opts = await this.options(job);
     const chunks = buildTrack(opts, job.chunkType).chunks;
     const voiceOptions = this.system.ttsModel.convertToOptions(
@@ -265,7 +289,7 @@ export class ArticleCache {
       keys.length === job.chunks.length &&
       keys.every((key, index) => key === job.chunks[index].key);
     if (!valid()) throw new Error("Article cache identity changed.");
-    const result = await assemblePreparedWav(
+    const result = await assemble(
       chunks.length,
       async (index) => {
         if (!valid()) throw new Error("Article cache identity changed.");

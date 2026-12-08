@@ -20,7 +20,7 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
-    private onPrepared?: (job: ArticleJob) => void,
+    private onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void,
   ) {
     super(app);
   }
@@ -36,9 +36,9 @@ export class ArticleCacheModal extends Modal {
         version={this.version}
         onPrepared={
           this.onPrepared
-            ? (job) => {
+            ? (job, format) => {
                 this.close();
-                this.onPrepared?.(job);
+                this.onPrepared?.(job, format);
               }
             : undefined
         }
@@ -64,7 +64,7 @@ export const ArticleCacheView = observer(
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
-    onPrepared?: (job: ArticleJob) => void;
+    onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -259,9 +259,18 @@ export const ArticleCacheView = observer(
                 <button
                   type="button"
                   disabled={preparingWav || checking || isRendering}
-                  onClick={() => onPrepared(job)}
+                  onClick={() => onPrepared(job, "mp3")}
                 >
-                  Open Prepared Player (Experimental)
+                  Open Prepared Player (Compressed, Experimental)
+                </button>
+              )}
+              {fullyVerified && onPrepared && (
+                <button
+                  type="button"
+                  disabled={preparingWav || checking || isRendering}
+                  onClick={() => onPrepared(job, "wav")}
+                >
+                  Open Prepared Player (Short WAV Test)
                 </button>
               )}
               {fullyVerified && (

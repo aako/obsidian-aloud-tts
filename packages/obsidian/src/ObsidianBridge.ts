@@ -999,7 +999,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           );
         },
         this.version,
-        (selected) => {
+        (selected, format) => {
           if (!this.articleCache) return;
           this.closePreparedPlayback();
           const modal = new PreparedPlaybackModal(
@@ -1009,6 +1009,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
             () => {
               if (this.preparedModal === modal) this.preparedModal = undefined;
             },
+            format,
           );
           this.preparedModal = modal;
           modal.open();
