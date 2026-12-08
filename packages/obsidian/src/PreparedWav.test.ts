@@ -49,7 +49,10 @@ describe("bounded prepared WAV prototype", () => {
 
   it("interleaves stereo channels correctly", async () => {
     const decode = async (): Promise<DecodedAudioData> =>
-      decoded([[1, 0], [-1, 0.5]]);
+      decoded([
+        [1, 0],
+        [-1, 0.5],
+      ]);
     const result = await assemblePreparedWav(1, readMp3, decode);
     const view = new DataView(result.wav);
     expect(view.getUint16(22, true)).toBe(2);
