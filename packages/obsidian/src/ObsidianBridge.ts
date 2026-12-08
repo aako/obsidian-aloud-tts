@@ -85,6 +85,7 @@ export interface ObsidianBridge
   copyPlaybackDiagnostics(): Promise<boolean>;
   closePreparedPlayback?(): void;
   readingProgressLabel(): string | undefined;
+  preparationProgressLabel?(): string | undefined;
 }
 
 interface PdfTextItem {
@@ -506,6 +507,12 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
     const saved = this.progress?.latest;
     return saved ? `Saved: ${unit} ${saved.chunk + 1}` : undefined;
+  }
+
+  preparationProgressLabel(): string | undefined {
+    const status = this.articleCache?.activePreparationStatus();
+    if (!status) return undefined;
+    return `Recorded vault chunks: ${status.recorded}/${status.total} · ${status.state}`;
   }
 
   private async savedOptions(): Promise<AudioTextOptions | undefined> {

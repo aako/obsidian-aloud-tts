@@ -86,6 +86,11 @@ export const TTSControlMenuContent = observer(
               max={active.audio.chunks.length}
             />
           )}
+          {active && bridge?.preparationProgressLabel?.() && (
+            <div className="tts-menu-row" role="status">
+              {bridge.preparationProgressLabel()}
+            </div>
+          )}
           {/* Playback controls group */}
           <div className="menu-group tts-menu-playback-group">
             <div className="tts-menu-row tts-menu-playback">

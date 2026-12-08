@@ -93,6 +93,22 @@ function validJob(value: unknown): value is ArticleJob {
   );
 }
 
+/** Prefer unprocessed chunks at/after the live position, then older gaps. */
+export function nextPreparationIndex(
+  count: number,
+  processed: ReadonlySet<number>,
+  position: number,
+): number | undefined {
+  const start = Number.isSafeInteger(position) && position >= 0
+    ? Math.min(position, count)
+    : 0;
+  for (let index = start; index < count; index++)
+    if (!processed.has(index)) return index;
+  for (let index = 0; index < start; index++)
+    if (!processed.has(index)) return index;
+  return undefined;
+}
+
 export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
@@ -185,6 +201,35 @@ export class ArticleCache {
   }
   get isBusy(): boolean {
     return this.busy;
+  }
+
+  private liveJobPosition(job: ArticleJob): number {
+    const active = this.system.audioStore.activeText;
+    if (
+      active &&
+      active.audio.sourcePath === job.path &&
+      active.audio.sourceStart === job.start &&
+      active.audio.sourceEnd === job.end &&
+      active.audio.sourceFingerprint === job.fingerprint &&
+      active.audio.chunks.length === job.chunks.length &&
+      this.voice() === job.voice &&
+      this.system.settings.chunkType === job.chunkType
+    )
+      return active.position;
+    return -1;
+  }
+
+  /** Recorded job state, not a fresh iCloud verification or native buffer. */
+  activePreparationStatus():
+    | { recorded: number; total: number; state: ArticleJob["state"] }
+    | undefined {
+    const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
+    if (!job) return undefined;
+    return {
+      recorded: job.chunks.filter((chunk) => chunk.state === "cached").length,
+      total: job.chunks.length,
+      state: job.state,
+    };
   }
   constructor(
     readonly system: AudioSystem,
@@ -626,8 +671,13 @@ export class ArticleCache {
           : "Generating missing chunks.";
       });
       await this.save(job);
-      for (const [index, chunk] of chunks.entries()) {
+      const processed = new Set<number>();
+      while (processed.size < chunks.length) {
         if (!stillRunning()) break;
+        const position = automatic ? this.liveJobPosition(job) : 0;
+        const index = nextPreparationIndex(chunks.length, processed, position);
+        if (index === undefined) break;
+        const chunk = chunks[index];
         await this.options(job);
         if (!stillRunning()) break;
         try {
@@ -714,6 +764,7 @@ export class ArticleCache {
           break;
         }
         await this.save(job);
+        processed.add(index);
       }
       if (
         automatic &&
@@ -724,7 +775,11 @@ export class ArticleCache {
           job.state = "paused";
           job.message = "Reading session changed. Completed audio is retained.";
         });
-      if (job.chunks.every((chunk) => chunk.state === "cached"))
+      if (
+        processed.size === chunks.length &&
+        job.chunks.every((chunk) => chunk.state === "cached") &&
+        ["running", "waiting"].includes(job.state)
+      )
         mobx.runInAction(() => {
           job.state = "complete";
           job.message =
