@@ -73,6 +73,38 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("prepares WAV only from verified persistent audio without synthesis", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const read = vi.spyOn(manager.vault, "getAudio").mockResolvedValue({
+      data: new ArrayBuffer(4),
+      format: "mp3",
+    });
+    const decode = vi.fn().mockResolvedValue({
+      length: 2,
+      duration: 2 / 8000,
+      sampleRate: 8000,
+      numberOfChannels: 1,
+      getChannelData: () => new Float32Array(2),
+    });
+    Object.assign(manager.system, { audioSink: { decodeAudioData: decode } });
+    const result = await manager.prepareCachedWav(job);
+    expect(result.chunks).toHaveLength(job.chunks.length);
+    expect(read).toHaveBeenCalledTimes(job.chunks.length);
+    expect(read.mock.calls.every((args) => args[3] === false)).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+    read.mockResolvedValue(null);
+    await expect(manager.prepareCachedWav(job)).rejects.toThrow("unavailable");
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("automatically persists cached full articles but does not buy missing audio for an unmetered provider", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);

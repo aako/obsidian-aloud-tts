@@ -228,6 +228,7 @@ export class PersistentVaultCache implements AudioCache {
     text: string,
     settings: TTSModelOptions,
     format: MediaFormat,
+    recoverOrphans = true,
   ): Promise<AudioData | null> {
     if (format !== "mp3") return null;
     const key = hashAudioInputs(text, settings, format);
@@ -237,7 +238,8 @@ export class PersistentVaultCache implements AudioCache {
       `${folder}/${key}`,
       validReference,
     );
-    if (!saved) return this.recoverOrphan(folder, key, format);
+    if (!saved)
+      return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
     try {
       const data = await this.adapter.readBinary(
         `${folder}/${saved.value.file}`,

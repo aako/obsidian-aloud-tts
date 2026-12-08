@@ -1,6 +1,7 @@
 import * as mobx from "mobx";
 import { relocatedVaultPath } from "./util/VaultPathRelocation";
 import { zippedMP3Chunks } from "./CachedAudioZip";
+import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
 import {
   AudioSystem,
   AudioTextOptions,
@@ -242,6 +243,76 @@ export class ArticleCache {
   }
 
   /** Export only verified cached bytes. Absolutely no network synthesis requests. */
+  /** Prototype: verified reads only, no synthesis or orphan repair. */
+  async prepareCachedWav(
+    job: ArticleJob,
+    progress: (done: number, total: number) => void = () => undefined,
+  ): Promise<PreparedWav> {
+    const opts = await this.options(job);
+    const chunks = buildTrack(opts, job.chunkType).chunks;
+    const voiceOptions = this.system.ttsModel.convertToOptions(
+      this.system.settings,
+    );
+    const keys = chunks.map((chunk) =>
+      hashAudioInputs(chunk.text, voiceOptions, "mp3"),
+    );
+    const folder = this.vault.folder;
+    const valid = (): boolean =>
+      this.voice() === job.voice &&
+      this.system.settings.chunkType === job.chunkType &&
+      this.vault.folder === folder &&
+      keys.length === job.chunks.length &&
+      keys.every((key, index) => key === job.chunks[index].key);
+    if (!valid()) throw new Error("Article cache identity changed.");
+    const result = await assemblePreparedWav(
+      chunks.length,
+      async (index) => {
+        if (!valid()) throw new Error("Article cache identity changed.");
+        return this.vault.getAudio(
+          chunks[index].text,
+          voiceOptions,
+          "mp3",
+          false,
+        );
+      },
+      (data) => this.system.audioSink.decodeAudioData(data),
+      progress,
+    );
+    await this.options(job);
+    if (!valid()) throw new Error("Article cache identity changed.");
+    return result;
+  }
+
+  async exportPreparedWav(
+    job: ArticleJob,
+    directory: string,
+    progress: (done: number, total: number) => void,
+  ): Promise<string> {
+    const prepared = await this.prepareCachedWav(job, progress);
+    const folder = cacheFolder(directory);
+    const target = `${folder}/Prepared-test-${crypto.randomUUID()}.wav`;
+    const temporary = `${target}.tmp`;
+    await ensureFolder(this.vault.adapter, folder);
+    if (await this.vault.adapter.exists(target))
+      throw new Error("Prepared test output already exists.");
+    try {
+      await this.vault.adapter.writeBinary(temporary, prepared.wav);
+      if (
+        (await this.vault.adapter.stat(temporary))?.size !==
+        prepared.wav.byteLength
+      )
+        throw new Error("Prepared test output write verification failed.");
+      if (await this.vault.adapter.exists(target))
+        throw new Error("Prepared test output already exists.");
+      await this.vault.adapter.rename(temporary, target);
+    } catch (error) {
+      if (await this.vault.adapter.exists(temporary))
+        await this.vault.adapter.remove(temporary);
+      throw error;
+    }
+    return target;
+  }
+
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
     if (job.state !== "complete")
       throw new Error("Finish caching all chunks before exporting.");
