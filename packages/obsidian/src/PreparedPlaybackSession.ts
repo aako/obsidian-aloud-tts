@@ -1,0 +1,124 @@
+import { preparedChunkAtTime, type PreparedWav } from "./PreparedWav";
+
+const mediaEvents = [
+  "loadedmetadata",
+  "play",
+  "playing",
+  "pause",
+  "waiting",
+  "stalled",
+  "seeked",
+  "ended",
+  "error",
+] as const;
+
+interface PreparedEvent {
+  event: string;
+  time: number | null;
+  hidden: boolean;
+  at: string;
+}
+
+/** A finite native audio resource. No MediaSource, synthesis or timers. */
+export class PreparedPlaybackSession {
+  private url?: string;
+  private closed = false;
+  private failure?: string;
+  private events: PreparedEvent[] = [];
+  private readonly onEvent = (event: Event): void => {
+    if (this.closed) return;
+    if (event.type !== "timeupdate") {
+      this.events.push({
+        event: event.type,
+        time: this.mediaTime,
+        hidden: document.hidden,
+        at: new Date().toISOString(),
+      });
+      if (this.events.length > 40) this.events.shift();
+    }
+    if (
+      event.type === "loadedmetadata" &&
+      (!Number.isFinite(this.audio.duration) ||
+        Math.abs(this.audio.duration - this.prepared.duration) > 0.1)
+    ) {
+      this.failure = "Native duration does not match prepared audio.";
+      this.audio.pause();
+    }
+    if (event.type === "error")
+      this.failure = "The native player could not read the prepared audio.";
+    if (event.type === "play" && this.failure) this.audio.pause();
+    this.changed();
+  };
+
+  constructor(
+    private readonly audio: HTMLAudioElement,
+    private readonly prepared: PreparedWav,
+    private readonly changed: () => void,
+  ) {}
+
+  attach(rate: number): void {
+    if (this.closed || this.url) throw new Error("Session is not reusable.");
+    this.url = URL.createObjectURL(
+      new Blob([this.prepared.wav], { type: "audio/wav" }),
+    );
+    for (const name of mediaEvents)
+      this.audio.addEventListener(name, this.onEvent);
+    this.audio.addEventListener("timeupdate", this.onEvent);
+    document.addEventListener("visibilitychange", this.onEvent);
+    this.audio.controls = true;
+    this.audio.preload = "auto";
+    this.audio.src = this.url;
+    this.audio.playbackRate = rate;
+    this.changed();
+  }
+
+  get mediaTime(): number | null {
+    const time = this.audio.currentTime;
+    return Number.isFinite(time) ? time : null;
+  }
+
+  get position(): number | undefined {
+    return preparedChunkAtTime(this.prepared, this.mediaTime ?? NaN);
+  }
+
+  get message(): string {
+    if (this.failure) return this.failure;
+    if (this.audio.ended) return "Article playback complete.";
+    const index = this.position;
+    return index === undefined
+      ? "Preparing native playback."
+      : `Chunk ${index + 1} of ${this.prepared.chunks.length}`;
+  }
+
+  diagnostics(): unknown {
+    return {
+      schema: "aloud-prepared-playback-v1",
+      engine: "prepared-experimental",
+      expectedDuration: this.prepared.duration,
+      duration: Number.isFinite(this.audio.duration)
+        ? this.audio.duration
+        : null,
+      currentTime: this.mediaTime,
+      position: this.position,
+      paused: this.audio.paused,
+      ended: this.audio.ended,
+      readyState: this.audio.readyState,
+      hidden: document.hidden,
+      events: this.events.slice(),
+    };
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    document.removeEventListener("visibilitychange", this.onEvent);
+    for (const name of mediaEvents)
+      this.audio.removeEventListener(name, this.onEvent);
+    this.audio.removeEventListener("timeupdate", this.onEvent);
+    this.audio.pause();
+    this.audio.removeAttribute("src");
+    this.audio.load();
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = undefined;
+  }
+}

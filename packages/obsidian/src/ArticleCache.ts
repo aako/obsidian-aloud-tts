@@ -258,6 +258,7 @@ export class ArticleCache {
     );
     const folder = this.vault.folder;
     const valid = (): boolean =>
+      !this.stopped &&
       this.voice() === job.voice &&
       this.system.settings.chunkType === job.chunkType &&
       this.vault.folder === folder &&

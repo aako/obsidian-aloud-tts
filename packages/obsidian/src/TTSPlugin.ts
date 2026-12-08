@@ -368,6 +368,7 @@ export default class TTSPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    this.bridge?.closePreparedPlayback?.();
     // Do not retain an Obsidian-specific transport after the plugin unloads.
     configureSpeechifyTransport();
     await this.articleCache?.stop();

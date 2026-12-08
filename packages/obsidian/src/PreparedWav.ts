@@ -129,9 +129,10 @@ export function preparedChunkAtTime(
 ): number | undefined {
   if (!Number.isFinite(seconds) || seconds < 0 || seconds >= prepared.duration)
     return undefined;
-  const frame = Math.floor(seconds * prepared.sampleRate);
   const index = prepared.chunks.findIndex(
-    (chunk) => frame >= chunk.startFrame && frame < chunk.endFrame,
+    (chunk) =>
+      seconds >= chunk.startFrame / prepared.sampleRate &&
+      seconds < chunk.endFrame / prepared.sampleRate,
   );
   return index < 0 ? undefined : index;
 }

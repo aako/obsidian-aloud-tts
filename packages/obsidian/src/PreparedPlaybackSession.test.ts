@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PreparedPlaybackSession } from "./PreparedPlaybackSession";
+import type { PreparedWav } from "./PreparedWav";
+
+const prepared: PreparedWav = {
+  wav: new ArrayBuffer(44),
+  sampleRate: 8000,
+  channels: 1,
+  duration: 2,
+  chunks: [
+    { startFrame: 0, endFrame: 8000 },
+    { startFrame: 8000, endFrame: 16000 },
+  ],
+};
+
+function fixture() {
+  const audio = document.createElement("audio");
+  const pause = vi.spyOn(audio, "pause").mockImplementation(() => undefined);
+  const load = vi.spyOn(audio, "load").mockImplementation(() => undefined);
+  Object.defineProperty(audio, "duration", {
+    configurable: true,
+    value: 2,
+  });
+  const create = vi.fn(() => "blob:prepared-test");
+  const revoke = vi.fn();
+  const original = globalThis.URL;
+  class TestURL extends original {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  }
+  vi.stubGlobal("URL", TestURL);
+  const changed = vi.fn();
+  const session = new PreparedPlaybackSession(audio, prepared, changed);
+  return { audio, pause, load, create, revoke, changed, session };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("prepared playback session", () => {
+  it("loads one finite resource without autoplay and maps native seeks", () => {
+    const { audio, create, session } = fixture();
+    const play = vi.spyOn(audio, "play");
+    try {
+      session.attach(1.4);
+      expect(create).toHaveBeenCalledOnce();
+      expect(audio.src).toBe("blob:prepared-test");
+      expect(audio.playbackRate).toBe(1.4);
+      expect(play).not.toHaveBeenCalled();
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      audio.currentTime = 1;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(session.position).toBe(1);
+      expect(session.message).toBe("Chunk 2 of 2");
+      expect(session.diagnostics()).toMatchObject({
+        engine: "prepared-experimental",
+        currentTime: 1,
+        position: 1,
+      });
+    } finally {
+      session.close();
+    }
+  });
+
+  it("rejects a mismatched native duration", () => {
+    const { audio, pause, session } = fixture();
+    try {
+      session.attach(1);
+      Object.defineProperty(audio, "duration", { value: 3 });
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(pause).toHaveBeenCalled();
+      expect(session.message).toContain("does not match");
+    } finally {
+      session.close();
+    }
+  });
+
+  it("releases the source and ignores events after closing", () => {
+    const { audio, changed, pause, load, revoke, session } = fixture();
+    session.attach(1);
+    session.close();
+    session.close();
+    expect(pause).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith("blob:prepared-test");
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(audio.hasAttribute("src")).toBe(false);
+    changed.mockClear();
+    audio.dispatchEvent(new Event("seeked"));
+    expect(changed).not.toHaveBeenCalled();
+    expect(() => session.attach(1)).toThrow("not reusable");
+  });
+});

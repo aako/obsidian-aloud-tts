@@ -29,6 +29,7 @@ import { readingFingerprint } from "./ReadingProgress";
 import type { ReadingProgress } from "./ReadingProgress";
 import type { ArticleCache, ArticleJob } from "./ArticleCache";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
+import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
 import { selectCurrentArticleCacheJob } from "./components/ArticleCacheSelection";
 import { scrollToSpokenRange } from "./ReadingViewHighlight";
 import {
@@ -82,6 +83,7 @@ export interface ObsidianBridge
   jumpToPlayingLine(): boolean;
   retryCurrentSentence(): boolean;
   copyPlaybackDiagnostics(): Promise<boolean>;
+  closePreparedPlayback?(): void;
   readingProgressLabel(): string | undefined;
 }
 
@@ -122,6 +124,7 @@ type PdfFileView = {
 /** observable class for obsidian related implementation to activate audio */
 export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
+  private preparedModal?: PreparedPlaybackModal;
   // the editor that was last interacted with for playing audio.
   active: MarkdownFileInfo | null = null;
   activeEditorView: MarkdownView | null;
@@ -430,7 +433,13 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         frontmatter?.voice_archive === true);
   };
 
+  closePreparedPlayback(): void {
+    this.preparedModal?.close();
+    this.preparedModal = undefined;
+  }
+
   destroy: () => void = () => {
+    this.closePreparedPlayback();
     this.app.workspace?.off("active-leaf-change", this._setFocusedEditor);
     this.app.workspace?.off("layout-change", this._onLayoutChange);
     this.app.workspace?.off("file-open", this._onFileOpen);
@@ -990,6 +999,20 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           );
         },
         this.version,
+        (selected) => {
+          if (!this.articleCache) return;
+          this.closePreparedPlayback();
+          const modal = new PreparedPlaybackModal(
+            this.app,
+            this.articleCache,
+            selected,
+            () => {
+              if (this.preparedModal === modal) this.preparedModal = undefined;
+            },
+          );
+          this.preparedModal = modal;
+          modal.open();
+        },
       ).open();
     } catch (error) {
       new Notice(
