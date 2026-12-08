@@ -146,6 +146,12 @@ export class ChunkLoader {
     }
   }
 
+  /** Discard work that has not started; do not cancel already billable calls. */
+  discardPendingPreloads(): void {
+    this.backgroundQueue = [];
+    this.backgroundRequestProcessor.stop();
+  }
+
   destroy(): void {
     this.backgroundRequestProcessor.stop();
     this.garbageCollector.stop();
@@ -319,33 +325,39 @@ export class ChunkLoader {
       this.synthesisSafety.unplayableSynthesisKeys.delete(requestKey);
       return cached;
     }
-    if (this.synthesisSafety.unsavedSynthesisKeys.has(requestKey)) {
-      throw new UnsavedAudioRequiresRecovery();
-    }
-    if (this.synthesisSafety.unplayableSynthesisKeys.has(requestKey)) {
-      throw new AudioConversionRequiresRecovery();
-    }
+    await measureAudioStage(
+      this.system.audioSink,
+      "synthesis-guard",
+      async () => {
+        if (this.synthesisSafety.unsavedSynthesisKeys.has(requestKey)) {
+          throw new UnsavedAudioRequiresRecovery();
+        }
+        if (this.synthesisSafety.unplayableSynthesisKeys.has(requestKey)) {
+          throw new AudioConversionRequiresRecovery();
+        }
 
-    // A vault/iCloud cache read can complete well after the user changes the
-    // voice or provider. Recheck immediately BEFORE any billable synthesis.
-    // We only enforce this for provider-tagged options from the Obsidian proxy;
-    // older direct library consumers retain their existing behavior.
-    if (context.request?.signal?.aborted) {
-      throw new DOMException("Audio request cancelled.", "AbortError");
-    }
-    if (
-      options.modelProvider &&
-      !mobx.comparer.structural(
-        options,
-        this.system.ttsModel.convertToOptions(this.system.settings),
-      )
-    ) {
-      throw new SupersededAudioRequest();
-    }
+        // A vault/iCloud cache read can complete well after the user changes the
+        // voice or provider. Recheck immediately BEFORE any billable synthesis.
+        // We only enforce this for provider-tagged options from the Obsidian proxy;
+        // older direct library consumers retain their existing behavior.
+        if (context.request?.signal?.aborted) {
+          throw new DOMException("Audio request cancelled.", "AbortError");
+        }
+        if (
+          options.modelProvider &&
+          !mobx.comparer.structural(
+            options,
+            this.system.ttsModel.convertToOptions(this.system.settings),
+          )
+        ) {
+          throw new SupersededAudioRequest();
+        }
 
-    // Check any unresolved previous attempt before even reserving provider
-    // budget. This is separate from the marker written at network dispatch.
-    await this.system.storage.checkSynthesisAllowed?.(text, options);
+        // Check any unresolved previous attempt before even reserving provider
+        // budget. This is separate from the marker written at network dispatch.
+        await this.system.storage.checkSynthesisAllowed?.(text, options);
+      },
+    );
     const dispatchContext =
       options.modelProvider === "speechify" &&
       this.system.storage.beforeSynthesisDispatch

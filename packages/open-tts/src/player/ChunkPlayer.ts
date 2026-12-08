@@ -748,7 +748,7 @@ const loadCheck = async (
     }
     audio = await pending;
   } catch (e) {
-    chunk.setFailed(e);
+    if (!isCancelled()) chunk.setFailed(e);
     throw e;
   }
 
@@ -772,6 +772,7 @@ const loadCheckLoop = (
   ) => { timelineStartSeconds: number; timelineEpoch: number },
 ): CancellablePromise<void> => {
   let cancelled = false;
+  const owner = system.audioStore.activeText;
   const inner = (): Promise<void> => {
     if (cancelled || !system.audioStore.activeText) return Promise.resolve();
     const active = system.audioStore.activeText;
@@ -839,7 +840,24 @@ const loadCheckLoop = (
       }
     });
   };
-  return CancellablePromise.cancelFn(inner(), () => {
+  const demand = inner().catch(() => {
+    // A rejected required load is not an indefinitely playing media session.
+    // An obsolete demand must never pause a replacement article.
+    if (cancelled || !owner || system.audioStore.activeText !== owner) return;
+    const sink = system.audioSink;
+    chunkLoader.discardPendingPreloads();
+    try {
+      sink.recordPipelineTiming?.("load-demand", 0, "error");
+    } catch {
+      // Diagnostic recording is best effort only.
+    }
+    if (!sink.isPlaying) return;
+    sink.pause();
+    const error = new Error("Required audio preparation failed.");
+    error.name = "AudioPreparationError";
+    sink.onPlaybackFailure?.(error);
+  });
+  return CancellablePromise.cancelFn(demand, () => {
     cancelled = true;
   });
 };

@@ -14,7 +14,13 @@ import {
 import * as React from "react";
 import { createRoot, Root } from "react-dom/client";
 import { IsPlaying } from "./components/ObsidianIsPlaying";
-import { AudioStore, AudioTextOptions } from "open-tts";
+import {
+  AudioStore,
+  AudioTextOptions,
+  azureRequestGate,
+  googleChirpRequestGate,
+  speechifyRequestGate,
+} from "open-tts";
 import type { AudioSink } from "open-tts";
 import { hashString } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
@@ -636,12 +642,31 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       new Notice("Playback diagnostics are unavailable.");
       return false;
     }
+    const settings = this.settings.settings;
+    const provider = settings.modelProvider;
+    const gate =
+      provider === "speechify"
+        ? speechifyRequestGate
+        : provider === "google_chirp"
+          ? googleChirpRequestGate
+          : provider === "azure"
+            ? azureRequestGate
+            : undefined;
+    const budget =
+      provider === "speechify"
+        ? settings.speechifyMonthlyBudget
+        : provider === "google_chirp"
+          ? settings.googleChirpMonthlyBudget
+          : provider === "azure"
+            ? settings.azureMonthlyBudget
+            : undefined;
     try {
       await navigator.clipboard.writeText(
         JSON.stringify(
           {
             pluginVersion: this.version ?? "unknown",
             playback: snapshot,
+            synthesis: { provider, budget, gate: gate?.getDiagnostics() },
           },
           null,
           2,

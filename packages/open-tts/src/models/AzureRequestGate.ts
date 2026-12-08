@@ -85,6 +85,26 @@ export class AzureRequestGate {
     return this.ledger.month === currentMonth() ? this.ledger.characters : 0;
   }
 
+  /** Read-only, numeric state: no text, credentials or provider response bodies. */
+  getDiagnostics() {
+    const now = Date.now();
+    const recent = this.ledger.starts.filter(
+      (x) => x > now - 60_000 && x <= now,
+    );
+    const until = Math.max(
+      this.ledger.blockedUntil,
+      recent.length >= 12 ? recent[0] + 60_001 : 0,
+    );
+    return {
+      initialized: this.initialized,
+      active: this.active,
+      queued: this.queue.length,
+      charactersUsed: this.used,
+      startsInLastMinute: recent.length,
+      waitMs: Math.max(0, until - now),
+    };
+  }
+
   defer(milliseconds: number): void {
     if (Number.isFinite(milliseconds) && milliseconds > 0) {
       this.ledger.blockedUntil = Math.max(
