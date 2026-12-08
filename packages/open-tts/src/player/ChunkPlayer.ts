@@ -507,6 +507,20 @@ export function hasPlaybackRunway(
   );
 }
 
+/** A refused lookahead must not interrupt already playable audio. */
+export async function waitForRecoveryBufferDrain(
+  sink: AudioSink,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  while (isCurrent()) {
+    const ahead = sink.bufferedAheadSeconds;
+    if (ahead === undefined || !Number.isFinite(ahead) || ahead <= 0.05)
+      return true;
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 function nextToLoad(
   active: ActiveAudioText,
   maxBufferAhead: number,
@@ -840,7 +854,7 @@ const loadCheckLoop = (
       }
     });
   };
-  const demand = inner().catch((cause: unknown) => {
+  const demand = inner().catch(async (cause: unknown) => {
     // A rejected required load is not an indefinitely playing media session.
     // An obsolete demand must never pause a replacement article.
     if (cancelled || !owner || system.audioStore.activeText !== owner) return;
@@ -851,13 +865,23 @@ const loadCheckLoop = (
     } catch {
       // Diagnostic recording is best effort only.
     }
-    if (!sink.isPlaying) return;
+    const isCurrent = (): boolean =>
+      !cancelled && system.audioStore.activeText === owner && sink.isPlaying;
+    if (!isCurrent()) return;
+    const needsReview =
+      cause instanceof Error && cause.name === "SpeechifySynthesisNeedsReview";
+    // Only defer a journal refusal when the current sentence is mapped to
+    // playable media. Never skip the blocked sentence or purchase it again.
+    // A sentence transition, seek, pause or replacement cancels this demand.
+    if (needsReview && owner.currentChunk?.timelineEndSeconds != null) {
+      if (!(await waitForRecoveryBufferDrain(sink, isCurrent))) return;
+    }
+    if (!isCurrent()) return;
     sink.pause();
     const error = new Error("Required audio preparation failed.");
-    error.name =
-      cause instanceof Error && cause.name === "SpeechifySynthesisNeedsReview"
-        ? "SpeechifySynthesisNeedsReview"
-        : "AudioPreparationError";
+    error.name = needsReview
+      ? "SpeechifySynthesisNeedsReview"
+      : "AudioPreparationError";
     sink.onPlaybackFailure?.(error);
   });
   return CancellablePromise.cancelFn(demand, () => {
