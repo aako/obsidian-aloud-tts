@@ -64,6 +64,53 @@ describe("durable Speechify synthesis safety", () => {
     ).toBeUndefined();
   });
 
+  it("requires explicit approval for a stale marker and keeps it until verified audio is saved", async () => {
+    const { adapter, files, writes } = fakeAdapter();
+    const old = new SpeechifySynthesisJournal(adapter, folder);
+    await old.beforeDispatch(text, options);
+    await old.beforeDispatch("another chunk", options);
+    const original = [...files.entries()];
+    const restarted = new SpeechifySynthesisJournal(adapter, folder);
+    await expect(restarted.assertAllowed(text, options)).rejects.toBeInstanceOf(
+      SpeechifySynthesisNeedsReview,
+    );
+    await expect(
+      restarted.assertAllowed(text, options, true),
+    ).resolves.toBeUndefined();
+    await restarted.beforeDispatch(text, options, true);
+    expect([...files.entries()]).toEqual(original);
+    expect(writes).toHaveBeenCalledTimes(2);
+    await expect(
+      restarted.beforeDispatch(text, options, true),
+    ).rejects.toBeInstanceOf(SpeechifySynthesisNeedsReview);
+    await expect(
+      restarted.assertAllowed("another chunk", options),
+    ).rejects.toBeInstanceOf(SpeechifySynthesisNeedsReview);
+    await restarted.audioSaved(text, options);
+    expect(files.size).toBe(1);
+    await expect(
+      restarted.assertAllowed(text, options),
+    ).resolves.toBeUndefined();
+  });
+
+  it("does not allow explicit retry of a malformed persisted marker", async () => {
+    const { adapter, files } = fakeAdapter();
+    await new SpeechifySynthesisJournal(adapter, folder).beforeDispatch(
+      text,
+      options,
+    );
+    const key = [...files.keys()][0];
+    files.set(key, "{incomplete");
+    await expect(
+      new SpeechifySynthesisJournal(adapter, folder).beforeDispatch(
+        text,
+        options,
+        true,
+      ),
+    ).rejects.toBeInstanceOf(SpeechifySynthesisNeedsReview);
+    expect(files.get(key)).toBe("{incomplete");
+  });
+
   it("allows new synthesis only after a confirmed audio save", async () => {
     const { adapter, files } = fakeAdapter();
     const journal = new SpeechifySynthesisJournal(adapter, folder);

@@ -355,7 +355,13 @@ export class ChunkLoader {
 
         // Check any unresolved previous attempt before even reserving provider
         // budget. This is separate from the marker written at network dispatch.
-        await this.system.storage.checkSynthesisAllowed?.(text, options);
+        if (context.request?.retryInterruptedSpeechify === true)
+          await this.system.storage.checkSynthesisAllowed?.(
+            text,
+            options,
+            true,
+          );
+        else await this.system.storage.checkSynthesisAllowed?.(text, options);
       },
     );
     const dispatchContext =
@@ -366,7 +372,13 @@ export class ChunkLoader {
             request: {
               ...context.request,
               beforeDispatch: () =>
-                this.system.storage.beforeSynthesisDispatch!(text, options),
+                context.request?.retryInterruptedSpeechify === true
+                  ? this.system.storage.beforeSynthesisDispatch!(
+                      text,
+                      options,
+                      true,
+                    )
+                  : this.system.storage.beforeSynthesisDispatch!(text, options),
             },
           }
         : context;

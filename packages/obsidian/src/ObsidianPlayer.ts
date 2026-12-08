@@ -89,13 +89,27 @@ export function configurableAudioCache(
   );
 
   return {
-    async checkSynthesisAllowed(text: string, options: TTSModelOptions) {
-      if (options.modelProvider === "speechify")
-        await synthesisJournal?.assertAllowed(text, options);
+    async checkSynthesisAllowed(
+      text: string,
+      options: TTSModelOptions,
+      retryInterruptedSpeechify = false,
+    ) {
+      if (options.modelProvider === "speechify") {
+        if (retryInterruptedSpeechify)
+          await synthesisJournal?.assertAllowed(text, options, true);
+        else await synthesisJournal?.assertAllowed(text, options);
+      }
     },
-    async beforeSynthesisDispatch(text: string, options: TTSModelOptions) {
-      if (options.modelProvider === "speechify")
-        await synthesisJournal?.beforeDispatch(text, options);
+    async beforeSynthesisDispatch(
+      text: string,
+      options: TTSModelOptions,
+      retryInterruptedSpeechify = false,
+    ) {
+      if (options.modelProvider === "speechify") {
+        if (retryInterruptedSpeechify)
+          await synthesisJournal?.beforeDispatch(text, options, true);
+        else await synthesisJournal?.beforeDispatch(text, options);
+      }
     },
     async getAudio(
       text: string,

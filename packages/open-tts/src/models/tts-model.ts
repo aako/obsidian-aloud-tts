@@ -27,6 +27,8 @@ export interface AudioTextContext {
     priority?: "foreground" | "background";
     signal?: AbortSignal;
     budgetLimit?: number;
+    /** Explicit manual article-render approval; never set by automatic playback. */
+    retryInterruptedSpeechify?: boolean;
     onWait?: () => void;
     /** Durable provider-specific guard invoked AFTER budget reservation, BEFORE HTTP dispatch. */
     beforeDispatch?: () => Promise<void>;

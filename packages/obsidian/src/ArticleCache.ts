@@ -459,7 +459,22 @@ export class ArticleCache {
     job: ArticleJob,
     consent = false,
     automatic?: () => boolean,
+    retryInterruptedSpeechify = false,
   ): Promise<void> {
+    if (retryInterruptedSpeechify) {
+      const gate = speechifyRequestGate.getDiagnostics();
+      if (
+        automatic ||
+        this.system.settings.modelProvider !== "speechify" ||
+        this.system.audioStore.activeText?.isPlaying ||
+        gate.active ||
+        gate.queued
+      ) {
+        throw new Error(
+          "Pause playback and finish all Speechify requests before approving an interrupted render retry.",
+        );
+      }
+    }
     if (this.busy)
       throw new Error("Pause the running article job before starting another.");
     this.busy = true;
@@ -562,6 +577,9 @@ export class ArticleCache {
               request: {
                 priority: "background",
                 budgetLimit: automatic ? undefined : limit,
+                ...(retryInterruptedSpeechify
+                  ? { retryInterruptedSpeechify: true }
+                  : {}),
                 signal: controller.signal,
                 onWait: () => {
                   mobx.runInAction(() => {
