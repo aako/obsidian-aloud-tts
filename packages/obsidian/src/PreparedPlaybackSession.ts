@@ -114,11 +114,12 @@ export class PreparedPlaybackSession {
         this.audio.paused ||
         this.audio.ended)
     ) {
-      this.confirmedTime = this.mediaTime ?? this.confirmedTime;
-      this.confirmedPosition =
-        this.audio.ended && this.confirmedTime >= this.audio.duration
-          ? this.chunkCount - 1
-          : (this.position ?? this.confirmedPosition);
+      this.confirmedTime = this.audio.ended
+        ? this.audio.duration
+        : (this.mediaTime ?? this.confirmedTime);
+      this.confirmedPosition = this.audio.ended
+        ? this.chunkCount - 1
+        : (this.position ?? this.confirmedPosition);
     }
     this.changed();
   };
@@ -216,10 +217,20 @@ export class PreparedPlaybackSession {
     return this.prepared.chunks.length;
   }
 
-  seekToChunk(position: number): void {
+  timeForChunk(position: number): number | undefined {
     const chunk = this.prepared.chunks[position];
-    if (!this.isReady || !chunk) return;
-    const time = chunk.startFrame / this.prepared.sampleRate;
+    return this.isReady && chunk
+      ? chunk.startFrame / this.prepared.sampleRate
+      : undefined;
+  }
+
+  chunkAtTime(seconds: number): number | undefined {
+    return preparedChunkAtTime(this.prepared, seconds);
+  }
+
+  seekToChunk(position: number): void {
+    const time = this.timeForChunk(position);
+    if (time === undefined) return;
     this.seekAnchor = { position, time };
     this.audio.currentTime = time;
     this.changed();

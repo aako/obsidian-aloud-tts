@@ -15,35 +15,30 @@ interface Gesture {
 export function PlaybackTimeline({
   state,
   seek,
+  sentenceAtTime,
+  onScrub,
 }: {
   state: PlaybackPresentation;
   seek?: (seconds: number) => void;
+  sentenceAtTime?: (seconds: number) => number | undefined;
+  onScrub?: (scrubbing: boolean) => void;
 }): React.ReactElement {
+  const hitArea = React.useRef<HTMLDivElement>(null);
   const rail = React.useRef<HTMLDivElement>(null);
   const input = React.useRef<HTMLInputElement>(null);
   const gesture = React.useRef<Gesture>();
+  const lastGesture = React.useRef(-Infinity);
   const [preview, setPreview] = React.useState<number>();
-  React.useLayoutEffect(() => {
-    const element = input.current;
-    if (!element) return;
-    // Obsidian handles swipes on an ancestor of the note. Claim only touches
-    // originating on the active scrubber, leaving native vertical scrolling.
-    const events = ["touchstart", "touchmove", "touchend", "touchcancel"];
-    const keepInScrubber = (event: Event): void => {
-      if (!element.disabled) event.stopPropagation();
-    };
-    for (const name of events)
-      element.addEventListener(name, keepInScrubber, { passive: true });
-    return () => {
-      for (const name of events)
-        element.removeEventListener(name, keepInScrubber);
-    };
-  }, []);
   const duration =
     state.duration && Number.isFinite(state.duration) ? state.duration : 0;
   const current = state.elapsed ?? 0;
   const pending = preview ?? state.pendingTime;
-  const status = playbackStatus(state);
+  const previewPosition =
+    preview === undefined ? undefined : sentenceAtTime?.(preview);
+  const status =
+    previewPosition === undefined
+      ? playbackStatus(state)
+      : `Sentence ${previewPosition + 1}`;
   const at = (seconds: number): string =>
     `${duration ? Math.max(0, Math.min(100, (seconds / duration) * 100)) : 0}%`;
   const timeAt = (x: number): number => {
@@ -54,16 +49,176 @@ export function PlaybackTimeline({
     );
   };
   const cancel = (): void => {
+    if (!gesture.current) return;
     gesture.current = undefined;
+    lastGesture.current = performance.now();
     setPreview(undefined);
+    onScrub?.(false);
   };
+
+  const begin = (id: number, x: number, y: number): void => {
+    gesture.current = { id, x, y, horizontal: false };
+    setPreview(current);
+    onScrub?.(true);
+  };
+  const move = (id: number, x: number, y: number): boolean => {
+    const start = gesture.current;
+    if (!start || start.id !== id) return false;
+    if (!start.horizontal) {
+      const horizontal = Math.abs(x - start.x);
+      const vertical = Math.abs(y - start.y);
+      if (vertical > 6 && vertical > horizontal) {
+        cancel();
+        return false;
+      }
+      if (horizontal < 5) return false;
+      start.horizontal = true;
+    }
+    setPreview(timeAt(x));
+    return true;
+  };
+  const commit = (id: number, x: number): void => {
+    if (gesture.current?.id !== id) return;
+    cancel();
+    seek?.(timeAt(x));
+  };
+  const enabled = !!seek && duration > 0;
+  const touch = React.useRef({ enabled, begin, move, commit, cancel });
+  React.useLayoutEffect(() => {
+    touch.current = { enabled, begin, move, commit, cancel };
+  });
+  React.useLayoutEffect(() => {
+    const element = hitArea.current;
+    if (!element) return;
+    // WebKit's native range UI can swallow pointer release and feed Obsidian's
+    // ancestor swipe listener. Keep the native input for keyboard/VoiceOver,
+    // and handle direct touches only on this rail's 44px hit area.
+    const start = (event: TouchEvent): void => {
+      if (!touch.current.enabled) return;
+      event.stopPropagation();
+      if (event.touches.length !== 1) {
+        touch.current.cancel();
+        return;
+      }
+      const point = event.changedTouches[0];
+      touch.current.begin(point.identifier, point.clientX, point.clientY);
+    };
+    const update = (event: TouchEvent): void => {
+      if (!touch.current.enabled) return;
+      event.stopPropagation();
+      const point = Array.from(event.changedTouches).find(
+        (item) => item.identifier === gesture.current?.id,
+      );
+      if (
+        point &&
+        touch.current.move(point.identifier, point.clientX, point.clientY) &&
+        event.cancelable
+      )
+        event.preventDefault();
+    };
+    const end = (event: TouchEvent): void => {
+      if (!touch.current.enabled) return;
+      event.stopPropagation();
+      const point = Array.from(event.changedTouches).find(
+        (item) => item.identifier === gesture.current?.id,
+      );
+      if (point) touch.current.commit(point.identifier, point.clientX);
+    };
+    const abort = (event: TouchEvent): void => {
+      if (!touch.current.enabled) return;
+      event.stopPropagation();
+      touch.current.cancel();
+    };
+    const view = element.ownerDocument.defaultView;
+    const abortWithEscape = (event: KeyboardEvent): void => {
+      // Obsidian handles Escape before the range's React handler. Claim it
+      // only when this focused scrubber is in the middle of a gesture.
+      if (
+        event.key !== "Escape" ||
+        !gesture.current ||
+        !element.contains(element.ownerDocument.activeElement)
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      touch.current.cancel();
+    };
+    view?.addEventListener("keydown", abortWithEscape, true);
+    element.addEventListener("touchstart", start, { passive: true });
+    element.addEventListener("touchmove", update, { passive: false });
+    element.addEventListener("touchend", end, { passive: true });
+    element.addEventListener("touchcancel", abort, { passive: true });
+    return () => {
+      view?.removeEventListener("keydown", abortWithEscape, true);
+      element.removeEventListener("touchstart", start);
+      element.removeEventListener("touchmove", update);
+      element.removeEventListener("touchend", end);
+      element.removeEventListener("touchcancel", abort);
+    };
+  }, []);
+  React.useLayoutEffect(() => {
+    if (!enabled) touch.current.cancel();
+  }, [enabled]);
 
   return (
     <div
       className="tts-v3-timeline"
       data-preview={preview !== undefined || undefined}
     >
-      <div className="tts-v3-scrub" dir="ltr">
+      <div
+        className="tts-v3-scrub"
+        dir="ltr"
+        ref={hitArea}
+        data-enabled={enabled || undefined}
+        onPointerDown={(event) => {
+          if (
+            !enabled ||
+            event.pointerType === "touch" ||
+            !event.isPrimary ||
+            event.button !== 0
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          input.current?.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          begin(event.pointerId, event.clientX, event.clientY);
+        }}
+        onPointerMove={(event) => {
+          if (
+            event.pointerType !== "touch" &&
+            gesture.current?.id === event.pointerId
+          ) {
+            event.stopPropagation();
+            move(event.pointerId, event.clientX, event.clientY);
+          }
+        }}
+        onPointerUp={(event) => {
+          if (
+            event.pointerType !== "touch" &&
+            gesture.current?.id === event.pointerId
+          ) {
+            event.stopPropagation();
+            commit(event.pointerId, event.clientX);
+          }
+        }}
+        onLostPointerCapture={(event) => {
+          if (event.pointerType !== "touch") cancel();
+        }}
+        onPointerCancel={(event) => {
+          if (event.pointerType !== "touch") cancel();
+        }}
+        onClick={(event) => {
+          // Some mediated clicks (including macOS iPhone Mirroring) arrive
+          // without a pointer sequence on the rail.
+          if (
+            enabled &&
+            event.detail &&
+            performance.now() - lastGesture.current > 500
+          )
+            seek?.(timeAt(event.clientX));
+        }}
+      >
         <div className="tts-v3-rail" ref={rail} aria-hidden="true">
           {state.preparedRanges?.map(([begin, end]) => (
             <span
@@ -105,51 +260,11 @@ export function PlaybackTimeline({
           max={duration || 1}
           step="any"
           value={Math.min(current, duration)}
-          onChange={(event) => seek?.(event.currentTarget.valueAsNumber)}
-          onPointerDown={(event) => {
-            if (!event.isPrimary || event.button !== 0) return;
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.focus({ preventScroll: true });
-            event.currentTarget.setPointerCapture(event.pointerId);
-            gesture.current = {
-              id: event.pointerId,
-              x: event.clientX,
-              y: event.clientY,
-              horizontal: false,
-            };
+          onChange={(event) => {
+            if (!gesture.current) seek?.(event.currentTarget.valueAsNumber);
           }}
-          onPointerMove={(event) => {
-            const start = gesture.current;
-            if (!start || start.id !== event.pointerId) return;
-            event.stopPropagation();
-            if (!start.horizontal) {
-              const horizontal = Math.abs(event.clientX - start.x);
-              const vertical = Math.abs(event.clientY - start.y);
-              if (vertical > 6 && vertical > horizontal) {
-                cancel();
-                return;
-              }
-              if (horizontal < 5) return;
-              start.horizontal = true;
-            }
-            setPreview(timeAt(event.clientX));
-          }}
-          onPointerUp={(event) => {
-            if (gesture.current?.id !== event.pointerId) return;
-            event.stopPropagation();
-            cancel();
-            seek?.(timeAt(event.clientX));
-          }}
-          onLostPointerCapture={cancel}
-          onPointerCancel={cancel}
           onBlur={cancel}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && gesture.current) {
-              event.stopPropagation();
-              cancel();
-              return;
-            }
             const target = {
               Home: 0,
               End: duration,
@@ -174,7 +289,7 @@ export function PlaybackTimeline({
         <span>{formatPlaybackTime(duration || undefined)}</span>
       </div>
       <span className="tts-v3-sr" role="status">
-        {state.phase === "starting" ? "Preparing audio" : status}
+        {state.phase === "starting" ? "Preparing audio" : playbackStatus(state)}
       </span>
     </div>
   );

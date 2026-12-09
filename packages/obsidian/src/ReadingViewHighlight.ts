@@ -341,6 +341,7 @@ export class ReadingViewHighlight {
     if (
       !this.player.autoScrollEnabled ||
       !active.isPlaying ||
+      this.bridge?.isListeningViewOpen ||
       container?.querySelector(".tts-v3-timeline[data-preview]") ||
       document.hidden
     ) {

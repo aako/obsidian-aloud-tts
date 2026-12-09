@@ -306,6 +306,24 @@ export class PreparedPlaybackPanel {
     });
   }
 
+  activatePrimary(): void {
+    const phase = this.presentation.phase;
+    if (phase === "failed") this.retry();
+    else if (phase === "starting" || phase === "waiting" || phase === "seeking")
+      this.cancelPending();
+    else this.togglePlay();
+  }
+
+  startOver(): void {
+    if (this.returning || this.retired) return;
+    if (!this.committed || !this.session?.isReady) {
+      this.restart?.(0);
+      return;
+    }
+    this.session.seekToChunk(0);
+    if (!this.session.isPlaying) void this.session.requestPlay();
+  }
+
   togglePlay(): void {
     if (!this.committed || this.returning || !this.session) return;
     if (this.session.isPlaying) this.session.pause();
@@ -314,6 +332,16 @@ export class PreparedPlaybackPanel {
 
   seek(seconds: number): void {
     if (this.committed && !this.returning) this.session?.seekToTime(seconds);
+  }
+
+  timeForSentence(index: number): number | undefined {
+    return this.session?.timeForChunk(index);
+  }
+
+  sentenceAtTime(seconds: number): number | undefined {
+    if (seconds >= (this.presentation.duration ?? Infinity))
+      return this.presentation.count - 1;
+    return this.session?.chunkAtTime(seconds);
   }
 
   jump(index: number): void {

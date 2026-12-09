@@ -241,7 +241,8 @@ export default class TTSPlugin extends Plugin {
         } else if (this.player.activeText?.isPlaying) {
           this.player.activeText?.pause();
         } else {
-          this.player.activeText?.play();
+          if (active.position < 0) active.setPosition(0);
+          active.play();
         }
       },
     });
@@ -319,27 +320,44 @@ export default class TTSPlugin extends Plugin {
       },
     });
 
-    this.addCommand({
-      id: "seek-backward-15",
-      name: "Seek backward 15 seconds",
-      checkCallback: (checking) => {
-        if (checking) return !!this.player.activeText;
-        const before = this.audio.currentTime;
-        const target = before - 15;
-        if (target < 0) {
-          this.player.activeText?.goToPrevious();
-        } else {
-          this.audio.currentTime = target;
-        }
-      },
-    });
+    for (const [direction, offset] of [
+      ["backward", -15],
+      ["forward", 15],
+    ] as const) {
+      this.addCommand({
+        id: `seek-${direction}-15`,
+        name: `Seek ${direction} 15 seconds`,
+        checkCallback: (checking) => {
+          const prepared = this.bridge.preparedPlayback;
+          if (prepared) {
+            const { duration, elapsed } = prepared.presentation;
+            if (duration === undefined || elapsed === undefined) return false;
+            if (!checking) prepared.seek(elapsed + offset);
+            return true;
+          }
+          const stable = this.player.activeText;
+          if (!stable) return false;
+          if (!checking) {
+            const target = this.audio.currentTime + offset;
+            if (target < 0) stable.goToPrevious();
+            else this.audio.currentTime = target;
+          }
+          return true;
+        },
+      });
+    }
 
     this.addCommand({
-      id: "seek-forward-15",
-      name: "Seek forward 15 seconds",
+      id: "stop-playback",
+      name: "Stop playback",
       checkCallback: (checking) => {
-        if (checking) return !!this.player.activeText;
-        this.audio.currentTime = this.audio.currentTime + 15;
+        if (!this.bridge.preparedPlayback && !this.player.activeText)
+          return false;
+        if (!checking) {
+          this.bridge.closePreparedPlayback?.();
+          this.player.closePlayer();
+        }
+        return true;
       },
     });
 
@@ -371,7 +389,8 @@ export default class TTSPlugin extends Plugin {
           !this.bridge.preparedReadingPosition
         )
           return false;
-        if (!checking) this.bridge.jumpToPlayingLine();
+        if (!checking && !this.globalMobilePlayerHost?.returnToSpokenText())
+          this.bridge.jumpToPlayingLine();
         return true;
       },
     });
