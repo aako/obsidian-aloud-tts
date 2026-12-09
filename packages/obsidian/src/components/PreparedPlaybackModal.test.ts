@@ -78,7 +78,7 @@ function fixture() {
   modal.onOpen();
   const audio = root.querySelector("audio")!;
   Object.defineProperty(audio, "duration", { value: 2 });
-  const done = [...root.querySelectorAll("button")].find(
+  const done = Array.from(root.querySelectorAll("button")).find(
     (button) => button.textContent === "Close and Return to Stable",
   )!;
   return { store, modal, root, finish, fail, audio, done, save, released };
