@@ -64,6 +64,25 @@ describe("prepared playback session", () => {
     }
   });
 
+  it("presents the final sentence and total when native completion rounds the clock down", () => {
+    const { audio, session } = fixture();
+    try {
+      session.attach(1);
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      audio.currentTime = 1.99;
+      Object.defineProperty(audio, "ended", { value: true });
+      audio.dispatchEvent(new Event("ended"));
+      expect(session.presentation).toMatchObject({
+        phase: "finished",
+        position: 1,
+        elapsed: 2,
+        duration: 2,
+      });
+    } finally {
+      session.close();
+    }
+  });
+
   it("honors an explicit play only after validating and restoring position", async () => {
     const { audio, session } = fixture();
     const play = vi.spyOn(audio, "play").mockResolvedValue();

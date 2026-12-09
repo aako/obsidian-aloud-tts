@@ -98,3 +98,14 @@
 **Justification:** Physical Mirroring exposed Obsidian's sidebar gesture handler inside the original scrub region. The compact player needs scoped host fixes and verification before introducing an alternate viewport that also owns navigation and the note's editing and scrolling state. V3 §7 explicitly permits this order.
 **Outcome:** applied
 **Ref:** docs/design/aloud-v3/ALOUD-DESIGN-v3.md and the V3 QA report.
+
+## Q11 — Aloud Listening View — Tradeoff
+
+**Question:** How should the full-height presentation keep the original note and the playback session intact?
+**Options considered:** Replace the active leaf / move the article into a new workspace tab / use an Obsidian modal with a view-scoped reading surface.
+**Chosen:** Present Listening View through a full-height Obsidian modal on mobile. Move the same transport presentation into it, suspend background note auto-follow, and leave the active Markdown leaf and host navigation in place.
+**Decided-by:** agent
+**Justification:** Obsidian's modal provides focus and selection restoration. Keeping the Markdown leaf active preserves the source identity checked by prepared startup and engine handoffs. Making the modal's content independently scrollable avoids global navigation overrides and keeps playback outside the presentation lifecycle.
+**Outcome:** applied
+**Ref:** V3 §7–8, published ios.53 PR #52.
+**Supersedes:** Q10 — the compact player is published and the user authorized the Listening View increment.

@@ -63,7 +63,7 @@ beforeEach(() => {
 describe("global phone dock", () => {
   it("displays the same prepared playback snapshot when returning to the source note", async () => {
     const settings = await createTestSettingsStore();
-    const togglePlay = vi.fn();
+    const activatePrimary = vi.fn();
     const preparedPlayback = {
       sourcePath: "Articles/Whose Leash.md",
       presentation: {
@@ -73,7 +73,7 @@ describe("global phone dock", () => {
         duration: 1238,
         elapsed: 252,
       },
-      togglePlay,
+      activatePrimary,
     } as unknown as PreparedPlaybackPanel;
     const bridge = { ...phoneBridge(), preparedPlayback };
     const player = samplePlayer(false);
@@ -104,7 +104,7 @@ describe("global phone dock", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    expect(togglePlay).toHaveBeenCalledOnce();
+    expect(activatePrimary).toHaveBeenCalledOnce();
     expect(player.closePlayer).not.toHaveBeenCalled();
   });
 

@@ -114,11 +114,12 @@ export class PreparedPlaybackSession {
         this.audio.paused ||
         this.audio.ended)
     ) {
-      this.confirmedTime = this.mediaTime ?? this.confirmedTime;
-      this.confirmedPosition =
-        this.audio.ended && this.confirmedTime >= this.audio.duration
-          ? this.chunkCount - 1
-          : (this.position ?? this.confirmedPosition);
+      this.confirmedTime = this.audio.ended
+        ? this.audio.duration
+        : (this.mediaTime ?? this.confirmedTime);
+      this.confirmedPosition = this.audio.ended
+        ? this.chunkCount - 1
+        : (this.position ?? this.confirmedPosition);
     }
     this.changed();
   };

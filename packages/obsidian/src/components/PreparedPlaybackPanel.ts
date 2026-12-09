@@ -306,6 +306,24 @@ export class PreparedPlaybackPanel {
     });
   }
 
+  activatePrimary(): void {
+    const phase = this.presentation.phase;
+    if (phase === "failed") this.retry();
+    else if (phase === "starting" || phase === "waiting" || phase === "seeking")
+      this.cancelPending();
+    else this.togglePlay();
+  }
+
+  startOver(): void {
+    if (this.returning || this.retired) return;
+    if (!this.committed || !this.session?.isReady) {
+      this.restart?.(0);
+      return;
+    }
+    this.session.seekToChunk(0);
+    if (!this.session.isPlaying) void this.session.requestPlay();
+  }
+
   togglePlay(): void {
     if (!this.committed || this.returning || !this.session) return;
     if (this.session.isPlaying) this.session.pause();

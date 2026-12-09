@@ -217,9 +217,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     phase === "starting" || phase === "waiting" || phase === "seeking";
   const primary = (): void => {
     if (prepared) {
-      if (phase === "failed") prepared.retry();
-      else if (cancel) prepared.cancelPending();
-      else prepared.togglePlay();
+      prepared.activatePrimary();
     } else if (active) {
       if (phase === "failed") bridge.retryCurrentSentence();
       else if (cancel || phase === "playing") active.pause();
@@ -393,11 +391,39 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
             <Option
               onClick={() =>
+                closeAndRun(() => bridge.playSelection(selection.current))
+              }
+            >
+              Play selection or from cursor
+            </Option>
+            <Option
+              onClick={() => closeAndRun(() => void bridge.playDocument())}
+            >
+              Play whole note from start
+            </Option>
+            <Option
+              onClick={() =>
                 closeAndRun(() => void bridge.playFromHere(selection.current))
               }
             >
               Play from here to end
             </Option>
+            {bridge.hasSavedReading() && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.resumeSavedReading())
+                }
+              >
+                Resume saved reading
+              </Option>
+            )}
+            {(phase !== "idle" || bridge.hasSavedReading()) && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.startOver())}
+              >
+                Start over
+              </Option>
+            )}
             {phase !== "idle" && (
               <Option
                 onClick={() =>
@@ -497,15 +523,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
               >
                 Retry buffered sentence
-              </Option>
-            )}
-            {bridge.hasSavedReading() && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.resumeSavedReading())
-                }
-              >
-                Resume saved article
               </Option>
             )}
           </div>

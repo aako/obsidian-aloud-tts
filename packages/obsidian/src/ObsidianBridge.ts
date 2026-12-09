@@ -82,7 +82,7 @@ export interface ObsidianBridge
     options?: { extendShort?: boolean },
   ) => void;
   playDetached: (text: string, filename?: string) => void;
-  playSelection: () => void;
+  playSelection: (anchor?: ReadingSelectionAnchor) => void;
   captureReadingSelection(): ReadingSelectionAnchor | undefined;
   playFromHere(anchor?: ReadingSelectionAnchor): Promise<void>;
   playDocument(): Promise<void>;
@@ -589,7 +589,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   togglePreparedPlayback(): boolean {
     const panel = this.preparedPlayback;
     if (!panel || panel.sourcePath !== this.activeMarkdownPath) return false;
-    panel.togglePlay();
+    panel.activatePrimary();
     return true;
   }
 
@@ -1027,6 +1027,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   async startOver(): Promise<void> {
     if (this.isInnermazeContext || this.readingActionPending) return;
+    const prepared = this.preparedPlayback;
+    if (prepared) {
+      prepared.startOver();
+      return;
+    }
     this.readingActionPending = true;
     const request = this.engineRequest;
     try {
@@ -1076,7 +1081,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
   }
 
-  playSelection(): void {
+  playSelection(anchor?: ReadingSelectionAnchor): void {
     if (this.isInnermazeContext) return;
     const pdfView = this.getActivePdfView();
     if (pdfView) {
@@ -1086,7 +1091,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
     const current = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (isMarkdownReadingView(current)) {
-      void this.playReadingView(current);
+      void this.playReadingView(current, anchor);
       return;
     }
     // The sticky editor is useful for Edit View, but must not override a
@@ -1186,19 +1191,25 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
   }
 
-  private async playReadingView(view: MarkdownView): Promise<void> {
+  private async playReadingView(
+    view: MarkdownView,
+    anchor?: ReadingSelectionAnchor,
+  ): Promise<void> {
     const file = view.file;
     if (!file) {
       new Notice("Open a saved note to listen in Reading View.");
       return;
     }
-    const selection = readingViewSelection(
-      view.containerEl,
-      (typeof activeWindow !== "undefined"
-        ? activeWindow
-        : window
-      ).getSelection(),
-    );
+    const selection =
+      anchor?.sourcePath === file.path
+        ? anchor.renderedText
+        : readingViewSelection(
+            view.containerEl,
+            (typeof activeWindow !== "undefined"
+              ? activeWindow
+              : window
+            ).getSelection(),
+          );
     try {
       const source = await this.app.vault.read(file);
       if (!source.trim()) return;
