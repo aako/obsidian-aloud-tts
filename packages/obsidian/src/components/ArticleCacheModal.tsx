@@ -20,7 +20,7 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
-    private onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void,
+    private onPrepared?: (job: ArticleJob, format: "wav" | "mp3" | "concat") => void,
   ) {
     super(app);
   }
@@ -64,7 +64,7 @@ export const ArticleCacheView = observer(
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
-    onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void;
+    onPrepared?: (job: ArticleJob, format: "wav" | "mp3" | "concat") => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -262,6 +262,15 @@ export const ArticleCacheView = observer(
                   onClick={() => onPrepared(job, "mp3")}
                 >
                   Open Prepared Player (Compressed, Experimental)
+                </button>
+              )}
+              {fullyVerified && onPrepared && (
+                <button
+                  type="button"
+                  disabled={preparingWav || checking || isRendering}
+                  onClick={() => onPrepared(job, "concat")}
+                >
+                  Audition MP3 Frame Copy (Test Only)
                 </button>
               )}
               {fullyVerified && onPrepared && (
