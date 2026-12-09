@@ -657,12 +657,19 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     if (signal.aborted) return;
     const sink = this.playbackSink;
     let active: Awaited<ReturnType<AudioStore["startPlayer"]>> | undefined;
+    let rejectPendingStart: ((error: DOMException) => void) | undefined;
     // Only this trial may be stopped here. A newer Play can own the store by
     // the time a rejected native promise is delivered.
     const stop = (): void => {
       if (!active || this.audio.activeText === active) this.audio.closePlayer();
     };
-    signal.addEventListener("abort", stop, { once: true });
+    const cancel = (): void => {
+      stop();
+      rejectPendingStart?.(
+        new DOMException("Engine switch cancelled.", "AbortError"),
+      );
+    };
+    signal.addEventListener("abort", cancel, { once: true });
     try {
       active = await this.audio.startPlayer(
         { ...opts, resumeChunkIndex: position },
@@ -676,6 +683,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         await Promise.race([
           sink.playUntilAudible(),
           new Promise<never>((_, reject) => {
+            rejectPendingStart = reject;
             deadline = setTimeout(
               () => reject(new Error("Stable playback did not start in time.")),
               10000,
@@ -689,7 +697,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       if (!signal.aborted && active) stop();
       throw error;
     } finally {
-      signal.removeEventListener("abort", stop);
+      signal.removeEventListener("abort", cancel);
     }
   }
 
