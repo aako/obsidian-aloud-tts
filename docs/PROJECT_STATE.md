@@ -4,6 +4,15 @@
 
 This is the durable project handover, not a substitute for reading the current code or physical-device verification. Start with [AGENTS.md](../AGENTS.md) and [release instructions](../.github/ALOUD_RELEASE.md). Check `main`, `manifest.json`, PRs, and GitHub Actions before relying on this dated baseline.
 
+## ios.51 Prerelease — 2026-12-09
+
+- `0.15.1-ios.51` is the Prepared Audio First prerelease authorized for physical iPhone acceptance through BRAT. Stable is the device-local default. Experimental is selected from the Aloud playback controls. [BRAT installation, exact-version rollback and iPhone checklist](../thoughts/shared/qa/2026-12-08-prepared-audio-transitions.md#install-ios51-through-brat)
+- [PR #49](https://github.com/aako/obsidian-aloud-tts/pull/49) contains the candidate and the [stacked engine transition changes from PR #50](https://github.com/aako/obsidian-aloud-tts/pull/50). Mango covered live and paused engine switches, native rollback, navigation with captured audio, Innermaze cleanup, offline cached playback and bookmark recovery. [Runtime evidence](../thoughts/shared/qa/2026-12-08-prepared-audio-transitions.md)
+- Use [ios.51](https://github.com/aako/obsidian-aloud-tts/releases/tag/0.15.1-ios.51) in the separate test vault. [ios.50](https://github.com/aako/obsidian-aloud-tts/releases/tag/0.15.1-ios.50) at `5f747c49cf661d30ae35beedc238f916c8c432e3` is the frozen-version rollback target.
+- Next: complete the physical iPhone checklist, especially long-article startup, offline iCloud-downloaded audio, AirPods, Lock Screen and foreground recovery. Longer locked pauses remain an observed limitation of the Obsidian/iOS host. Release status is recorded by the manual workflow and GitHub Releases.
+
+The sections below are historical records from earlier reviews, not the current release state.
+
 ## Verified Baseline
 
 - Fork `main` at review: `b618cbb465fa17a016ac21a862e274730e3759a8`, containing merged PR #1.

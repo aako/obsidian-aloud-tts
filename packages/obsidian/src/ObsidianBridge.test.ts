@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { App, FileView, loadPdfJs, Notice, TFile } from "obsidian";
+import { App, Editor, FileView, loadPdfJs, Notice, TFile } from "obsidian";
 import { ObsidianBridgeImpl } from "./ObsidianBridge";
 import { createTestAudioStore, createTestSettingsStore } from "./test-utils";
 
@@ -72,6 +72,60 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("ObsidianBridge", () => {
+  it("uses saved-reading routing for the exact editor selection", async () => {
+    const text = "First sentence. Second sentence.";
+    const file = Object.assign(new TFile(), {
+      name: "Article.md",
+      path: "Notes/Article.md",
+    });
+    const editor = {
+      getCursor: (which: "from" | "to") => ({
+        line: 0,
+        ch: which === "from" ? 16 : text.length,
+      }),
+      getRange: (from: { ch: number }, to: { ch: number }): string =>
+        text.slice(from.ch, to.ch),
+    } as unknown as Editor;
+    const view = {
+      file,
+      editor,
+      getViewType: () => "markdown",
+      getMode: () => "source",
+    };
+    const app = {
+      workspace: {
+        activeLeaf: { view },
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => view),
+      },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const bridge = new ObsidianBridgeImpl(
+      app,
+      player,
+      await createTestSettingsStore(),
+    );
+    const route = vi.spyOn(bridge, "playSavedReading");
+    try {
+      bridge.playSelection();
+      expect(route).toHaveBeenCalledOnce();
+      expect(route).toHaveBeenCalledWith({
+        filename: "Notes/Article.md/Article.md",
+        sourcePath: file.path,
+        text: "Second sentence.",
+        start: 16,
+        end: text.length,
+      });
+      await vi.waitFor(() => {
+        expect(player.activeText?.audio.sourceStart).toBe(16);
+      });
+    } finally {
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
   it("jumps by verified source line when distant Reader text is not rendered", async () => {
     const text =
       "# Head\n\nThe first sentence is sufficiently long for audio.\n\n" +
@@ -255,9 +309,22 @@ describe("ObsidianBridge", () => {
     metadataChanged?.(ordinary);
     expect(bridge.isInnermazeContext).toBe(false);
     expect(bridge.activeMarkdownPath).toBe(ordinary.path);
+    const active = await player.startPlayer({
+      text: "The ordinary article is playing.",
+      filename: ordinary.path,
+      sourcePath: ordinary.path,
+      start: 0,
+      end: 32,
+    });
+    expect(active.isPlaying).toBe(true);
     file = innermaze;
     metadataChanged?.(innermaze);
     expect(bridge.isInnermazeContext).toBe(true);
+    expect(active.isPlaying).toBe(false);
+    expect(player.activeText).toBeNull();
+    file = ordinary;
+    metadataChanged?.(ordinary);
+    expect(player.activeText).toBeNull();
     bridge.destroy();
     player.destroy();
   });

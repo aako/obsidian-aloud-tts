@@ -226,9 +226,12 @@ export default class TTSPlugin extends Plugin {
       name: "Play/pause",
       checkCallback: (checking) => {
         const active = this.player.activeText;
-        if (checking) {
-          return true;
-        }
+        if (checking) return !this.bridge.isInnermazeContext;
+        if (
+          this.bridge.isInnermazeContext ||
+          this.bridge.togglePreparedPlayback?.()
+        )
+          return;
         if (
           !active ||
           (this.bridge.activeMarkdownPath &&
@@ -270,11 +273,10 @@ export default class TTSPlugin extends Plugin {
       id: "next-track",
       name: "Next track",
       checkCallback: (checking) => {
-        const hasActive = !!this.player.activeText;
-        if (checking) {
-          return hasActive;
-        }
-        this.player.activeText?.goToNext();
+        if (checking)
+          return !!this.player.activeText || !!this.bridge.preparedPlayback;
+        if (!this.bridge.stepPreparedSentence?.(1))
+          this.player.activeText?.goToNext();
       },
     });
 
@@ -282,11 +284,10 @@ export default class TTSPlugin extends Plugin {
       id: "previous-track",
       name: "Previous track",
       checkCallback: (checking) => {
-        const hasActive = !!this.player.activeText;
-        if (checking) {
-          return hasActive;
-        }
-        this.player.activeText?.goToPrevious();
+        if (checking)
+          return !!this.player.activeText || !!this.bridge.preparedPlayback;
+        if (!this.bridge.stepPreparedSentence?.(-1))
+          this.player.activeText?.goToPrevious();
       },
     });
 
@@ -355,8 +356,28 @@ export default class TTSPlugin extends Plugin {
     this._playerSyncDisposer = createPlayerSynchronizer(
       this.player,
       this.bridge,
+      () => {
+        const prepared = this.bridge.preparedReadingPosition;
+        if (!prepared) return undefined;
+        const sameNote =
+          prepared.audio.sourcePath === this.bridge.activeMarkdownPath;
+        return {
+          editorView: sameNote ? this.bridge.focusedEditor : undefined,
+          state: {
+            playerState: {
+              isPlaying: prepared.isPlaying,
+              playingTrack: prepared.currentChunk,
+              verifySource: true,
+            },
+          },
+        };
+      },
     );
-    this.readingHighlight = new ReadingViewHighlight(this.app, this.player);
+    this.readingHighlight = new ReadingViewHighlight(
+      this.app,
+      this.player,
+      this.bridge,
+    );
     this.registerEditorExtension(
       TTSCodeMirror(this.player, this.settings, this.audio, this.bridge),
     );
@@ -368,6 +389,7 @@ export default class TTSPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    this.bridge?.closePreparedPlayback?.();
     // Do not retain an Obsidian-specific transport after the plugin unloads.
     configureSpeechifyTransport();
     await this.articleCache?.stop();

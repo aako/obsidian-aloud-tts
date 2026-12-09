@@ -3,6 +3,8 @@ import { TTSPluginSettingsStore } from "./TTSPluginSettings";
 
 export interface TTSPlaybackActionBridge {
   playSelection(): void;
+  togglePreparedPlayback?(): boolean;
+  stepPreparedSentence?(direction: 1 | -1): boolean;
   /** Optional Obsidian context; the shared web player has no active file. */
   activeMarkdownPath?: string | null;
 }
@@ -54,6 +56,7 @@ export function createTTSActions(
     },
 
     playPause(): void {
+      if (bridge.togglePreparedPlayback?.()) return;
       const active = player.activeText;
       // Obsidian retains an old audio session while the reader navigates.
       // Play must begin the note on screen, not silently resume that session.
@@ -75,11 +78,11 @@ export function createTTSActions(
     },
 
     next(): void {
-      player.activeText?.goToNext();
+      if (!bridge.stepPreparedSentence?.(1)) player.activeText?.goToNext();
     },
 
     previous(): void {
-      player.activeText?.goToPrevious();
+      if (!bridge.stepPreparedSentence?.(-1)) player.activeText?.goToPrevious();
     },
 
     speedUp(): void {

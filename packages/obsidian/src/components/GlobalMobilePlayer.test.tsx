@@ -3,6 +3,7 @@ import * as React from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { AudioStore } from "open-tts";
 import type { App } from "obsidian";
+import type { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
 import {
   GlobalMobilePlayer,
   GlobalMobilePlayerHost,
@@ -46,6 +47,56 @@ function phoneBridge() {
 }
 
 describe("global phone dock", () => {
+  it("mounts the same prepared session in the matching note dock", async () => {
+    const settings = await createTestSettingsStore();
+    const element = document.createElement("div");
+    element.textContent = "Prepared session controls";
+    const preparedPlayback = {
+      element,
+      sourcePath: "Articles/Whose Leash.md",
+    } as PreparedPlaybackPanel;
+    const bridge = { ...phoneBridge(), preparedPlayback };
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 390,
+    });
+    const player = samplePlayer(false);
+    try {
+      const view = render(
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={bridge}
+        />,
+      );
+      expect(screen.getByText("Experimental")).toBeTruthy();
+      expect(screen.getByText("Prepared session controls")).toBe(element);
+      view.rerender(
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
+        />,
+      );
+      expect(screen.queryByText("Prepared session controls")).toBeNull();
+      view.rerender(
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={bridge}
+        />,
+      );
+      expect(screen.getByText("Prepared session controls")).toBe(element);
+      expect(player.closePlayer).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: width,
+      });
+    }
+  });
+
   it("places the note dock below a floating phone header, not under the status bar", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();

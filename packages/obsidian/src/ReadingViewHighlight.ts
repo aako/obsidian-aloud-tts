@@ -1,6 +1,7 @@
 import * as mobx from "mobx";
 import { App, MarkdownView } from "obsidian";
 import type { AudioStore } from "open-tts";
+import type { ObsidianBridge } from "./ObsidianBridge";
 import { sourceLineForPlayingChunk } from "./ReadingViewPlayback";
 
 /** Lightweight source-independent text match: never rewrite Obsidian's rendered DOM. */
@@ -237,10 +238,12 @@ export class ReadingViewHighlight {
   constructor(
     private readonly app: App,
     private readonly player: AudioStore,
+    private readonly bridge?: ObsidianBridge,
   ) {
     this.disposeReaction = mobx.reaction(
       () => {
-        const active = this.player.activeText;
+        const active =
+          this.bridge?.preparedReadingPosition ?? this.player.activeText;
         return [
           active?.audio.sourcePath,
           active?.currentChunk?.text,
@@ -298,7 +301,8 @@ export class ReadingViewHighlight {
       this.followedView = null;
       return;
     }
-    const active = this.player.activeText;
+    const active =
+      this.bridge?.preparedReadingPosition ?? this.player.activeText;
     if (
       !active ||
       active.audio.sourcePath !== view.file.path ||
@@ -312,6 +316,8 @@ export class ReadingViewHighlight {
     if (!(preview instanceof HTMLElement)) return;
     this.setReaderPreview(preview);
     const chunk = active.currentChunk;
+    const line = sourceLineForPlayingChunk(view.getViewData(), chunk);
+    if (this.bridge?.preparedPlayback && line === undefined) return;
     const range = findReadingHighlightRange(preview, chunk.text);
 
     const registry = this.registry();
@@ -347,7 +353,6 @@ export class ReadingViewHighlight {
     // Keep the viewport stationary while the spoken range is comfortably
     // visible. Do not chase every sentence in a paragraph.
     if (range && this.rangeIsComfortablyVisible(range, preview)) return;
-    const line = sourceLineForPlayingChunk(view.getViewData(), chunk);
     if (line === undefined || line === this.followedLine) return;
     try {
       view.setEphemeralState({ line });

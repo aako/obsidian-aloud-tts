@@ -20,6 +20,7 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
+    private onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void,
   ) {
     super(app);
   }
@@ -33,6 +34,14 @@ export class ArticleCacheModal extends Modal {
         initial={this.selected}
         onListen={this.onListen}
         version={this.version}
+        onPrepared={
+          this.onPrepared
+            ? (job, format) => {
+                this.close();
+                this.onPrepared?.(job, format);
+              }
+            : undefined
+        }
       />,
     );
   }
@@ -48,12 +57,14 @@ export const ArticleCacheView = observer(
     initial,
     onListen,
     version,
+    onPrepared,
   }: {
     manager: ArticleCache;
     settings: TTSPluginSettingsStore;
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
+    onPrepared?: (job: ArticleJob, format: "wav" | "mp3") => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -65,6 +76,7 @@ export const ArticleCacheView = observer(
     const [approveInterrupted, setApproveInterrupted] = React.useState(false);
     const [error, setError] = React.useState("");
     const [exportMessage, setExportMessage] = React.useState("");
+    const [preparingWav, setPreparingWav] = React.useState(false);
     const [bytes, setBytes] = React.useState(0);
     const [folder, setFolder] = React.useState(
       settings.settings.persistentCacheFolder,
@@ -241,6 +253,52 @@ export const ArticleCacheView = observer(
               {onListen && (
                 <button type="button" onClick={() => run(() => onListen(job))}>
                   Listen Now (play from start)
+                </button>
+              )}
+              {fullyVerified && onPrepared && (
+                <button
+                  type="button"
+                  disabled={preparingWav || checking || isRendering}
+                  onClick={() => onPrepared(job, "mp3")}
+                >
+                  Open Prepared Player (Compressed, Experimental)
+                </button>
+              )}
+              {fullyVerified && onPrepared && (
+                <button
+                  type="button"
+                  disabled={preparingWav || checking || isRendering}
+                  onClick={() => onPrepared(job, "wav")}
+                >
+                  Open Prepared Player (Short WAV Test)
+                </button>
+              )}
+              {fullyVerified && (
+                <button
+                  type="button"
+                  disabled={preparingWav || checking || isRendering}
+                  onClick={() =>
+                    run(async () => {
+                      setPreparingWav(true);
+                      try {
+                        const path = await manager.exportPreparedWav(
+                          job,
+                          settings.settings.audioFolder,
+                          (done, total) =>
+                            setExportMessage(
+                              `Preparing test WAV: ${done}/${total} chunks.`,
+                            ),
+                        );
+                        setExportMessage(
+                          `Prepared test WAV: ${path}. Embed it in a test note and use Obsidian's ordinary audio player. No synthesis requested.`,
+                        );
+                      } finally {
+                        setPreparingWav(false);
+                      }
+                    })
+                  }
+                >
+                  Export Prepared WAV (Experimental)
                 </button>
               )}
               {job.state === "complete" && (

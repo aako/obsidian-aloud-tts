@@ -61,7 +61,17 @@ export class ChunkLoader {
   private backgroundRequestProcessor: IntervalDaemon;
   private garbageCollector: IntervalDaemon;
 
-  constructor({ system }: { system: AudioSystem }) {
+  private readonly cacheOnly: boolean;
+  private destroyed = false;
+
+  constructor({
+    system,
+    cacheOnly = false,
+  }: {
+    system: AudioSystem;
+    cacheOnly?: boolean;
+  }) {
+    this.cacheOnly = cacheOnly;
     this.system = system;
     this.synthesisSafety = safetyFor(system);
 
@@ -153,6 +163,7 @@ export class ChunkLoader {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.backgroundRequestProcessor.stop();
     this.garbageCollector.stop();
     // Clear caches and queue on destroy
@@ -186,6 +197,7 @@ export class ChunkLoader {
     options: TTSModelOptions,
     context: AudioTextContext,
   ): Promise<AudioData> {
+    if (this.cacheOnly) return this.tryLoadTrack(text, options, 0, 0, context);
     let requests = sharedRequests.get(this.system);
     if (!requests) {
       requests = new Map();
@@ -275,6 +287,8 @@ export class ChunkLoader {
       console.warn("error loading track", ex);
       const errorInfo = ex instanceof TTSErrorInfo ? ex : undefined;
       const canRetry =
+        !this.cacheOnly &&
+        !this.destroyed &&
         !context.request?.signal?.aborted &&
         !(
           ex &&
@@ -325,6 +339,8 @@ export class ChunkLoader {
       this.synthesisSafety.unplayableSynthesisKeys.delete(requestKey);
       return cached;
     }
+    if (this.cacheOnly)
+      throw new Error("Verified audio is unavailable for this reading.");
     await measureAudioStage(
       this.system.audioSink,
       "synthesis-guard",
@@ -340,7 +356,7 @@ export class ChunkLoader {
         // voice or provider. Recheck immediately BEFORE any billable synthesis.
         // We only enforce this for provider-tagged options from the Obsidian proxy;
         // older direct library consumers retain their existing behavior.
-        if (context.request?.signal?.aborted) {
+        if (this.destroyed || context.request?.signal?.aborted) {
           throw new DOMException("Audio request cancelled.", "AbortError");
         }
         if (
@@ -382,7 +398,9 @@ export class ChunkLoader {
             },
           }
         : context;
-    // Call provider and convert to playable format
+    if (this.destroyed || context.request?.signal?.aborted)
+      throw new DOMException("Audio request cancelled.", "AbortError");
+    // Once dispatched, keep the provider response on the normal cache path.
     const audio = await measureAudioStage(
       this.system.audioSink,
       "synthesis",

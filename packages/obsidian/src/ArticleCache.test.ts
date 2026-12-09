@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
-import { ArticleCache } from "./ArticleCache";
+import { ArticleCache, nextPreparationIndex } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 
 const text =
@@ -73,6 +73,150 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("routes only matching complete saved readings to prepared playback", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    const requests = call.mock.calls.length;
+    expect(manager.completedJobForReading(opts)).toBe(job);
+    expect(
+      manager.completedJobForReading({ ...opts, resumeChunkIndex: 1 }),
+    ).toBe(job);
+    expect(
+      manager.completedJobForReading({ ...opts, sourcePath: "Other.md" }),
+    ).toBeUndefined();
+    expect(
+      manager.completedJobForReading({ ...opts, text: text + " Changed." }),
+    ).toBeUndefined();
+    expect(
+      manager.completedJobForReading({ ...opts, end: text.length - 1 }),
+    ).toBeUndefined();
+    expect(call).toHaveBeenCalledTimes(requests);
+  });
+
+  it("prioritizes the current listening path and fills earlier gaps", () => {
+    const processed = new Set<number>();
+    const order: number[] = [];
+    for (const position of [2, 4, 4, 4, 4]) {
+      const index = nextPreparationIndex(5, processed, position);
+      if (index === undefined) throw new Error("Unexpected completion");
+      order.push(index);
+      processed.add(index);
+    }
+    expect(order).toEqual([2, 4, 0, 1, 3]);
+    expect(nextPreparationIndex(5, processed, 1)).toBeUndefined();
+    expect(nextPreparationIndex(5, new Set(), -1)).toBe(0);
+  });
+
+  it("prepares ahead of the live position before older cached chunks", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    const job = await manager.prepare(opts);
+    expect(audio.chunks.length).toBeGreaterThan(1);
+    for (const chunk of audio.chunks) {
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+      });
+    }
+    const position = audio.chunks.length - 1;
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, position, isPlaying: true },
+    });
+    const read = vi.mocked(manager.system.storage.getAudio);
+    read.mockClear();
+    await manager.start(job, false, () => true);
+    expect(read.mock.calls.map((args) => args[0])).toEqual([
+      audio.chunks[position].text,
+      ...audio.chunks.slice(0, position).map((chunk) => chunk.text),
+    ]);
+    expect(manager.activePreparationStatus()).toEqual({
+      recorded: audio.chunks.length,
+      total: audio.chunks.length,
+      state: "complete",
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not mark an interrupted pass complete from old job records", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    for (const chunk of audio.chunks) {
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+      });
+    }
+    const job = await manager.prepare(opts);
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("complete");
+    let keepGoing = true;
+    vi.mocked(manager.vault.saveAudio).mockImplementationOnce(async () => {
+      keepGoing = false;
+    });
+    await manager.start(job, false, () => keepGoing);
+    expect(job.state).toBe("paused");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("prepares WAV only from verified persistent audio without synthesis", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const read = vi.spyOn(manager.vault, "getAudio").mockResolvedValue({
+      data: new ArrayBuffer(4),
+      format: "mp3",
+    });
+    const decode = vi.fn().mockResolvedValue({
+      length: 2,
+      duration: 2 / 8000,
+      sampleRate: 8000,
+      numberOfChannels: 1,
+      getChannelData: () => new Float32Array(2),
+    });
+    Object.assign(manager.system, { audioSink: { decodeAudioData: decode } });
+    const result = await manager.prepareCachedWav(job);
+    expect(result.chunks).toHaveLength(job.chunks.length);
+    expect(read).toHaveBeenCalledTimes(job.chunks.length);
+    expect(read.mock.calls.every((args) => args[3] === false)).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+    read.mockResolvedValue(null);
+    await expect(manager.prepareCachedWav(job)).rejects.toThrow("unavailable");
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("automatically persists cached full articles but does not buy missing audio for an unmetered provider", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);

@@ -282,6 +282,7 @@ export class WebAudioSink implements AudioSink {
   }
   private playGeneration = 0;
   private playPending = false;
+  private nativePlay?: Promise<void>;
   private mediaQueue: Promise<void> = Promise.resolve();
 
   private enqueueMedia(operation: () => Promise<void>): Promise<void> {
@@ -563,13 +564,20 @@ export class WebAudioSink implements AudioSink {
     this._audio.currentTime = 0;
   }
 
-  play(): void {
+  async playUntilAudible(): Promise<void> {
+    this.play(false);
+    await this.nativePlay;
+    if (this._audio.paused)
+      throw new DOMException("Native playback was interrupted.", "AbortError");
+  }
+
+  play(reportFailure = true): void {
     if (this.playPending || this._isPlaying) return;
     this.playPending = true;
     const generation = ++this.playGeneration;
     try {
-      void this._audio
-        .play()
+      this.nativePlay = this._audio.play();
+      void this.nativePlay
         .then(() => {
           if (generation === this.playGeneration) this.playPending = false;
         })
@@ -580,7 +588,7 @@ export class WebAudioSink implements AudioSink {
             this._isPlaying = false;
             this._updateTrackStatus();
           });
-          this.onPlaybackFailure?.(error);
+          if (reportFailure) this.onPlaybackFailure?.(error);
         });
     } catch (error) {
       this.playPending = false;
@@ -588,7 +596,8 @@ export class WebAudioSink implements AudioSink {
         this._isPlaying = false;
         this._updateTrackStatus();
       });
-      this.onPlaybackFailure?.(error);
+      if (reportFailure) this.onPlaybackFailure?.(error);
+      else throw error;
     }
   }
 
