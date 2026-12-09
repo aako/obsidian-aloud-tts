@@ -109,3 +109,13 @@
 **Outcome:** applied
 **Ref:** V3 §7–8, published ios.53 PR #52.
 **Supersedes:** Q10 — the compact player is published and the user authorized the Listening View increment.
+
+## Q12 — Mobile Scrubbing — Tradeoff
+
+**Question:** What should own direct scrubbing on the iPhone?
+**Options considered:** Keep pointer input on the native range / claim Obsidian's gestures at document scope / isolate direct touches on the rail.
+**Chosen:** Keep the native range available to keyboard and accessibility actions. Handle taps and drags in the rail's inset hit area, preserving native vertical panning until a horizontal drag is established.
+**Decided-by:** agent
+**Justification:** A mirrored iPhone on the first ios.54 build played and highlighted normally, but the native range did not commit a rail tap or thumb drag. Scope the correction to the shared scrubber so both presentations use one behavior and touches outside remain available to Obsidian.
+**Outcome:** applied
+**Ref:** PlaybackTimeline and the ios.54 device QA report.

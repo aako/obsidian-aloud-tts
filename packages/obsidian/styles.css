@@ -932,6 +932,11 @@ body.is-mobile
 .tts-v3-scrub {
   position: relative;
   height: 44px;
+  touch-action: pan-y;
+}
+
+.tts-v3-scrub[data-enabled] {
+  cursor: pointer;
 }
 
 .tts-v3-rail {
@@ -993,11 +998,6 @@ body.is-mobile
   border: 0;
   background: transparent;
   box-shadow: none;
-  touch-action: pan-y;
-  cursor: pointer;
-}
-
-.tts-v3-scrub input[type="range"]:disabled {
   pointer-events: none;
 }
 
@@ -1221,9 +1221,10 @@ body.is-mobile
   overflow: hidden;
 }
 
-.tts-listening-modal > .modal-title,
-.tts-listening-modal > .modal-close-button {
-  display: none;
+.tts-listening-host .modal-title,
+.tts-listening-host .modal-close-button,
+.tts-listening-header button[hidden] {
+  display: none !important;
 }
 
 .tts-listening-modal > .modal-content {
@@ -1243,10 +1244,6 @@ body.is-mobile
   min-height: 0;
   box-sizing: border-box;
   background: var(--aloud-paper);
-  padding-top: max(
-    env(safe-area-inset-top, 0px),
-    var(--safe-area-inset-top, 0px)
-  );
   padding-bottom: max(
     env(safe-area-inset-bottom, 0px),
     var(--safe-area-inset-bottom, 0px)
