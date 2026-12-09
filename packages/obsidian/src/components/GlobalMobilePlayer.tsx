@@ -351,9 +351,7 @@ export const GlobalMobilePlayer = observer(
 );
 
 /** Move the same session DOM; a note switch does not create a new player. */
-const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({
-  element,
-}) => {
+const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({ element }) => {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const host = ref.current;
