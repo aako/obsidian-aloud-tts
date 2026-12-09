@@ -4,6 +4,19 @@
 
 This is the durable project handover, not a substitute for reading the current code or physical-device verification. Start with [AGENTS.md](../AGENTS.md) and [release instructions](../.github/ALOUD_RELEASE.md). Check `main`, `manifest.json`, PRs, and GitHub Actions before relying on this dated baseline.
 
+## Active Development — 2026-12-08
+
+- Published baseline: `0.15.1-ios.50`, main at `5f747c49cf661d30ae35beedc238f916c8c432e3` at this review. Preserve the release as an exact rollback target.
+- Current candidate: `0.15.1-ios.51` on draft [PR #49](https://github.com/aako/obsidian-aloud-tts/pull/49), based on the [Prepared Audio First design](https://github.com/aako/obsidian-aloud-tts/pull/48). See [prototype and device evidence](PREPARED_WAV_PROTOTYPE.md).
+- Verified cloud builds: [integrated player](https://github.com/aako/obsidian-aloud-tts/actions/runs/48226377786) at `569881f`; [native readiness handoff](https://github.com/aako/obsidian-aloud-tts/actions/runs/48227310727) at `1cdc9d1`. All validation gates passed for these commits. The subsequent version bump requires its own successful build.
+- Stable remains the default, and the experimental preference is device-local. Completed cached articles can use the finite MP3 player; incomplete articles still stream while preparing ahead. Switching or assembling prepared audio must not initiate synthesis. Existing caches, provider safeguards and source-relative checkpoints are preserved by design.
+- The native handoff now retains the existing player until the prepared resource passes duration validation and resolves the latest reading position. This does not prove successful decoding of every later frame or guarantee recovery from all native errors.
+- Physical acceptance remains open: separate synced test vault; short and long fully cached articles; native duration, actual audible output, seek, bookmarks, offline playback, note changes, switch and rollback. Test uncached progressive preparation only with existing provider safeguards and explicit approval for any paid requests. Long locked-pause resume remains an observed Obsidian/iOS host limitation.
+- The prepared route still requires an explicit Play after assembly. Automatic seamless source swaps, full navigation/highlighting parity and unrestricted background preparation are not implemented.
+- Next: verify the exact versioned candidate in CI; review the diff and test on iPhone before promotion; merge only after review/approval. Publish via the explicit manual release workflow on main. BRAT cannot install a PR artifact. Neither a successful build nor a manifest version bump is a published release.
+
+The sections below are historical records from earlier reviews, not the current release state.
+
 ## Verified Baseline
 
 - Fork `main` at review: `b618cbb465fa17a016ac21a862e274730e3759a8`, containing merged PR #1.
