@@ -52,7 +52,9 @@ export class PreparedPlaybackSession {
     }
     if (event.type === "loadedmetadata" && !this.failure && !this.ready) {
       try {
-        const position = this.resolveInitialPosition?.() ?? this.initialPosition;
+        const resolve = this.resolveInitialPosition;
+        this.resolveInitialPosition = undefined;
+        const position = resolve?.() ?? this.initialPosition;
         if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
           throw new Error("Invalid prepared start position.");
         this.initialPosition = position;
@@ -165,6 +167,7 @@ export class PreparedPlaybackSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.resolveInitialPosition = undefined;
     document.removeEventListener("visibilitychange", this.onEvent);
     for (const name of mediaEvents)
       this.audio.removeEventListener(name, this.onEvent);
