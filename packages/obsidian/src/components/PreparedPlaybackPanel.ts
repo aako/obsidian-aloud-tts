@@ -42,7 +42,7 @@ export class PreparedPlaybackPanel {
     private readonly manager: ArticleCache,
     private readonly job: ArticleJob,
     private readonly released: () => void,
-    private readonly format: "wav" | "mp3" = "wav",
+    private readonly format: "wav" | "mp3" | "concat" = "wav",
     private readonly startPosition = 0,
     private readonly saveCheckpoint?: (position: number) => Promise<void>,
     private readonly followActivePosition = !!saveCheckpoint,
@@ -165,12 +165,14 @@ export class PreparedPlaybackPanel {
       this.show({ ...this.presentation, progress: completed / total });
     };
     const preparation =
-      this.format === "mp3"
-        ? this.manager.prepareCachedMp3(this.job, progress, () => {
-            check();
-            status.textContent = "Saving prepared audio…";
-          })
-        : this.manager.prepareCachedWav(this.job, progress);
+      this.format === "concat"
+        ? this.manager.prepareCachedConcat(this.job, progress)
+        : this.format === "mp3"
+          ? this.manager.prepareCachedMp3(this.job, progress, () => {
+              check();
+              status.textContent = "Saving prepared audio…";
+            })
+          : this.manager.prepareCachedWav(this.job, progress);
     void preparation
       .then((prepared) => {
         check();
