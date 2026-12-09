@@ -108,8 +108,9 @@ export class PreparedPlaybackPanel {
     void preparation
       .then((prepared) => {
         check();
-        let position = this.startPosition;
-        if (this.followActivePosition) {
+        const resolvePosition = (): number => {
+          check();
+          if (!this.followActivePosition) return this.startPosition;
           if (
             !original ||
             this.manager.completedJobForActiveReading() !== this.job ||
@@ -117,26 +118,34 @@ export class PreparedPlaybackPanel {
             !prepared.chunks[original.position]
           )
             throw new Error("The active reading changed before handoff.");
-          position = original.position;
-        }
-        // Retire the original only after the complete source is available.
-        this.disposeStable?.();
-        original?.pause();
-        store.closePlayer();
-        this.disposeStable = mobx.reaction(
-          () => store.activeText,
-          (active) => {
-            if (active) this.close();
-          },
-        );
+          return original.position;
+        };
+        let handedOff = false;
         this.session = new PreparedPlaybackSession(audio, prepared, () => {
-          if (this.session) status.textContent = this.session.message;
-          this.captureCheckpoint();
+          const session = this.session;
+          if (!session || this.retired) return;
+          status.textContent = session.message;
+          if (!handedOff && session.isReady) {
+            // Native metadata and the latest reading position are valid.
+            // Until now the old player and its checkpoint remain intact.
+            check();
+            handedOff = true;
+            this.disposeStable?.();
+            original?.pause();
+            store.closePlayer();
+            this.disposeStable = mobx.reaction(
+              () => store.activeText,
+              (active) => {
+                if (active) this.close();
+              },
+            );
+            audio.hidden = false;
+          }
+          if (handedOff) this.captureCheckpoint();
         });
-        audio.hidden = false;
         meter.hidden = true;
         const rate = this.manager.system.settings.playbackSpeed;
-        this.session.attach(rate, position);
+        this.session.attach(rate, resolvePosition);
         copy.disabled = false;
       })
       .catch((error: unknown) => {
