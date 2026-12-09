@@ -25,6 +25,7 @@ export class PreparedPlaybackSession {
   private url?: string;
   private closed = false;
   private failure?: string;
+  private playPrompt = false;
   private ready = false;
   private heard = false;
   private initialPosition = 0;
@@ -66,8 +67,10 @@ export class PreparedPlaybackSession {
         this.audio.pause();
       }
     }
-    if (event.type === "playing" && this.ready && !this.failure)
+    if (event.type === "playing" && this.ready && !this.failure) {
+      this.playPrompt = false;
       this.heard = true;
+    }
     if (event.type === "error")
       this.failure = "The native player could not read the prepared audio.";
     if (event.type === "play" && this.failure) this.audio.pause();
@@ -133,6 +136,7 @@ export class PreparedPlaybackSession {
   get message(): string {
     if (this.failure) return this.failure;
     if (!this.ready) return "Preparing native playback.";
+    if (this.playPrompt) return "Press Play to start prepared audio.";
     if (this.audio.ended) return "Article playback complete.";
     const index = this.position;
     return index === undefined
@@ -158,6 +162,17 @@ export class PreparedPlaybackSession {
       hidden: document.hidden,
       events: this.events.slice(),
     };
+  }
+
+  async requestPlay(): Promise<void> {
+    if (!this.isReady) return;
+    try {
+      await this.audio.play();
+    } catch {
+      if (!this.isReady || !this.audio.paused) return;
+      this.playPrompt = true;
+      this.changed();
+    }
   }
 
   pause(): void {

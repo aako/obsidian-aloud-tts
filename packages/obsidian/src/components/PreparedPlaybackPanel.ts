@@ -40,7 +40,7 @@ export class PreparedPlaybackPanel {
     return element;
   }
 
-  open(): void {
+  open(playWhenReady = false): void {
     if (this.retired || this.element.childElementCount) return;
     const status = this.add("p", "Checking cached audio…");
     status.setAttribute("role", "status");
@@ -140,6 +140,7 @@ export class PreparedPlaybackPanel {
               },
             );
             audio.hidden = false;
+            if (playWhenReady && audio.isConnected) void session.requestPlay();
           }
           if (handedOff) this.captureCheckpoint();
         });

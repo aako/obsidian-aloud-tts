@@ -551,7 +551,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     job: ArticleJob,
     position: number,
     save: (position: number) => Promise<void>,
-    follow: boolean,
+    followActivePosition: boolean,
   ): void {
     const panel = new PreparedPlaybackPanel(
       cache,
@@ -565,13 +565,13 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       "mp3",
       position,
       save,
-      follow,
+      followActivePosition,
       () => this.rememberEngine("stable"),
     );
     mobx.runInAction(() => {
       this.preparedPlayback = panel;
     });
-    panel.open();
+    panel.open(!followActivePosition);
   }
 
   closePreparedPlayback(): void {
@@ -1288,7 +1288,6 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     { extendShort }: { extendShort?: boolean } = {},
   ) {
     this._setActiveEditor();
-    const player: AudioStore = this.audio;
     const from = editor.getCursor("from");
     let to = editor.getCursor("to");
     let isTooShort = false;
@@ -1316,8 +1315,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           end: start + selection.length,
         };
         opts.resumeChunkIndex = this.progress?.positionFor(opts);
-        player.startPlayer(opts).catch((ex) => {
-          console.error("Couldn't start player!", ex);
+        void this.playSavedReading(opts).catch((error: unknown) => {
+          console.error("Couldn't start player!", error);
         });
       } catch (ex) {
         console.error("Couldn't start player!", ex);

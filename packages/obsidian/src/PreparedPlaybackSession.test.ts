@@ -64,6 +64,44 @@ describe("prepared playback session", () => {
     }
   });
 
+  it("honors an explicit play only after validating and restoring position", async () => {
+    const { audio, session } = fixture();
+    const play = vi.spyOn(audio, "play").mockResolvedValue();
+    try {
+      session.attach(1, 1);
+      await session.requestPlay();
+      expect(play).not.toHaveBeenCalled();
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(audio.currentTime).toBe(1);
+      await session.requestPlay();
+      expect(play).toHaveBeenCalledOnce();
+    } finally {
+      session.close();
+    }
+  });
+
+  it("keeps native Play available when the host rejects a delayed request", async () => {
+    const { audio, session } = fixture();
+    const play = vi
+      .spyOn(audio, "play")
+      .mockRejectedValue(
+        new DOMException("Gesture required", "NotAllowedError"),
+      );
+    try {
+      session.attach(1);
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      await session.requestPlay();
+      audio.dispatchEvent(new Event("timeupdate"));
+      expect(session.isReady).toBe(true);
+      expect(session.message).toBe("Press Play to start prepared audio.");
+      expect(play).toHaveBeenCalledOnce();
+      audio.dispatchEvent(new Event("playing"));
+      expect(session.message).toBe("Chunk 1 of 2");
+    } finally {
+      session.close();
+    }
+  });
+
   it("restores a sentence but checkpoints only after playback", () => {
     const { audio, session } = fixture();
     try {
