@@ -28,6 +28,7 @@ export class PreparedPlaybackSession {
   private ready = false;
   private heard = false;
   private initialPosition = 0;
+  private resolveInitialPosition?: () => number;
   private events: PreparedEvent[] = [];
   private readonly onEvent = (event: Event): void => {
     if (this.closed) return;
@@ -51,7 +52,11 @@ export class PreparedPlaybackSession {
     }
     if (event.type === "loadedmetadata" && !this.failure && !this.ready) {
       try {
-        const chunk = this.prepared.chunks[this.initialPosition];
+        const position = this.resolveInitialPosition?.() ?? this.initialPosition;
+        if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
+          throw new Error("Invalid prepared start position.");
+        this.initialPosition = position;
+        const chunk = this.prepared.chunks[position];
         this.audio.currentTime = chunk.startFrame / this.prepared.sampleRate;
         this.ready = true;
       } catch {
@@ -73,11 +78,15 @@ export class PreparedPlaybackSession {
     private readonly changed: () => void,
   ) {}
 
-  attach(rate: number, position = 0): void {
+  attach(rate: number, position: number | (() => number) = 0): void {
     if (this.closed || this.url) throw new Error("Session is not reusable.");
-    if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
-      throw new Error("Invalid prepared start position.");
-    this.initialPosition = position;
+    if (typeof position === "function") {
+      this.resolveInitialPosition = position;
+    } else {
+      if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
+        throw new Error("Invalid prepared start position.");
+      this.initialPosition = position;
+    }
     const source =
       "mp3" in this.prepared
         ? new Blob([this.prepared.mp3], { type: "audio/mpeg" })
@@ -92,6 +101,10 @@ export class PreparedPlaybackSession {
     this.audio.src = this.url;
     this.audio.playbackRate = rate;
     this.changed();
+  }
+
+  get isReady(): boolean {
+    return this.ready && !this.failure && !this.closed;
   }
 
   get mediaTime(): number | null {
