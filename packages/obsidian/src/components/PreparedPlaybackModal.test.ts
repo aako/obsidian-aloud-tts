@@ -19,15 +19,18 @@ const prepared: PreparedWav = {
 function fixture() {
   const job = {} as ArticleJob;
   const original = { position: 0, pause: vi.fn() };
-  const store = mobx.observable({
-    activeText: original as typeof original | null,
-    exportProgress: null,
-    closePlayer: vi.fn(() => {
-      mobx.runInAction(() => {
-        store.activeText = null;
-      });
-    }),
-  });
+  const store = mobx.observable(
+    {
+      activeText: original as typeof original | null,
+      exportProgress: null,
+      closePlayer: vi.fn(() => {
+        mobx.runInAction(() => {
+          store.activeText = null;
+        });
+      }),
+    },
+    { activeText: mobx.observable.ref, closePlayer: false },
+  );
   let finish: (value: PreparedWav) => void = () => undefined;
   let fail: (reason: Error) => void = () => undefined;
   const pending = new Promise<PreparedWav>((resolve, reject) => {
