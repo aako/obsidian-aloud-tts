@@ -19,3 +19,13 @@
 **Justification:** On Mango the ordinary Play control entered Stable with an exact complete 12-chunk job and the Experimental preference already loaded. The editor called the Stable store directly. The existing prepared lookup checks source identity and every cache key, so reusing it keeps mismatched or incomplete ranges on streaming without expanding the request.
 **Outcome:** applied
 **Ref:** `ObsidianBridge.triggerSelection`; Mango runtime evidence in the QA report.
+
+## Q3 — Prepared Audio First — Gate Resolution
+
+**Question:** How should the stacked draft run GitHub validation?
+**Options considered:** Depend solely on local checks / manually dispatch the existing workflow on the development branch / change workflow triggers or target the release branch.
+**Chosen:** Dispatch the existing workflow only on the isolated development branch with an input that cannot pass release-version validation.
+**Decided-by:** agent
+**Justification:** The PR trigger is restricted to main and the stacked review targets the experimental branch. The publish job requires a main-branch ref. The branch dispatch exercises the same validation job without changing workflow triggers or release safeguards.
+**Outcome:** applied
+**Ref:** `.github/workflows/release.yml`; follow-up draft and exact-head validation run recorded in the Flight Recorder checkpoint.
