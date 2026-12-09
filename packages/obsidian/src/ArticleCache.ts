@@ -231,6 +231,35 @@ export class ArticleCache {
     );
   }
 
+  completedJobForReading(opts: AudioTextOptions): ArticleJob | undefined {
+    if (!opts.sourcePath) return undefined;
+    const fingerprint = readingFingerprint(opts.text);
+    const voice = this.voice();
+    const chunkType = this.system.settings.chunkType;
+    const job = this.jobs.find(
+      (item) =>
+        item.state === "complete" &&
+        item.path === opts.sourcePath &&
+        item.start === opts.start &&
+        item.end === opts.end &&
+        item.fingerprint === fingerprint &&
+        item.voice === voice &&
+        item.chunkType === chunkType,
+    );
+    if (!job) return undefined;
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const chunks = buildTrack(opts, chunkType).chunks;
+    if (
+      chunks.length !== job.chunks.length ||
+      chunks.some(
+        (chunk, i) =>
+          hashAudioInputs(chunk.text, options, "mp3") !== job.chunks[i].key,
+      )
+    )
+      return undefined;
+    return job;
+  }
+
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
   activePreparationStatus(): PreparationStatus | undefined {
     const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);

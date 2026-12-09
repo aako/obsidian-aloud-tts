@@ -31,6 +31,11 @@ import type { ReadingProgress } from "./ReadingProgress";
 import type { ArticleCache, ArticleJob } from "./ArticleCache";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
 import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
+import {
+  localPlaybackEnginePreference,
+  type PlaybackEngine,
+  type PlaybackEnginePreference,
+} from "./PlaybackEnginePreference";
 import { selectCurrentArticleCacheJob } from "./components/ArticleCacheSelection";
 import { scrollToSpokenRange } from "./ReadingViewHighlight";
 import {
@@ -86,6 +91,8 @@ export interface ObsidianBridge
   copyPlaybackDiagnostics(): Promise<boolean>;
   closePreparedPlayback?(): void;
   switchToPreparedPlayback?(): Promise<void>;
+  preferredPlaybackEngine?: PlaybackEngine;
+  setPlaybackEngine?(engine: PlaybackEngine): Promise<void>;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
 }
@@ -128,6 +135,8 @@ type PdfFileView = {
 export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
   private preparedModal?: PreparedPlaybackModal;
+  preferredPlaybackEngine: PlaybackEngine = "stable";
+  private readonly enginePreference: PlaybackEnginePreference;
   // the editor that was last interacted with for playing audio.
   active: MarkdownFileInfo | null = null;
   activeEditorView: MarkdownView | null;
@@ -169,7 +178,12 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     readonly version?: string,
     private readonly playbackSink?: AudioSink,
   ) {
+    this.enginePreference = localPlaybackEnginePreference(
+      this.app.vault?.getName?.() ?? "",
+    );
+    this.preferredPlaybackEngine = this.enginePreference.read();
     mobx.makeObservable(this, {
+      preferredPlaybackEngine: mobx.observable,
       active: mobx.observable.ref,
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
@@ -436,6 +450,29 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         frontmatter?.voice_archive === true);
   };
 
+  private rememberEngine(engine: PlaybackEngine): void {
+    const saved = this.enginePreference.write(engine);
+    mobx.runInAction(() => {
+      this.preferredPlaybackEngine = engine;
+    });
+    if (!saved)
+      new Notice("Engine preference could not be saved for this device.");
+  }
+
+  async setPlaybackEngine(engine: PlaybackEngine): Promise<void> {
+    if (this.readingActionPending) return;
+    if (engine === "stable") {
+      this.rememberEngine("stable");
+      this.closePreparedPlayback();
+      return;
+    }
+    if (this.audio.activeText) {
+      await this.switchToPreparedPlayback();
+    } else {
+      this.rememberEngine("experimental");
+    }
+  }
+
   /** Explicit cache-only handoff; no provider requests from switching. */
   async switchToPreparedPlayback(): Promise<void> {
     if (this.readingActionPending || this.preparedModal) return;
@@ -490,8 +527,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         "mp3",
         active.position,
         save,
+        true,
+        () => this.rememberEngine("stable"),
       );
       this.preparedModal = modal;
+      this.rememberEngine("experimental");
       modal.open();
     } catch (error) {
       new Notice(error instanceof Error ? error.message : "Switch failed.");
@@ -555,6 +595,46 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   async playSavedReading(opts: AudioTextOptions): Promise<void> {
     this._setActiveEditor();
+    this.closePreparedPlayback();
+    const cache = this.articleCache;
+    const progress = this.progress;
+    if (
+      this.preferredPlaybackEngine === "experimental" &&
+      cache &&
+      progress &&
+      !cache.isBusy &&
+      !this.audio.exportProgress
+    ) {
+      const job = cache.completedJobForReading(opts);
+      if (job) {
+        const position = opts.resumeChunkIndex ?? 0;
+        if (!Number.isSafeInteger(position) || !job.chunks[position])
+          throw new Error("Invalid prepared reading position.");
+        const save = async (index: number): Promise<void> => {
+          if (job.path !== opts.sourcePath)
+            throw new Error("Article moved during prepared playback.");
+          await progress.savePreparedPosition(opts, index, job.chunkType);
+        };
+        const modal = new PreparedPlaybackModal(
+          this.app,
+          cache,
+          job,
+          () => {
+            if (this.preparedModal === modal) this.preparedModal = undefined;
+          },
+          "mp3",
+          position,
+          save,
+          false,
+          () => this.rememberEngine("stable"),
+        );
+        // This is a new explicit Play, not a handoff of the previous article.
+        this.audio.activeText?.pause();
+        this.preparedModal = modal;
+        modal.open();
+        return;
+      }
+    }
     await this.audio.startPlayer(opts);
   }
 
@@ -747,6 +827,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         JSON.stringify(
           {
             pluginVersion: this.version ?? "unknown",
+            preferredEngine: this.preferredPlaybackEngine,
+            actualEngine: "stable-streaming",
             playback: snapshot,
             synthesis: { provider, budget, gate: gate?.getDiagnostics() },
           },

@@ -20,6 +20,8 @@ export class PreparedPlaybackModal extends Modal {
     private readonly format: "wav" | "mp3" = "wav",
     private readonly startPosition = 0,
     private readonly saveCheckpoint?: (position: number) => Promise<void>,
+    private readonly followActivePosition = !!saveCheckpoint,
+    private readonly returnedToStable?: () => void,
   ) {
     super(app);
   }
@@ -100,7 +102,7 @@ export class PreparedPlaybackModal extends Modal {
       .then((prepared) => {
         check();
         let position = this.startPosition;
-        if (this.saveCheckpoint) {
+        if (this.followActivePosition) {
           if (
             !original ||
             this.manager.completedJobForActiveReading() !== this.job ||
@@ -153,6 +155,7 @@ export class PreparedPlaybackModal extends Modal {
         this.lastCheckpoint = position;
       }
     }
+    this.returnedToStable?.();
     this.close();
   }
 
