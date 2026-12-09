@@ -31,6 +31,7 @@ import type { ReadingProgress } from "./ReadingProgress";
 import type { ArticleCache, ArticleJob } from "./ArticleCache";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
 import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
+import { PreparedPlaybackPanel } from "./components/PreparedPlaybackPanel";
 import {
   localPlaybackEnginePreference,
   type PlaybackEngine,
@@ -91,6 +92,7 @@ export interface ObsidianBridge
   copyPlaybackDiagnostics(): Promise<boolean>;
   closePreparedPlayback?(): void;
   switchToPreparedPlayback?(): Promise<void>;
+  preparedPlayback?: PreparedPlaybackPanel;
   preferredPlaybackEngine?: PlaybackEngine;
   setPlaybackEngine?(engine: PlaybackEngine): Promise<void>;
   readingProgressLabel(): string | undefined;
@@ -135,6 +137,7 @@ type PdfFileView = {
 export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
   private preparedModal?: PreparedPlaybackModal;
+  preparedPlayback: PreparedPlaybackPanel | undefined = undefined;
   preferredPlaybackEngine: PlaybackEngine = "stable";
   private readonly enginePreference: PlaybackEnginePreference;
   // the editor that was last interacted with for playing audio.
@@ -184,6 +187,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.preferredPlaybackEngine = this.enginePreference.read();
     mobx.makeObservable(this, {
       preferredPlaybackEngine: mobx.observable,
+      preparedPlayback: mobx.observable.ref,
       active: mobx.observable.ref,
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
@@ -479,7 +483,12 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   /** Explicit cache-only handoff; no provider requests from switching. */
   async switchToPreparedPlayback(): Promise<void> {
-    if (this.readingActionPending || this.preparedModal) return;
+    if (
+      this.readingActionPending ||
+      this.preparedModal ||
+      this.preparedPlayback
+    )
+      return;
     const active = this.audio.activeText;
     const cache = this.articleCache;
     const progress = this.progress;
@@ -528,22 +537,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           throw new Error("Article moved during prepared playback.");
         await progress.savePreparedPosition(opts, position, job.chunkType);
       };
-      const modal = new PreparedPlaybackModal(
-        this.app,
-        cache,
-        job,
-        () => {
-          if (this.preparedModal === modal) this.preparedModal = undefined;
-        },
-        "mp3",
-        active.position,
-        save,
-        true,
-        () => this.rememberEngine("stable"),
-      );
-      this.preparedModal = modal;
+      this.openPreparedPanel(cache, job, active.position, save, true);
       this.rememberEngine("experimental");
-      modal.open();
     } catch (error) {
       new Notice(error instanceof Error ? error.message : "Switch failed.");
     } finally {
@@ -551,7 +546,36 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
   }
 
+  private openPreparedPanel(
+    cache: ArticleCache,
+    job: ArticleJob,
+    position: number,
+    save: (position: number) => Promise<void>,
+    follow: boolean,
+  ): void {
+    const panel = new PreparedPlaybackPanel(
+      cache,
+      job,
+      () => {
+        mobx.runInAction(() => {
+          if (this.preparedPlayback === panel)
+            this.preparedPlayback = undefined;
+        });
+      },
+      "mp3",
+      position,
+      save,
+      follow,
+      () => this.rememberEngine("stable"),
+    );
+    mobx.runInAction(() => {
+      this.preparedPlayback = panel;
+    });
+    panel.open();
+  }
+
   closePreparedPlayback(): void {
+    this.preparedPlayback?.close();
     this.preparedModal?.close();
     this.preparedModal = undefined;
   }
@@ -626,23 +650,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
             throw new Error("Article moved during prepared playback.");
           await progress.savePreparedPosition(opts, index, job.chunkType);
         };
-        const modal = new PreparedPlaybackModal(
-          this.app,
-          cache,
-          job,
-          () => {
-            if (this.preparedModal === modal) this.preparedModal = undefined;
-          },
-          "mp3",
-          position,
-          save,
-          false,
-          () => this.rememberEngine("stable"),
-        );
         // This is a new explicit Play, not a handoff of the previous article.
         this.audio.activeText?.pause();
-        this.preparedModal = modal;
-        modal.open();
+        this.openPreparedPanel(cache, job, position, save, false);
         return;
       }
     }

@@ -189,7 +189,8 @@ export const GlobalMobilePlayer = observer(
           (hasNote ||
             !!active ||
             bridge.hasSavedReading() ||
-            bridge.canPlayDetachedAudio));
+            bridge.canPlayDetachedAudio ||
+            !!bridge.preparedPlayback));
 
     React.useEffect(() => {
       if (!visible) setMenuOpen(false);
@@ -214,6 +215,22 @@ export const GlobalMobilePlayer = observer(
     if (!visible) return null;
 
     const currentNotePath = hasNote ? bridge.activeMarkdownPath : null;
+    const prepared = bridge.preparedPlayback;
+    if (
+      prepared &&
+      (!currentNotePath || currentNotePath === prepared.sourcePath)
+    )
+      return (
+        <div className="tts-global-mobile-dock" role="toolbar" aria-label="Aloud player">
+          <div className="tts-global-mobile-caption">
+            <span className="tts-global-mobile-title">
+              {prepared.sourcePath.split("/").pop() || "Aloud"}
+            </span>
+            <span className="tts-global-mobile-progress">Experimental</span>
+          </div>
+          <PreparedPanelHost element={prepared.element} />
+        </div>
+      );
     // A track from a different article is not the currently displayed article.
     // Keep the old track/bookmark, but don't aim the dock's controls at it.
     const showingAnotherArticle =
@@ -328,6 +345,20 @@ export const GlobalMobilePlayer = observer(
     );
   },
 );
+
+/** Move the same session DOM; a note switch does not create a new player. */
+const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({ element }) => {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host) return;
+    host.appendChild(element);
+    return () => {
+      if (element.parentElement === host) element.remove();
+    };
+  }, [element]);
+  return <div ref={ref} />;
+};
 
 const DockButton: React.FC<{
   icon: string;
