@@ -1275,7 +1275,7 @@ body.is-mobile
 }
 
 .tts-prepared-controls .tts-prepared-rate {
-  width: 66px;
+  width: 86px;
   min-height: 36px;
   margin: 0 2px 0 6px;
   font-size: var(--font-ui-small);
