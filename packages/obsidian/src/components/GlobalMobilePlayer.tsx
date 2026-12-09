@@ -222,7 +222,7 @@ export const GlobalMobilePlayer = observer(
     )
       return (
         <div
-          className="tts-global-mobile-dock"
+          className="tts-global-mobile-dock tts-prepared-dock"
           role="toolbar"
           aria-label="Aloud player"
         >

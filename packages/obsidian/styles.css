@@ -1186,6 +1186,220 @@ body.is-mobile
   display: none !important;
 }
 
+/* The prepared source stays connected independently of this dock. */
+.tts-global-desktop-host .tts-prepared-dock,
+.tts-global-mobile-host .tts-prepared-dock,
+.tts-global-mobile-host.tts-player-full .tts-prepared-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.tts-prepared-dock .tts-global-mobile-caption {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+  padding: 0 2px;
+  line-height: 1.3;
+}
+
+.tts-prepared-dock .tts-global-mobile-title {
+  width: auto;
+}
+
+.tts-prepared-integrated {
+  position: relative;
+  min-width: 0;
+}
+
+.tts-prepared-integrated p[role="status"] {
+  margin: 0 2px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.tts-prepared-integrated progress {
+  display: block;
+  width: 100%;
+}
+
+.tts-prepared-integrated progress[hidden],
+.tts-prepared-seek[hidden],
+.tts-prepared-options[hidden],
+.tts-prepared-options form[hidden] {
+  display: none;
+}
+
+.tts-prepared-transport,
+.tts-prepared-buttons {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+}
+
+.tts-prepared-transport {
+  justify-content: center;
+}
+
+.tts-prepared-controls .tts-prepared-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 38px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.tts-prepared-controls .tts-prepared-icon:focus-visible,
+.tts-prepared-seek input[type="range"]:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.tts-prepared-controls .tts-prepared-primary {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.tts-prepared-controls .tts-prepared-rate {
+  width: 86px;
+  min-height: 36px;
+  margin: 0 2px 0 6px;
+  font-size: var(--font-ui-small);
+}
+
+.tts-prepared-options {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: calc(100% + 4px);
+  display: grid;
+  justify-items: stretch;
+  box-sizing: border-box;
+  width: min(100%, 246px);
+  padding: 8px;
+  gap: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+}
+
+.tts-player-top .tts-prepared-options {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
+.tts-prepared-options form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin: 0;
+}
+
+.tts-prepared-options input {
+  min-width: 0;
+  width: 100%;
+}
+
+.tts-prepared-options button {
+  padding: 4px 8px;
+  min-height: 32px;
+  height: auto;
+  font-size: var(--font-ui-small);
+  white-space: normal;
+  box-shadow: none;
+}
+
+.tts-prepared-seek {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 0 6px;
+}
+
+.tts-prepared-seek input[type="range"] {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.tts-prepared-seek input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--background-modifier-border-hover);
+}
+
+.tts-prepared-seek input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+  box-shadow: none;
+}
+
+.tts-prepared-time {
+  grid-row: 2;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.tts-prepared-time:last-child {
+  text-align: right;
+}
+
+@media (max-width: 599px) {
+  .tts-prepared-seek {
+    /* The note dock already contributes 8px. Keep the whole input hit area
+       32px from either viewport edge, plus the physical safe area. */
+    padding-left: calc(24px + env(safe-area-inset-left, 0px));
+    padding-right: calc(24px + env(safe-area-inset-right, 0px));
+  }
+
+  .tts-prepared-controls .tts-prepared-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tts-prepared-controls .tts-prepared-rate,
+  .tts-prepared-seek input[type="range"] {
+    min-height: 44px;
+  }
+
+  .tts-global-mobile-host .tts-prepared-options {
+    position: static;
+    margin: 4px auto 0;
+    box-shadow: none;
+  }
+}
+
 /* ios.27: Aloud menu action layout baseline, not gated by a breakpoint.
  * In some Obsidian mobile shells the CSS viewport is wider than the 640px
  * breakpoint even though the UI is a bottom sheet. Scope everything to our
@@ -1304,20 +1518,4 @@ body.is-mobile
   min-width: 0 !important;
   width: 100% !important;
   height: 44px !important;
-}
-
-.tts-prepared-controls:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.tts-prepared-controls input[type="range"] {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-
-.tts-prepared-controls input[type="number"] {
-  width: 6em;
 }

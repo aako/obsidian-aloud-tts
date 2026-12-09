@@ -58,3 +58,13 @@
 **Justification:** The user explicitly authorized the merges and prerelease on December 9, 2026 to enable physical iPhone acceptance through BRAT. Mango testing and both exact heads passed validation. The integrated PR and main must pass the full suite before dispatch.
 **Outcome:** applied
 **Ref:** PRs #50 and #49, ios.51 release and iPhone acceptance checklist.
+
+## Q7 — ios.52 Prepared Audio — Tradeoff
+
+**Question:** How should completed prepared audio survive app restarts?
+**Options considered:** Reassemble on each open / keep a separate database / store immutable derived files alongside verified vault chunks.
+**Chosen:** Write a versioned MP3 and timing index inside the existing quota-controlled vault cache. Reuse the verified Blob playback path and measure Obsidian resource URLs separately before adopting them on mobile.
+**Decided-by:** agent
+**Justification:** The ios.51 path verifies and decodes every chunk, then encodes a new finite MP3. A single verified derivative removes that repeated work while preserving the native handoff. The existing cache folder and quota make size and explicit cleanup visible. Missing synchronized bytes or a corrupt committed index must never trigger synthesis or an automatic replacement.
+**Outcome:** applied
+**Ref:** PersistentVaultCache, PreparedAudioCache, ios.52 Mango QA.

@@ -1,4 +1,5 @@
 import type { PreparedMp3 } from "open-tts";
+import type { CachedPreparedMp3 } from "./PreparedAudioCache";
 import { preparedChunkAtTime, type PreparedWav } from "./PreparedWav";
 
 const mediaEvents = [
@@ -38,6 +39,10 @@ interface PreparedEvent {
 /** A finite native audio resource. No MediaSource, synthesis or timers. */
 export class PreparedPlaybackSession {
   private url?: string;
+  private sourceAttachedAt = 0;
+  private blobMs?: number;
+  private nativeMetadataMs?: number;
+  private nativePlayingMs?: number;
   private closed = false;
   private failure?: string;
   private playPrompt = false;
@@ -49,6 +54,10 @@ export class PreparedPlaybackSession {
   private events: PreparedEvent[] = [];
   private readonly onEvent = (event: Event): void => {
     if (this.closed) return;
+    if (event.type === "loadedmetadata")
+      this.nativeMetadataMs ??= performance.now() - this.sourceAttachedAt;
+    if (event.type === "playing")
+      this.nativePlayingMs ??= performance.now() - this.sourceAttachedAt;
     if (event.type !== "timeupdate") {
       this.events.push({
         event: event.type,
@@ -94,7 +103,7 @@ export class PreparedPlaybackSession {
 
   constructor(
     private readonly audio: HTMLAudioElement,
-    private readonly prepared: PreparedWav | PreparedMp3,
+    private readonly prepared: PreparedWav | PreparedMp3 | CachedPreparedMp3,
     private readonly changed: () => void,
   ) {}
 
@@ -107,17 +116,20 @@ export class PreparedPlaybackSession {
         throw new Error("Invalid prepared start position.");
       this.initialPosition = position;
     }
+    const blobAt = performance.now();
     const source =
       "mp3" in this.prepared
         ? new Blob([this.prepared.mp3], { type: "audio/mpeg" })
         : new Blob([this.prepared.wav], { type: "audio/wav" });
     this.url = URL.createObjectURL(source);
+    this.blobMs = performance.now() - blobAt;
     for (const name of mediaEvents)
       this.audio.addEventListener(name, this.onEvent);
     this.audio.addEventListener("timeupdate", this.onEvent);
     document.addEventListener("visibilitychange", this.onEvent);
     this.audio.controls = true;
     this.audio.preload = "auto";
+    this.sourceAttachedAt = performance.now();
     this.audio.src = this.url;
     this.audio.playbackRate = rate;
     this.changed();
@@ -186,6 +198,13 @@ export class PreparedPlaybackSession {
   diagnostics(): unknown {
     return {
       schema: "aloud-prepared-playback-v1",
+      preparation:
+        "preparation" in this.prepared ? this.prepared.preparation : undefined,
+      nativeStartup: {
+        blobMs: this.blobMs,
+        metadataMs: this.nativeMetadataMs,
+        playingMs: this.nativePlayingMs,
+      },
       engine: "prepared-experimental",
       format: "mp3" in this.prepared ? "mp3" : "wav",
       approximateTimeline: "mp3" in this.prepared,
