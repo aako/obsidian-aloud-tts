@@ -1,95 +1,34 @@
 import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
-import * as mobx from "mobx";
 import { observer } from "mobx-react-lite";
-import { MarkdownView, setIcon } from "obsidian";
-import type { App } from "obsidian";
+import { MarkdownView, type App } from "obsidian";
 import {
   type AudioStore,
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
-import { ObsidianTooltipProvider } from "../util/ObsidianTooltipService";
-import { TTSControlMenuContent } from "./TTSControlMenu";
+import {
+  PlaybackDisclosure,
+  TransportIcon,
+  type PlaybackDisclosurePage,
+} from "./PlaybackDisclosure";
+import {
+  adjacentPlaybackRate,
+  idlePlayback,
+  formatPlaybackTime,
+  playbackRateLabel,
+  playbackStatus,
+  type PlaybackPresentation,
+} from "./PlaybackPresentation";
+import { PlaybackTimeline } from "./PlaybackTimeline";
 
-/** On phones the player belongs to the active note, never to the app overlay. */
+/** The active Markdown pane owns the controls. Neither engine depends on it. */
 export class GlobalMobilePlayerHost {
   private readonly container: HTMLElement;
   private readonly root: Root;
-  private readonly stopLayoutReaction: () => void;
   private readonly mobile: boolean;
   private mountFrame: number | null = null;
-
-  private updateMobileMount(): void {
-    if (!this.mobile || !this.app) return;
-    const workspace = this.app.workspace;
-    const view = workspace.getActiveViewOfType(MarkdownView);
-    // Do not show above file pickers, settings or other active views; the
-    // existing track and its reading checkpoint remain entirely untouched.
-    if (
-      !view?.file ||
-      workspace.activeLeaf?.view !== view ||
-      view.getViewType() !== "markdown" ||
-      this.bridge.isInnermazeContext
-    ) {
-      this.container.remove();
-      return;
-    }
-    const content = view.containerEl.querySelector(".view-content");
-    if (!(content instanceof HTMLElement)) {
-      this.container.remove();
-      return;
-    }
-    // The mobile safe-area and note header belong to Obsidian's view-content
-    // layout. Mounting before view-content bypasses that inset and covers the
-    // iOS status bar; mount inside it, ahead of the rendered article instead.
-    if (
-      this.container.parentElement !== content ||
-      content.firstElementChild !== this.container
-    ) {
-      content.insertBefore(this.container, content.firstChild);
-    }
-    this.positionBelowMobileHeader(view);
-  }
-
-  /** Obsidian's phone header can float over the top of .view-content.
-   * Account for its actual screen geometry instead of trusting a safe-area
-   * inset or a hard-coded number of pixels. The margin stays within the note.
-   */
-  private positionBelowMobileHeader(view: MarkdownView): void {
-    // Measure the natural position, not last frame's added clearance.
-    this.container.style.marginTop = "0px";
-    const dockTop = this.container.getBoundingClientRect().top;
-    const header = view.containerEl.querySelector<HTMLElement>(".view-header");
-    const headerRect = header?.getBoundingClientRect();
-    const headerBottom =
-      headerRect && headerRect.height > 0 ? headerRect.bottom : 0;
-    const safeArea = Number.parseFloat(
-      window
-        .getComputedStyle(view.containerEl)
-        .getPropertyValue("--safe-area-inset-top"),
-    );
-    const obstructionBottom = Math.max(
-      headerBottom,
-      Number.isFinite(safeArea) ? safeArea : 0,
-    );
-    const gap =
-      obstructionBottom > dockTop
-        ? Math.ceil(obstructionBottom - dockTop + 8)
-        : 0;
-    this.container.style.marginTop = `${gap}px`;
-  }
-
-  private readonly onWorkspaceChange = (): void => {
-    this.updateMobileMount();
-    if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
-    // Obsidian sometimes constructs .view-content after active-leaf-change.
-    this.mountFrame = window.requestAnimationFrame(() => {
-      this.mountFrame = null;
-      this.updateMobileMount();
-    });
-  };
 
   constructor(
     player: AudioStore,
@@ -102,307 +41,621 @@ export class GlobalMobilePlayerHost {
     this.container.className = this.mobile
       ? "tts-global-mobile-host"
       : "tts-global-desktop-host";
-    // Desktop remains as before. Mobile never briefly flashes over dialogs.
-    if (!this.mobile) document.body.appendChild(this.container);
-    this.stopLayoutReaction = mobx.reaction(
-      () => [
-        settings.settings.floatingPlayerPosition,
-        settings.settings.floatingPlayerWidth,
-      ],
-      ([position, width]) => {
-        this.container.classList.toggle("tts-player-top", position === "top");
-        this.container.classList.toggle("tts-player-full", width === "full");
-      },
-      { fireImmediately: true },
-    );
     this.root = createRoot(this.container);
     this.root.render(
-      <ObsidianTooltipProvider>
-        <GlobalMobilePlayer
-          player={player}
-          settings={settings}
-          bridge={bridge}
-        />
-      </ObsidianTooltipProvider>,
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
     );
-    if (this.mobile && this.app) {
-      // Separate calls preserve Obsidian's strongly typed event overloads.
-      this.app.workspace.on("active-leaf-change", this.onWorkspaceChange);
-      this.app.workspace.on("file-open", this.onWorkspaceChange);
-      this.app.workspace.on("layout-change", this.onWorkspaceChange);
+    if (app) {
+      app.workspace.on("active-leaf-change", this.onWorkspaceChange);
+      app.workspace.on("file-open", this.onWorkspaceChange);
+      app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
       this.onWorkspaceChange();
     }
   }
 
-  destroy(): void {
-    if (this.mobile && this.app) {
-      this.app.workspace.off("active-leaf-change", this.onWorkspaceChange);
-      this.app.workspace.off("file-open", this.onWorkspaceChange);
-      this.app.workspace.off("layout-change", this.onWorkspaceChange);
-      window.removeEventListener("resize", this.onWorkspaceChange);
+  openControls(page: "sentence" | "speed" | "diagnostics"): boolean {
+    if (!this.container.isConnected) return false;
+    const trigger = this.container.querySelector<HTMLButtonElement>(
+      `[data-disclosure="${page}"]`,
+    );
+    if (!trigger || trigger.disabled) return false;
+    trigger.click();
+    return true;
+  }
+
+  private updateMount(): void {
+    const workspace = this.app?.workspace;
+    const view = workspace?.getActiveViewOfType(MarkdownView);
+    if (
+      !view?.file ||
+      workspace?.activeLeaf?.view !== view ||
+      view.getViewType() !== "markdown" ||
+      this.bridge.isInnermazeContext
+    ) {
+      this.container.remove();
+      return;
     }
+    const content = view.containerEl.querySelector(":scope > .view-content");
+    if (!(content instanceof HTMLElement)) {
+      this.container.remove();
+      return;
+    }
+    if (this.mobile) {
+      if (content.firstElementChild !== this.container)
+        content.prepend(this.container);
+      this.container.style.marginTop = "0px";
+      const header = view.containerEl.querySelector(".view-header");
+      const bounds = header?.getBoundingClientRect();
+      const safeArea = Number.parseFloat(
+        window
+          .getComputedStyle(view.containerEl)
+          .getPropertyValue("--safe-area-inset-top"),
+      );
+      const obstruction = Math.max(
+        bounds?.height ? bounds.bottom : 0,
+        Number.isFinite(safeArea) ? safeArea : 0,
+      );
+      const gap = Math.ceil(
+        obstruction - this.container.getBoundingClientRect().top,
+      );
+      if (gap > 0) this.container.style.marginTop = `${gap}px`;
+    } else if (content.lastElementChild !== this.container) {
+      content.append(this.container);
+    }
+  }
+
+  private readonly onWorkspaceChange = (): void => {
+    this.updateMount();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
-    this.stopLayoutReaction();
+    this.mountFrame = window.requestAnimationFrame(() => {
+      this.mountFrame = null;
+      this.updateMount();
+    });
+  };
+
+  destroy(): void {
+    this.app?.workspace.off("active-leaf-change", this.onWorkspaceChange);
+    this.app?.workspace.off("file-open", this.onWorkspaceChange);
+    this.app?.workspace.off("layout-change", this.onWorkspaceChange);
+    window.removeEventListener("resize", this.onWorkspaceChange);
+    if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();
     this.container.remove();
   }
 }
 
-/**
- * Playback belongs to Aloud's AudioStore, not a particular Markdown editor.
- * Reading View, Live Preview and Source View all share the same controls.
- */
-export const GlobalMobilePlayer = observer(
-  ({
-    player,
-    settings,
-    bridge,
-  }: {
-    player: AudioStore;
-    settings: TTSPluginSettingsStore;
-    bridge: ObsidianBridge;
-  }): React.ReactElement | null => {
-    const [menuOpen, setMenuOpen] = React.useState(false);
-    const [readingSelection, setReadingSelection] = React.useState<
-      ReadingSelectionAnchor | undefined
-    >(undefined);
-    const pointerSelection = React.useRef<ReadingSelectionAnchor | undefined>(
-      undefined,
-    );
-    const actions = React.useMemo(
-      () => createTTSActions(player, settings, bridge),
-      [player, settings, bridge],
-    );
-    const active = player.activeText;
-    const mobile = bridge.isMobile();
-    const isPhone = mobile && window.innerWidth < 600;
-    const isMac = !mobile;
-    const hasNote = bridge.activeViewType === "markdown";
-    // On iPhone the dock is note-specific, never a global floating player.
-    // Desktop deliberately retains its previous detached/PDF behavior.
-    const visible =
-      !bridge.isInnermazeContext &&
-      (isPhone
-        ? hasNote && !!bridge.activeMarkdownPath
-        : isMac &&
-          (hasNote ||
-            !!active ||
-            bridge.hasSavedReading() ||
-            bridge.canPlayDetachedAudio ||
-            !!bridge.preparedPlayback));
+interface Disclosure {
+  page: PlaybackDisclosurePage;
+  anchor: HTMLButtonElement;
+}
 
-    React.useEffect(() => {
-      if (!visible) setMenuOpen(false);
-    }, [visible]);
+export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
+  player,
+  settings,
+  bridge,
+}: {
+  player: AudioStore;
+  settings: TTSPluginSettingsStore;
+  bridge: ObsidianBridge;
+}): React.ReactElement | null {
+  const [disclosure, disclose] = React.useState<Disclosure>();
+  const close = React.useCallback(() => disclose(undefined), []);
+  const closeAndRun = (run: () => void): void => {
+    close();
+    run();
+  };
+  const selection = React.useRef<ReadingSelectionAnchor>();
+  const path = bridge.activeMarkdownPath;
+  const visible =
+    bridge.activeViewType === "markdown" &&
+    !!path &&
+    !bridge.isInnermazeContext;
+  const active =
+    player.activeText?.audio.sourcePath === path
+      ? player.activeText
+      : undefined;
+  const prepared =
+    bridge.preparedPlayback?.sourcePath === path
+      ? bridge.preparedPlayback
+      : undefined;
+  const actions = React.useMemo(
+    () => createTTSActions(player, settings, bridge),
+    [player, settings, bridge],
+  );
+  const rate = settings.settings.playbackSpeed;
 
-    // Never leave a previous article's menu or selection attached to a new one.
-    React.useEffect(() => {
-      setMenuOpen(false);
-      setReadingSelection(undefined);
-      pointerSelection.current = undefined;
-    }, [bridge.activeMarkdownPath]);
-
-    React.useEffect(() => {
-      if (!menuOpen) return;
-      const onEscape = (event: KeyboardEvent): void => {
-        if (event.key === "Escape") setMenuOpen(false);
-      };
-      document.addEventListener("keydown", onEscape);
-      return () => document.removeEventListener("keydown", onEscape);
-    }, [menuOpen]);
-
-    if (!visible) return null;
-
-    const currentNotePath = hasNote ? bridge.activeMarkdownPath : null;
-    const prepared = bridge.preparedPlayback;
-    if (
-      prepared &&
-      (!currentNotePath || currentNotePath === prepared.sourcePath)
-    )
-      return (
-        <div
-          className="tts-global-mobile-dock tts-prepared-dock"
-          role="toolbar"
-          aria-label="Aloud player"
-        >
-          <div className="tts-global-mobile-caption">
-            <span className="tts-global-mobile-title">
-              {prepared.sourcePath.split("/").pop() || "Aloud"}
-            </span>
-            <span className="tts-global-mobile-progress">Experimental</span>
-          </div>
-          <PreparedPanelHost element={prepared.element} />
-        </div>
-      );
-    // A track from a different article is not the currently displayed article.
-    // Keep the old track/bookmark, but don't aim the dock's controls at it.
-    const showingAnotherArticle =
-      !!currentNotePath &&
-      !!active &&
-      active.audio.sourcePath !== currentNotePath;
-    const currentAudio = showingAnotherArticle ? null : active;
-    const title =
-      currentNotePath?.split("/").pop() ??
-      active?.audio.filename?.split("/").pop() ??
-      "Aloud";
-    const progress =
-      currentAudio &&
-      currentAudio.position >= 0 &&
-      currentAudio.audio.chunks.length > 0
-        ? `${currentAudio.position + 1} / ${currentAudio.audio.chunks.length}`
-        : hasNote
-          ? "Current note"
-          : bridge.hasSavedReading()
-            ? "Saved reading"
-            : "Ready";
-    const isPlaying = currentAudio?.isPlaying ?? false;
-
-    return (
-      <>
-        {menuOpen && (
-          <div className="tts-global-mobile-overlay">
-            <button
-              className="tts-global-mobile-backdrop"
-              type="button"
-              aria-label="Close Aloud menu"
-              onClick={() => setMenuOpen(false)}
-            />
-            <div
-              className="menu tts-global-mobile-menu"
-              aria-label="Aloud playback menu"
-            >
-              <TTSControlMenuContent
-                actions={actions}
-                player={player}
-                settings={settings}
-                bridge={bridge}
-                readingSelection={readingSelection}
-                onClose={() => setMenuOpen(false)}
-              />
-            </div>
-          </div>
-        )}
-        <div
-          className="tts-global-mobile-dock"
-          role="toolbar"
-          aria-label="Aloud player"
-        >
-          <div className="tts-global-mobile-caption">
-            <span className="tts-global-mobile-title" title={title}>
-              {title}
-            </span>
-            <span className="tts-global-mobile-progress">{progress}</span>
-          </div>
-          <div className="tts-global-mobile-buttons">
-            <DockButton
-              icon="skip-back"
-              label="Previous sentence"
-              disabled={!currentAudio}
-              onClick={actions.previous}
-            />
-            <DockButton
-              icon={isPlaying ? "pause" : "play"}
-              label={
-                isPlaying
-                  ? "Pause Aloud"
-                  : currentAudio
-                    ? "Resume Aloud"
-                    : "Play current note"
-              }
-              primary
-              onClick={() => {
-                if (!currentAudio && hasNote && bridge.playCurrentNote)
-                  void bridge.playCurrentNote();
-                else actions.playPause();
-              }}
-            />
-            <DockButton
-              icon="skip-forward"
-              label="Next sentence"
-              disabled={!currentAudio}
-              onClick={actions.next}
-            />
-            <DockButton
-              icon="locate-fixed"
-              label="Jump to playing line"
-              disabled={
-                !currentAudio?.currentChunk || !currentAudio.audio.sourcePath
-              }
-              onClick={() => bridge.jumpToPlayingLine()}
-            />
-            <DockButton
-              icon="ellipsis"
-              label="More Aloud controls"
-              onPointerDown={() => {
-                // iOS may collapse the rendered text selection on button focus.
-                pointerSelection.current = bridge.captureReadingSelection();
-              }}
-              onClick={() => {
-                const captured =
-                  pointerSelection.current ?? bridge.captureReadingSelection();
-                pointerSelection.current = undefined;
-                setReadingSelection(menuOpen ? undefined : captured);
-                setMenuOpen((before) => !before);
-              }}
-              expanded={menuOpen}
-            />
-          </div>
-        </div>
-      </>
-    );
-  },
-);
-
-/** Move the same session DOM; a note switch does not create a new player. */
-const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({ element }) => {
-  const ref = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
-    const host = ref.current;
-    if (!host) return;
-    host.appendChild(element);
-    return () => {
-      if (element.parentElement === host) element.remove();
-    };
-  }, [element]);
-  return <div ref={ref} />;
-};
+    close();
+    selection.current = undefined;
+  }, [path, visible, close]);
 
-const DockButton: React.FC<{
-  icon: string;
-  label: string;
-  onClick: () => void;
-  onPointerDown?: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-  expanded?: boolean;
-}> = ({
+  if (!visible) return null;
+  const stableState: PlaybackPresentation = active
+    ? {
+        phase: active.error
+          ? "failed"
+          : active.position < 0
+            ? "finished"
+            : active.isPlaying && active.isLoading
+              ? "starting"
+              : active.isPlaying && bridge.stablePlaybackStalled
+                ? "waiting"
+                : active.isPlaying
+                  ? "playing"
+                  : "paused",
+        position:
+          active.position < 0
+            ? active.audio.chunks.length - 1
+            : active.position,
+        count: active.audio.chunks.length,
+      }
+    : idlePlayback;
+  const state = prepared?.presentation ?? stableState;
+  const { phase, position, count } = state;
+  const show = (
+    page: PlaybackDisclosurePage,
+    anchor?: HTMLButtonElement,
+  ): void => {
+    const trigger = anchor ?? disclosure?.anchor;
+    if (trigger) disclose({ page, anchor: trigger });
+  };
+  const jump = (index: number): void => {
+    if (!Number.isInteger(index) || index < 0 || index >= count) return;
+    if (prepared) prepared.jump(index);
+    else active?.setPosition(index);
+  };
+  const step = (direction: 1 | -1): void => {
+    if (position === undefined || count < 1) return;
+    jump((position + direction + count) % count);
+  };
+  const cancel =
+    phase === "starting" || phase === "waiting" || phase === "seeking";
+  const primary = (): void => {
+    if (prepared) {
+      if (phase === "failed") prepared.retry();
+      else if (cancel) prepared.cancelPending();
+      else prepared.togglePlay();
+    } else if (active) {
+      if (phase === "failed") bridge.retryCurrentSentence();
+      else if (cancel || phase === "playing") active.pause();
+      else {
+        if (phase === "finished") active.setPosition(0);
+        active.play();
+      }
+    } else if (bridge.playCurrentNote) void bridge.playCurrentNote();
+    else actions.playPause();
+  };
+  const glyph = cancel
+    ? "square"
+    : phase === "playing"
+      ? "pause"
+      : phase === "failed"
+        ? "rotate-ccw"
+        : "play";
+  const primaryLabel = cancel
+    ? "Cancel pending playback"
+    : phase === "playing"
+      ? "Pause"
+      : phase === "failed"
+        ? "Retry playback"
+        : phase === "finished"
+          ? "Replay"
+          : "Play";
+
+  const minus = adjacentPlaybackRate(rate, -1, !!prepared);
+  const plus = adjacentPlaybackRate(rate, 1, !!prepared);
+  const panel = disclosure && (
+    <PlaybackDisclosure
+      anchor={disclosure.anchor}
+      mobile={bridge.isMobile()}
+      page={disclosure.page}
+      onClose={close}
+      onBack={
+        disclosure.page === "engine" ||
+        disclosure.page === "diagnostics" ||
+        (disclosure.page === "speed" &&
+          disclosure.anchor.dataset.disclosure === "more")
+          ? () => show("more")
+          : undefined
+      }
+    >
+      {disclosure.page === "sentence" && (
+        <>
+          <form
+            className="tts-v3-sentence-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const field = event.currentTarget.elements.namedItem("sentence");
+              if (!(field instanceof HTMLInputElement) || !field.validity.valid)
+                return;
+              closeAndRun(() => jump(field.valueAsNumber - 1));
+            }}
+          >
+            <label>
+              Sentence number · 1–{count}
+              <input
+                name="sentence"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={count}
+                step={1}
+                defaultValue={(position ?? 0) + 1}
+                required
+                data-initial-focus
+              />
+            </label>
+            <button type="submit">Go to sentence</button>
+          </form>
+          {prepared && state.duration && (
+            <form
+              className="tts-v3-sentence-form tts-v3-time-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const field = event.currentTarget.elements.namedItem("time");
+                if (!(field instanceof HTMLInputElement)) return;
+                const seconds = field.value
+                  .trim()
+                  .split(":")
+                  .reduce((value, part) => value * 60 + Number(part), 0);
+                if (!field.validity.valid || seconds > (state.duration ?? 0)) {
+                  field.setCustomValidity(
+                    `Enter a time up to ${formatPlaybackTime(state.duration)}.`,
+                  );
+                  field.reportValidity();
+                  return;
+                }
+                closeAndRun(() => prepared.seek(seconds));
+              }}
+            >
+              <label>
+                Time · m:ss or h:mm:ss
+                <input
+                  name="time"
+                  type="text"
+                  placeholder="0:00"
+                  pattern="[0-9]+(:[0-5][0-9]){1,2}"
+                  onInput={(event) => event.currentTarget.setCustomValidity("")}
+                  required
+                />
+              </label>
+              <button type="submit">Go to time</button>
+            </form>
+          )}
+        </>
+      )}
+      {disclosure.page === "speed" && (
+        <>
+          <div className="tts-v3-group tts-v3-stepper">
+            <span>Playback speed</span>
+            <button
+              type="button"
+              aria-label="Decrease speed"
+              disabled={minus === undefined}
+              onClick={() => minus !== undefined && settings.setSpeed(minus)}
+            >
+              −
+            </button>
+            <output>{playbackRateLabel(rate)}</output>
+            <button
+              type="button"
+              aria-label="Increase speed"
+              disabled={plus === undefined}
+              onClick={() => plus !== undefined && settings.setSpeed(plus)}
+            >
+              +
+            </button>
+          </div>
+          <div className="tts-v3-group">
+            <Option onClick={() => settings.setSpeed(1)} end="1×">
+              Normal speed
+            </Option>
+          </div>
+        </>
+      )}
+      {disclosure.page === "more" && (
+        <>
+          {(playbackStatus(state) || bridge.preparationProgressLabel?.()) && (
+            <p className="tts-v3-detail">
+              {playbackStatus(state) || bridge.preparationProgressLabel?.()}
+            </p>
+          )}
+          {state.detail && (
+            <p className="tts-v3-detail is-error">{state.detail}</p>
+          )}
+          <div className="tts-v3-group">
+            <Option onClick={() => show("speed")} end={playbackRateLabel(rate)}>
+              Playback speed
+            </Option>
+            <Option
+              onClick={actions.toggleAutoscroll}
+              end={player.autoScrollEnabled ? "On" : "Off"}
+              pressed={player.autoScrollEnabled}
+            >
+              Follow spoken text
+            </Option>
+            {position !== undefined && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => {
+                    if (bridge.jumpToPlayingLine())
+                      player.enableAutoScrollAndScrollToCurrent();
+                  })
+                }
+              >
+                Return to spoken text
+              </Option>
+            )}
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.playFromHere(selection.current))
+              }
+            >
+              Play from here to end
+            </Option>
+            {phase !== "idle" && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => {
+                    if (prepared) bridge.closePreparedPlayback?.();
+                    else actions.stop();
+                  })
+                }
+              >
+                Stop playback
+              </Option>
+            )}
+          </div>
+          <div className="tts-v3-group">
+            <Option
+              onClick={() => show("engine")}
+              end={
+                bridge.preferredPlaybackEngine === "experimental"
+                  ? "Experimental ›"
+                  : "Stable ›"
+              }
+            >
+              Playback engine
+            </Option>
+            <Option onClick={() => show("diagnostics")} end="›">
+              Playback diagnostics
+            </Option>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("document"))
+              }
+            >
+              Prepare entire article
+            </Option>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("selection"))
+              }
+            >
+              Prepare selection
+            </Option>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("manage"))
+              }
+            >
+              Manage article cache
+            </Option>
+          </div>
+        </>
+      )}
+      {disclosure.page === "engine" && (
+        <div className="tts-v3-group">
+          {(["stable", "experimental"] as const).map((engine) => (
+            <label className="tts-v3-option" key={engine}>
+              <span>{engine === "stable" ? "Stable" : "Experimental"}</span>
+              <input
+                type="radio"
+                name="aloud-engine"
+                value={engine}
+                checked={
+                  (bridge.preferredPlaybackEngine ?? "stable") === engine
+                }
+                onChange={() =>
+                  closeAndRun(() => void bridge.setPlaybackEngine?.(engine))
+                }
+              />
+            </label>
+          ))}
+          {!prepared &&
+            active &&
+            bridge.preferredPlaybackEngine === "experimental" && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.switchToPreparedPlayback?.())
+                }
+              >
+                Try prepared playback
+              </Option>
+            )}
+        </div>
+      )}
+      {disclosure.page === "diagnostics" && (
+        <>
+          {bridge.version && (
+            <p className="tts-v3-detail">Aloud {bridge.version}</p>
+          )}
+          {state.detail && (
+            <p className="tts-v3-detail is-error">{state.detail}</p>
+          )}
+          <div className="tts-v3-group">
+            <Option onClick={() => void bridge.copyPlaybackDiagnostics()}>
+              Copy playback diagnostics
+            </Option>
+            {!prepared && active?.currentChunk && (
+              <Option
+                onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
+              >
+                Retry buffered sentence
+              </Option>
+            )}
+            {bridge.hasSavedReading() && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.resumeSavedReading())
+                }
+              >
+                Resume saved article
+              </Option>
+            )}
+          </div>
+        </>
+      )}
+    </PlaybackDisclosure>
+  );
+  return (
+    <div className="tts-v3-player" role="group" aria-label="Aloud player">
+      <PlaybackTimeline
+        key={path}
+        state={state}
+        seek={
+          prepared && state.duration
+            ? (seconds) => prepared.seek(seconds)
+            : undefined
+        }
+      />
+      <div className="tts-v3-transport">
+        <button
+          type="button"
+          className="tts-v3-sentence"
+          data-disclosure="sentence"
+          disabled={position === undefined || !count}
+          aria-haspopup="dialog"
+          aria-label={
+            position === undefined
+              ? "Go to sentence"
+              : `Go to sentence, ${position + 1} of ${count}`
+          }
+          onClick={(event) => show("sentence", event.currentTarget)}
+        >
+          <small>
+            {settings.settings.chunkType === "paragraph"
+              ? "Paragraph"
+              : "Sentence"}
+          </small>
+          <span>
+            {position === undefined ? "—" : `${position + 1}/${count}`}
+          </span>
+        </button>
+        <IconButton
+          icon="skip-back"
+          label="Previous sentence"
+          disabled={position === undefined || count < 2}
+          run={() => step(-1)}
+        />
+        <IconButton icon={glyph} label={primaryLabel} primary run={primary} />
+        <IconButton
+          icon="skip-forward"
+          label="Next sentence"
+          disabled={position === undefined || position >= count - 1}
+          run={() => step(1)}
+        />
+        <button
+          type="button"
+          className="tts-v3-speed"
+          data-disclosure="speed"
+          aria-haspopup="dialog"
+          aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+          onClick={(event) => show("speed", event.currentTarget)}
+        >
+          {playbackRateLabel(rate)}
+        </button>
+        <button
+          type="button"
+          className="tts-v3-more"
+          data-disclosure="more"
+          aria-label="More Aloud controls"
+          aria-haspopup="dialog"
+          aria-expanded={disclosure?.anchor.dataset.disclosure === "more"}
+          onPointerDown={() => {
+            selection.current = bridge.captureReadingSelection();
+          }}
+          onClick={(event) => {
+            selection.current ??= bridge.captureReadingSelection();
+            show("more", event.currentTarget);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ")
+              selection.current = bridge.captureReadingSelection();
+          }}
+        >
+          <TransportIcon icon="ellipsis" />
+        </button>
+        <button
+          hidden
+          data-disclosure="diagnostics"
+          type="button"
+          onClick={(event) => {
+            const anchor =
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                '[data-disclosure="more"]',
+              );
+            if (anchor) show("diagnostics", anchor);
+          }}
+        />
+      </div>
+      {panel}
+    </div>
+  );
+});
+
+function IconButton({
   icon,
   label,
-  onClick,
-  onPointerDown,
+  run,
   disabled = false,
   primary = false,
-  expanded,
-}) => (
-  <button
-    type="button"
-    className={`tts-global-mobile-button${primary ? " is-primary" : ""}`}
-    aria-label={label}
-    aria-expanded={expanded}
-    aria-haspopup={expanded === undefined ? undefined : "menu"}
-    disabled={disabled}
-    onPointerDown={onPointerDown}
-    onClick={onClick}
-  >
-    <DockIcon icon={icon} />
-  </button>
-);
+}: {
+  icon: string;
+  label: string;
+  run: () => void;
+  disabled?: boolean;
+  primary?: boolean;
+}): React.ReactElement {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={run}
+      disabled={disabled}
+      className={primary ? "tts-v3-primary" : undefined}
+    >
+      <TransportIcon icon={icon} />
+    </button>
+  );
+}
 
-const DockIcon: React.FC<{ icon: string }> = ({ icon }) => {
-  const ref = React.useRef<HTMLSpanElement>(null);
-  React.useEffect(() => {
-    if (ref.current) setIcon(ref.current, icon);
-  }, [icon]);
-  return <span className="svg-icon" ref={ref} aria-hidden="true" />;
-};
+function Option({
+  children,
+  onClick,
+  end,
+  pressed,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  end?: string;
+  pressed?: boolean;
+}): React.ReactElement {
+  return (
+    <button
+      type="button"
+      className="tts-v3-option"
+      onClick={onClick}
+      aria-pressed={pressed}
+    >
+      <span>{children}</span>
+      {end && <span>{end}</span>}
+    </button>
+  );
+}

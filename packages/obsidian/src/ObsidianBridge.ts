@@ -108,6 +108,8 @@ export interface ObsidianBridge
   setPlaybackEngine?(engine: PlaybackEngine): Promise<void>;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
+  readonly stablePlaybackStalled?: boolean;
+  readonly savedPositionInNote?: number;
 }
 
 interface PdfTextItem {
@@ -625,14 +627,22 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       ({ position, playing, signal }) =>
         this.startCachedStable(opts, position, playing, signal),
       followActivePosition ? () => this.rememberEngine("stable") : undefined,
+      () => this.activeMarkdownPath === job.path && !this.isInnermazeContext,
+      (index) => {
+        if (
+          this.preparedPlayback !== panel ||
+          this.activeMarkdownPath !== job.path
+        )
+          return;
+        panel.close();
+        this.openPreparedPanel(cache, job, opts, index, save, false);
+      },
     );
     mobx.runInAction(() => {
       this.preparedTrack = buildTrack(opts, job.chunkType);
       this.preparedPlayback = panel;
     });
-    panel.open(!followActivePosition, (playbackSpeed) =>
-      this.settings.updateSettings({ playbackSpeed }),
-    );
+    panel.open(!followActivePosition);
   }
 
   private async startCachedStable(
@@ -794,6 +804,17 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     return !!this.progress?.latest;
   }
 
+  get stablePlaybackStalled(): boolean {
+    return this.playbackSink?.isPlaybackStalled ?? false;
+  }
+
+  get savedPositionInNote(): number | undefined {
+    const saved = this.progress?.latest;
+    return saved && saved.path === this.activeMarkdownPath
+      ? saved.chunk
+      : undefined;
+  }
+
   readingProgressLabel(): string | undefined {
     const unit =
       this.settings.settings.chunkType === "paragraph"
@@ -874,7 +895,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   jumpToPlayingLine(): boolean {
-    const active = this.audio.activeText;
+    const active = this.preparedReadingPosition ?? this.audio.activeText;
     const chunk = active?.currentChunk;
     const sourcePath = active?.audio.sourcePath;
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -953,7 +974,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   async copyPlaybackDiagnostics(): Promise<boolean> {
-    const snapshot = this.playbackSink?.getPlaybackDiagnostics?.();
+    const prepared = this.preparedPlayback;
+    const snapshot =
+      prepared?.diagnostics() ?? this.playbackSink?.getPlaybackDiagnostics?.();
     if (!snapshot) {
       new Notice("Playback diagnostics are unavailable.");
       return false;
@@ -982,7 +1005,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           {
             pluginVersion: this.version ?? "unknown",
             preferredEngine: this.preferredPlaybackEngine,
-            actualEngine: "stable-streaming",
+            actualEngine: prepared
+              ? "prepared-experimental"
+              : "stable-streaming",
             playback: snapshot,
             synthesis: { provider, budget, gate: gate?.getDiagnostics() },
           },

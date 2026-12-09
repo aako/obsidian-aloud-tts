@@ -105,7 +105,7 @@ const obsidianTheme = EditorView.theme({
     borderBottom: `1px solid var(--background-modifier-border)`,
   },
   ".tts-cm-playing-now": {
-    backgroundColor: "rgba(var(--color-purple-rgb), 0.4)",
+    backgroundColor: "var(--aloud-spoken-tint, #dceff5)",
   },
 });
 
@@ -128,7 +128,12 @@ export function TTSCodeMirror(
       obsidianTheme,
       ({ from, to }) => {
         const obsidianEditor = obsidian.activeObsidianEditor;
-        if (!obsidianEditor) {
+        if (
+          !obsidianEditor ||
+          obsidian.focusedEditor?.dom
+            .closest(".view-content")
+            ?.querySelector(".tts-v3-timeline[data-preview]")
+        ) {
           return;
         }
         const fromPos = obsidianEditor.offsetToPos(from);

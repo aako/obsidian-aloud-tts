@@ -88,3 +88,13 @@
 **Justification:** Stable maps the currently buffered playback epoch, which can restart on a sentence jump. The recorded job state does not verify that synchronized bytes are readable on the device. V3 §4 requires a trustworthy time axis and verified ranges.
 **Outcome:** applied
 **Ref:** ChunkPlayer, ArticleCache.activePreparationStatus and PreparedPlaybackSession.
+
+## Q10 — Aloud V3 — Tradeoff
+
+**Question:** Should this candidate include a separate full listening view?
+**Options considered:** Add an iPhone-only view with temporary host navigation changes / verify the default transport and leave the listening view for a later change.
+**Chosen:** Ship the compact presentation and pane dock first. Keep the complete listening view design in the handoff.
+**Decided-by:** agent
+**Justification:** Physical Mirroring exposed Obsidian's sidebar gesture handler inside the original scrub region. The compact player needs scoped host fixes and verification before introducing an alternate viewport that also owns navigation and the note's editing and scrolling state. V3 §7 explicitly permits this order.
+**Outcome:** applied
+**Ref:** docs/design/aloud-v3/ALOUD-DESIGN-v3.md and the V3 QA report.

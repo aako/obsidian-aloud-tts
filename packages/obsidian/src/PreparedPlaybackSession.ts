@@ -1,4 +1,5 @@
 import type { PreparedMp3 } from "open-tts";
+import type { PlaybackPresentation } from "./components/PlaybackPresentation";
 import type { CachedPreparedMp3 } from "./PreparedAudioCache";
 import { preparedChunkAtTime, type PreparedWav } from "./PreparedWav";
 
@@ -9,6 +10,7 @@ const mediaEvents = [
   "pause",
   "waiting",
   "stalled",
+  "seeking",
   "seeked",
   "ended",
   "error",
@@ -48,6 +50,9 @@ export class PreparedPlaybackSession {
   private playPrompt = false;
   private ready = false;
   private heard = false;
+  private nativePlaying = false;
+  private confirmedTime = 0;
+  private confirmedPosition = 0;
   private initialPosition = 0;
   private seekAnchor?: { position: number; time: number };
   private resolveInitialPosition?: () => number;
@@ -91,13 +96,30 @@ export class PreparedPlaybackSession {
         this.audio.pause();
       }
     }
+    if (["pause", "waiting", "ended", "error"].includes(event.type))
+      this.nativePlaying = false;
     if (event.type === "playing" && this.ready && !this.failure) {
+      this.nativePlaying = true;
       this.playPrompt = false;
       this.heard = true;
     }
     if (event.type === "error")
       this.failure = "The native player could not read the prepared audio.";
     if (event.type === "play" && this.failure) this.audio.pause();
+    if (
+      this.isReady &&
+      !this.audio.seeking &&
+      (this.nativePlaying ||
+        event.type === "seeked" ||
+        this.audio.paused ||
+        this.audio.ended)
+    ) {
+      this.confirmedTime = this.mediaTime ?? this.confirmedTime;
+      this.confirmedPosition =
+        this.audio.ended && this.confirmedTime >= this.audio.duration
+          ? this.chunkCount - 1
+          : (this.position ?? this.confirmedPosition);
+    }
     this.changed();
   };
 
@@ -147,6 +169,49 @@ export class PreparedPlaybackSession {
     return this.isReady && !this.audio.paused && !this.audio.ended;
   }
 
+  get presentation(): PlaybackPresentation {
+    const duration = this.ready ? this.audio.duration : undefined;
+    const phase = this.failure
+      ? "failed"
+      : !this.ready
+        ? "starting"
+        : this.audio.ended
+          ? "finished"
+          : this.audio.seeking
+            ? "seeking"
+            : this.audio.paused
+              ? "paused"
+              : this.nativePlaying
+                ? "playing"
+                : "waiting";
+    return {
+      phase,
+      position: this.ready ? this.confirmedPosition : undefined,
+      count: this.chunkCount,
+      elapsed: this.ready ? this.confirmedTime : undefined,
+      duration,
+      pendingTime: this.audio.seeking
+        ? (this.mediaTime ?? undefined)
+        : undefined,
+      preparedRanges: duration ? [[0, duration]] : undefined,
+      availableOffline:
+        this.isReady &&
+        "preparation" in this.prepared &&
+        this.prepared.preparation.cache !== "unsaved",
+      detail: this.failure,
+    };
+  }
+
+  seekToTime(seconds: number): void {
+    if (!this.isReady || !Number.isFinite(seconds)) return;
+    this.seekAnchor = undefined;
+    this.audio.currentTime = Math.max(
+      0,
+      Math.min(this.audio.duration, seconds),
+    );
+    this.changed();
+  }
+
   get chunkCount(): number {
     return this.prepared.chunks.length;
   }
@@ -157,6 +222,13 @@ export class PreparedPlaybackSession {
     const time = chunk.startFrame / this.prepared.sampleRate;
     this.seekAnchor = { position, time };
     this.audio.currentTime = time;
+    this.changed();
+  }
+
+  cancelSeek(): boolean {
+    if (!this.audio.seeking) return false;
+    this.seekToTime(this.confirmedTime);
+    return true;
   }
 
   get mediaTime(): number | null {
