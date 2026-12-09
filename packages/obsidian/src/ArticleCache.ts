@@ -14,6 +14,8 @@ import {
   DecodedAudioData,
   type TTSModelOptions,
   assemblePreparedMp3,
+  assembleConcatenatedMp3,
+  type PreparedMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -428,6 +430,21 @@ export class ArticleCache {
     preparation.bytes = result.mp3.byteLength;
     await plan.verify();
     return { ...result, preparation };
+  }
+
+  /** Cache-only audition: never save under the existing prepared-cache key. */
+  async prepareCachedConcat(
+    job: ArticleJob,
+    progress: (done: number, total: number) => void = () => undefined,
+  ): Promise<PreparedMp3> {
+    const plan = await this.preparedInput(job);
+    const result = await assembleConcatenatedMp3(
+      plan.count,
+      plan.read,
+      progress,
+    );
+    await plan.verify();
+    return result;
   }
 
   private async preparedInput(
