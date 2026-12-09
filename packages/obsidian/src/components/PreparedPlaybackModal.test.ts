@@ -80,7 +80,7 @@ function fixture() {
   vi.stubGlobal("URL", TestURL);
   modal.onOpen();
   const audio = root.querySelector("audio")!;
-  Object.defineProperty(audio, "duration", { value: 2 });
+  Object.defineProperty(audio, "duration", { configurable: true, value: 2 });
   const done = Array.from(root.querySelectorAll("button")).find(
     (button) => button.textContent === "Close and Return to Stable",
   )!;
@@ -118,17 +118,69 @@ describe("prepared player handoff", () => {
     expect(f.released).toHaveBeenCalledOnce();
   });
 
+  it("keeps stable playback until native metadata validates", async () => {
+    const f = fixture();
+    try {
+      f.finish(prepared);
+      await vi.waitFor(() => {
+        expect(f.audio.getAttribute("src")).toBe("blob:prepared-test");
+      });
+      expect(f.store.closePlayer).not.toHaveBeenCalled();
+      expect(f.audio.hidden).toBe(true);
+      Object.defineProperty(f.audio, "duration", { value: 3 });
+      f.audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(f.root.textContent).toContain("Native duration does not match");
+      expect(f.store.closePlayer).not.toHaveBeenCalled();
+      expect(f.store.activeText?.pause).not.toHaveBeenCalled();
+      expect(f.audio.hidden).toBe(true);
+      expect(f.save).not.toHaveBeenCalled();
+    } finally {
+      f.modal.onClose();
+    }
+  });
+
+  it("keeps stable playback if native media loading fails", async () => {
+    const f = fixture();
+    try {
+      f.finish(prepared);
+      await vi.waitFor(() => {
+        expect(f.audio.getAttribute("src")).toBe("blob:prepared-test");
+      });
+      f.audio.dispatchEvent(new Event("error"));
+      expect(f.root.textContent).toContain("could not read");
+      expect(f.store.closePlayer).not.toHaveBeenCalled();
+      expect(f.audio.hidden).toBe(true);
+    } finally {
+      f.modal.onClose();
+    }
+  });
+
+  it("cancels a pending native handoff without retiring stable", async () => {
+    const f = fixture();
+    f.finish(prepared);
+    await vi.waitFor(() => {
+      expect(f.audio.getAttribute("src")).toBe("blob:prepared-test");
+    });
+    f.modal.onClose();
+    f.audio.dispatchEvent(new Event("loadedmetadata"));
+    expect(f.store.closePlayer).not.toHaveBeenCalled();
+    expect(f.released).toHaveBeenCalledOnce();
+  });
+
   it("uses the latest sentence and waits for a successful final bookmark", async () => {
     const f = fixture();
     try {
+      f.finish(prepared);
+      await vi.waitFor(() => {
+        expect(f.audio.getAttribute("src")).toBe("blob:prepared-test");
+      });
+      expect(f.store.closePlayer).not.toHaveBeenCalled();
       mobx.runInAction(() => {
         f.store.activeText!.position = 1;
       });
-      f.finish(prepared);
-      await vi.waitFor(() => {
-        expect(f.store.closePlayer).toHaveBeenCalledOnce();
-      });
       f.audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(f.store.closePlayer).toHaveBeenCalledOnce();
+      expect(f.audio.hidden).toBe(false);
       expect(f.audio.currentTime).toBe(1);
       f.audio.dispatchEvent(new Event("playing"));
       expect(f.save).toHaveBeenCalledWith(1);
