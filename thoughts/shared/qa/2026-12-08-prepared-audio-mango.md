@@ -1,0 +1,33 @@
+# Prepared Audio First on Mango
+
+## Build and Environment
+
+- Upstream candidate `6a33c14db600d7f052d7092eeddddcf57123a576`, manifest `0.15.1-ios.51`. PR #49 was still a draft at this head. Its [exact-head CI](https://github.com/aako/obsidian-aloud-tts/actions/runs/48227878650) passed and produced the [PR artifact](https://github.com/aako/obsidian-aloud-tts/actions/runs/48227878650/artifacts/16249191363).
+- Runtime patch `94b01272a82cc660958c2ec7064488c23bbb2508` on `codex/prepared-audio-mango`. Locally built bundle SHA-256 `05220f36a2e8c915bfad228ffc4179e253ab074106166a26f0cc7a7c33e8a06d`. The candidate bundle SHA-256 was `1fc2e6e54d084684478ea0df4e4daea48d2bbf5e99d39d7900ed7648a6667d88`.
+- Obsidian 1.15.1 on Apple Silicon macOS 26.4. Native arm64 Node 26.14.0 and pinned pnpm 9.0.2. The `test-plugin` vault and Electron user-data directory were created for this run. Your everyday vault was outside the test profile.
+- All speech was generated offline with macOS `say`, encoded as mono 24 kHz MP3 with FFmpeg and served by a loopback OpenAI-compatible fixture. Zero paid TTS requests. The fixture saw 102 local POSTs while populating the cache and testing cancellation. Replay tests ran after stopping the fixture and emulating offline mode in the test renderer.
+- Raw evidence is retained on Mango under `~/Documents/Aloud Prepared Audio QA 2026-12-08`. It contains screenshots, output audio clips, JSON observations, fault-injection scripts and the preserved test binaries. Version control contains the summary and reproduction steps.
+
+## Runtime Results
+
+| Flow | Result |
+| --- | --- |
+| Stable playback and progressive persistence | The initial Play streamed the uncached short note. Automatic preparation reached 12 of 12 verified chunks. The uncached long note also started streaming while many chunks were still missing. The loopback provider reached its automatic budget boundary, so I explicitly rendered the remainder. The Mac audio output capture contains Stable speech (`mango-stable-output.mp3`). |
+| Short and long Experimental playback | At the candidate head, the prepared resources were 63.72 s (12 chunks) and 1,013.736 s (192 chunks), and both waited for native Play. Native rate reached 1.5× on the short reading. The long recording captured Mac output at a -3.5 dBFS peak (`mango-prepared-output.mp3`). After the patch, one click on the ordinary Live Preview dock started short prepared audio. The long note also started from a single action in the integration check. Seeking to 615 s landed at the 117th chunk. |
+| Restart, offline playback and gesture rejection | Obsidian restarted with the Experimental preference and saved chunk index 10. Resume started at index 10 and about 53.1 s. Both engines produced media with the loopback listener stopped and the renderer offline. The renderer recorded zero fixture fetches. A one-shot `NotAllowedError` injection showed the manual Play prompt and one attempted start. Clicking the native control recovered. |
+| Warm and paused engine switches | Switching from paused Stable left native playback paused. Switching from playing Stable paused it when the prepared source validated and left the new source paused. Returning from Experimental saved the bookmark and stopped output. Starting Stable again required an explicit Resume. These gaps still interrupt listening. |
+| Cache failure, native source failure and cancellation | A missing verified cache entry showed an error and opened no source. I revoked the next finite MP3 object URL to induce Chromium media error 4. An existing Stable session kept playing. A failed direct Experimental start surfaced the native error and stayed paused. An injected provider 422 failed the render job. Cancelling a restarted render retained two verified chunks. |
+| Article switches, note-specific controls and overlap | Starting the short note during long preparation retired the long panel and released its audio element. No overlap appeared in the handoff samples or when switching from Stable playback to a new prepared reading. The Innermaze marker hid Aloud controls. Returning remounted the same native element, but it was paused after the round trip. DOM identity alone did not preserve listening. |
+
+The runtime patch passes typecheck, lint, formatting, all 646 tests and the full build. The baseline passed the same checks with 643 tests. Runtime coverage includes manual actions in actual Obsidian, renderer observations, controlled fault injection and macOS output capture. No physical iPhone or iCloud playback was tested in this session.
+
+## Reproduction
+
+1. Check out the commit under test in an isolated worktree. Run `pnpm install --frozen-lockfile` and `pnpm obsidian:build`. Copy the root manifest, `packages/obsidian/main.js` and `packages/obsidian/styles.css` into the separate vault's Aloud plugin directory. Preserve an installed test build before swapping it. Use a separate Obsidian profile with `--user-data-dir`.
+2. Use synthetic Markdown. The short and long fixtures used 6 and 96 two-sentence paragraphs about a harbor and a meadow, with numbered landmarks so repeated sentences exercise the real chunk-key cache. For the Innermaze row, put `voice_archive: true` in frontmatter. Use the vault cache and the loopback fixture on `127.0.0.1:43197` with OpenAI-compatible MP3 settings. The fixture and the offline clips it serves are in the local evidence folder.
+3. Use the Aloud dock to play, switch engines and scrub. In the cache manager, wait for the job to report complete and confirm its chunks are present. Close the fixture endpoint before replaying. The integration assertions use a loopback DevTools endpoint on the isolated test instance and sample both media elements. Use the same test profile for the restart check.
+4. Inject failures only in the isolated renderer. For native source failure, revoke only the next finite MP3 object URL. The missing-cache fault returns no bytes only for verified, non-repairing reads. The render failure returns HTTP 422 for the orchard fixture. No original cache files need to be modified for these cases.
+
+## Next Increment
+
+Keep the verified stable session recoverable until the prepared source can accept the latest playing intent. Cover cancellation and native rejection between metadata readiness and actual playback. Then test prepared-element ownership across Obsidian's note changes without hiding or restarting unrelated playback. Use this worktree and the same synthetic vault to reproduce both issues, then compare on iPhone in a synced test vault. The existing Aloud-disabled control leaves long locked-pause resume a separate iOS host issue.

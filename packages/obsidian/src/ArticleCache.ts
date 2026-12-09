@@ -147,6 +147,7 @@ export class ArticleCache {
     const active = this.system.audioStore.activeText;
     if (
       !active?.isPlaying ||
+      active.cacheOnly ||
       active.position < 0 ||
       !active.audio.sourcePath ||
       active.audio.sourceStart !== 0

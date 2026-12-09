@@ -16,6 +16,7 @@ export interface TextEdit {
 /** Player interface for loading and controlling a track */
 export interface ActiveAudioText {
   audio: AudioText;
+  readonly cacheOnly?: boolean;
   queue: ChunkPlayer | undefined;
   isPlaying: boolean;
   isLoading: boolean;
@@ -79,7 +80,12 @@ export class ActiveAudioTextImpl implements ActiveAudioText {
     return error;
   }
 
-  constructor(audio: AudioText, system: AudioSystem, startPosition = 0) {
+  constructor(
+    audio: AudioText,
+    system: AudioSystem,
+    startPosition = 0,
+    readonly cacheOnly = false,
+  ) {
     this.audio = audio;
     this.system = system;
     this.position = Math.max(

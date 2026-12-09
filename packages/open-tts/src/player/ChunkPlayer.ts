@@ -47,6 +47,7 @@ export class ChunkPlayer {
 
     this.chunkLoader = new ChunkLoader({
       system,
+      cacheOnly: activeAudioText.cacheOnly,
     });
 
     mobx.makeObservable(this, {

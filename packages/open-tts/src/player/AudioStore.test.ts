@@ -56,6 +56,52 @@ describe("AudioStore", () => {
     expect(active.audio.chunks).toHaveLength(1);
   });
 
+  test("closing a player invalidates startup still clearing the old source", async () => {
+    const sink = new FakeAudioSink();
+    let complete!: () => void;
+    vi.spyOn(sink, "clearMedia").mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    store.destroy();
+    store = createStore({ audioSink: sink });
+    const startup = store.startPlayer({
+      text: "Cached speech",
+      filename: "test.md",
+      start: 0,
+      end: 13,
+    });
+    store.closePlayer();
+    complete();
+    await expect(startup).rejects.toMatchObject({ name: "AbortError" });
+    expect(store.activeText).toBeNull();
+    expect(sink.isPlaying).toBe(false);
+  });
+
+  test("a cache-only engine handoff cannot synthesize a missing chunk", async () => {
+    const sink = new FakeAudioSink();
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    store.destroy();
+    store = createStore({ audioSink: sink, textToSpeech: model });
+    const active = await store.startPlayer(
+      {
+        text: "This sentence is missing from the cache.",
+        filename: "test.md",
+        start: 0,
+        end: 40,
+      },
+      { paused: true, cacheOnly: true },
+    );
+    expect(sink.isPlaying).toBe(false);
+    active.play();
+    await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+    expect(active.position).toBe(0);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   describe("Active Track", () => {
     async function createActiveTrack(
       {

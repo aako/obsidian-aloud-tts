@@ -311,7 +311,11 @@ export const GlobalMobilePlayer = observer(
                     : "Play current note"
               }
               primary
-              onClick={actions.playPause}
+              onClick={() => {
+                if (!currentAudio && hasNote && bridge.playCurrentNote)
+                  void bridge.playCurrentNote();
+                else actions.playPause();
+              }}
             />
             <DockButton
               icon="skip-forward"

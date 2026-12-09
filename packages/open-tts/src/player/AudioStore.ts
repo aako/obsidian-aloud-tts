@@ -20,6 +20,11 @@ export interface ExportProgress {
   total: number;
 }
 
+interface PlayerStartOptions {
+  paused?: boolean;
+  cacheOnly?: boolean;
+}
+
 /** High level track changer interface */
 export interface AudioStore {
   // observables
@@ -31,7 +36,10 @@ export interface AudioStore {
   // switches the active track
   // returns a track ID
   // starts playing the audio
-  startPlayer(opts: AudioTextOptions): Promise<ActiveAudioText>;
+  startPlayer(
+    opts: AudioTextOptions,
+    options?: PlayerStartOptions,
+  ): Promise<ActiveAudioText>;
 
   closePlayer(): void;
 
@@ -245,9 +253,17 @@ class AudioStoreImpl implements AudioStore {
     return this.system.storage.expire(0);
   }
 
-  async startPlayer(opts: AudioTextOptions): Promise<ActiveAudioText> {
-    this.activeText?.destroy();
+  private playerGeneration = 0;
+
+  async startPlayer(
+    opts: AudioTextOptions,
+    options: PlayerStartOptions = {},
+  ): Promise<ActiveAudioText> {
+    this.closePlayer();
+    const generation = this.playerGeneration;
     await this.system.audioSink.clearMedia();
+    if (generation !== this.playerGeneration)
+      throw new DOMException("Playback start cancelled.", "AbortError");
     const audio: AudioText = buildTrack(opts, this.system.settings.chunkType);
     mobx.runInAction(
       () =>
@@ -255,12 +271,14 @@ class AudioStoreImpl implements AudioStore {
           audio,
           this.system,
           opts.resumeChunkIndex ?? 0,
+          options.cacheOnly,
         )),
     );
-    this.activeText!.play();
+    if (!options.paused) this.activeText!.play();
     return this.activeText!;
   }
   closePlayer(): void {
+    this.playerGeneration++;
     this.activeText?.destroy();
     this.activeText = null;
   }

@@ -53,6 +53,7 @@ export interface TTSCodeMirrorState {
     isPlaying: boolean;
     playingTrack?: AudioTextChunk;
     tracks?: AudioTextChunk[];
+    verifySource?: boolean;
   };
   decoration?: DecorationSet;
 }
@@ -99,7 +100,13 @@ function createTTSHighlightField(
 
       if (currentState.playerState?.playingTrack) {
         const active = currentState.playerState.playingTrack;
-        if (active) {
+        if (
+          active &&
+          (!currentState.playerState.verifySource ||
+            (active.end <= tr.newDoc.length &&
+              tr.newDoc.sliceString(active.start, active.end) ===
+                active.rawText))
+        ) {
           currentTextPosition = {
             from: active.start,
             to: active.end,
@@ -195,23 +202,24 @@ export function createTextChangeHandler(
   });
 }
 
+interface EditorPlaybackState {
+  state: TTSCodeMirrorState;
+  editorView: EditorView | undefined;
+}
+
 /** Synchronize player state with editor highlighting */
 export function createPlayerSynchronizer(
   player: AudioStore,
   bridge: TTSEditorBridge,
+  preparedState?: () => EditorPlaybackState | undefined,
 ): () => void {
-  type State = {
-    state: TTSCodeMirrorState;
-    editorView: EditorView | undefined;
-  };
-
   return mobx.reaction(
     () =>
-      ({
+      preparedState?.() ?? {
         state: playerToCodeMirrorState(player),
         editorView: bridge.activeEditor,
-      }) as State,
-    ({ state: newState, editorView: newEditor }: State, previous?: State) => {
+      },
+    ({ state: newState, editorView: newEditor }, previous) => {
       if (previous?.editorView && previous.editorView !== newEditor) {
         previous.editorView.dispatch({
           effects: setViewState.of({}),

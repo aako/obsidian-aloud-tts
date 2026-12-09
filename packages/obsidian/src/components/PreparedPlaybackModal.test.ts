@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArticleCache, ArticleJob } from "../ArticleCache";
 import type { PreparedWav } from "../PreparedWav";
 import { PreparedPlaybackModal } from "./PreparedPlaybackModal";
+import { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
 
 const prepared: PreparedWav = {
   wav: new ArrayBuffer(44),
@@ -16,9 +17,14 @@ const prepared: PreparedWav = {
   ],
 };
 
-function fixture() {
+function fixture(transactional = false) {
   const job = {} as ArticleJob;
-  const original = { position: 0, pause: vi.fn() };
+  const original = {
+    position: 0,
+    isPlaying: transactional,
+    pause: vi.fn(),
+    play: vi.fn(),
+  };
   const store = mobx.observable(
     {
       activeText: original as typeof original | null,
@@ -78,13 +84,44 @@ function fixture() {
     static revokeObjectURL = vi.fn();
   }
   vi.stubGlobal("URL", TestURL);
-  modal.onOpen();
+  const forwardFailed = vi.fn();
+  const panel = transactional
+    ? new PreparedPlaybackPanel(
+        manager,
+        job,
+        released,
+        "wav",
+        0,
+        save,
+        true,
+        undefined,
+        undefined,
+        forwardFailed,
+      )
+    : undefined;
+  if (panel) {
+    root.appendChild(panel.element);
+    panel.open();
+  } else modal.onOpen();
   const audio = root.querySelector("audio")!;
   Object.defineProperty(audio, "duration", { configurable: true, value: 2 });
   const done = Array.from(root.querySelectorAll("button")).find(
     (button) => button.textContent === "Close and Return to Stable",
   )!;
-  return { store, modal, root, finish, fail, audio, done, save, released };
+  return {
+    store,
+    original,
+    modal,
+    panel,
+    root,
+    finish,
+    fail,
+    audio,
+    done,
+    save,
+    released,
+    forwardFailed,
+  };
 }
 
 afterEach(() => {
@@ -93,6 +130,56 @@ afterEach(() => {
 });
 
 describe("prepared player handoff", () => {
+  it("keeps the playing source recoverable until native Play resolves", async () => {
+    const f = fixture(true);
+    let started!: () => void;
+    const play = vi.spyOn(f.audio, "play").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          started = resolve;
+        }),
+    );
+    try {
+      f.finish(prepared);
+      await vi.waitFor(() =>
+        expect(f.audio.getAttribute("src")).toBe("blob:prepared-test"),
+      );
+      f.audio.dispatchEvent(new Event("loadedmetadata"));
+      expect(play).toHaveBeenCalledOnce();
+      expect(f.original.pause).toHaveBeenCalledBefore(play);
+      expect(f.store.activeText).toBe(f.original);
+      Object.defineProperty(f.audio, "paused", { value: false });
+      started();
+      await vi.waitFor(() => expect(f.store.activeText).toBeNull());
+      expect(f.original.play).not.toHaveBeenCalled();
+    } finally {
+      f.panel?.close();
+    }
+  });
+
+  it.each(["NotAllowedError", "NotSupportedError"])(
+    "rolls back to the same playing source after %s",
+    async (name) => {
+      const f = fixture(true);
+      vi.spyOn(f.audio, "play").mockRejectedValue(
+        new DOMException("Native rejection", name),
+      );
+      try {
+        f.finish(prepared);
+        await vi.waitFor(() =>
+          expect(f.audio.getAttribute("src")).toBe("blob:prepared-test"),
+        );
+        f.audio.dispatchEvent(new Event("loadedmetadata"));
+        await vi.waitFor(() => expect(f.original.play).toHaveBeenCalledOnce());
+        expect(f.store.activeText).toBe(f.original);
+        expect(f.audio.hasAttribute("src")).toBe(false);
+        expect(f.forwardFailed).toHaveBeenCalledOnce();
+      } finally {
+        f.panel?.close();
+      }
+    },
+  );
+
   it("keeps stable playback intact if preparation fails", async () => {
     const f = fixture();
     try {

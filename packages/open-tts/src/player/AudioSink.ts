@@ -84,6 +84,7 @@ export interface AudioSink {
   /** Safe, user-visible notification for a stopped playback pipeline. */
   onPlaybackFailure?: (error: unknown) => void;
   play(): void;
+  playUntilAudible?(): Promise<void>;
   pause(): void;
   restart(): void;
   /** User-initiated replay from retained native audio, never synthesis. */
