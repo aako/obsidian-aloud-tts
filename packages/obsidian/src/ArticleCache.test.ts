@@ -73,6 +73,37 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("routes only matching complete saved readings to prepared playback", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    const requests = call.mock.calls.length;
+    expect(manager.completedJobForReading(opts)).toBe(job);
+    expect(
+      manager.completedJobForReading({ ...opts, resumeChunkIndex: 1 }),
+    ).toBe(job);
+    expect(
+      manager.completedJobForReading({ ...opts, sourcePath: "Other.md" }),
+    ).toBeUndefined();
+    expect(
+      manager.completedJobForReading({ ...opts, text: text + " Changed." }),
+    ).toBeUndefined();
+    expect(
+      manager.completedJobForReading({ ...opts, end: text.length - 1 }),
+    ).toBeUndefined();
+    expect(call).toHaveBeenCalledTimes(requests);
+  });
+
   it("prioritizes the current listening path and fills earlier gaps", () => {
     const processed = new Set<number>();
     const order: number[] = [];

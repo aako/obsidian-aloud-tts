@@ -466,11 +466,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       this.closePreparedPlayback();
       return;
     }
-    if (this.audio.activeText) {
+    const active = this.audio.activeText;
+    this.rememberEngine("experimental");
+    if (
+      active?.audio.sourcePath &&
+      (!this.activeMarkdownPath ||
+        active.audio.sourcePath === this.activeMarkdownPath) &&
+      this.articleCache?.completedJobForActiveReading()
+    )
       await this.switchToPreparedPlayback();
-    } else {
-      this.rememberEngine("experimental");
-    }
   }
 
   /** Explicit cache-only handoff; no provider requests from switching. */
@@ -479,7 +483,14 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const active = this.audio.activeText;
     const cache = this.articleCache;
     const progress = this.progress;
-    if (!active || !cache || !progress || active.position < 0) {
+    if (
+      !active ||
+      !cache ||
+      !progress ||
+      active.position < 0 ||
+      (this.activeMarkdownPath &&
+        active.audio.sourcePath !== this.activeMarkdownPath)
+    ) {
       new Notice("Start a fully cached saved article first.");
       return;
     }

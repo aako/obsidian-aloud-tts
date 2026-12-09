@@ -113,7 +113,8 @@ export const TTSControlMenuContent = observer(
               {active && <span> · Streaming</span>}
             </div>
           )}
-          {active?.audio.sourcePath && bridge?.switchToPreparedPlayback &&
+          {active?.audio.sourcePath &&
+            bridge?.switchToPreparedPlayback &&
             bridge.preferredPlaybackEngine === "experimental" && (
               <button
                 type="button"
