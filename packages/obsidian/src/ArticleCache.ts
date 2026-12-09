@@ -3,12 +3,17 @@ import { relocatedVaultPath } from "./util/VaultPathRelocation";
 import { zippedMP3Chunks } from "./CachedAudioZip";
 import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
 import {
+  preparedAudioKey,
+  type CachedPreparedMp3,
+  type PreparedCacheMetrics,
+} from "./PreparedAudioCache";
+import {
   AudioSystem,
   AudioTextOptions,
   AudioData,
   DecodedAudioData,
+  type TTSModelOptions,
   assemblePreparedMp3,
-  PreparedMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -119,6 +124,8 @@ export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
   private stopped = false;
+  private preparedGeneration = 0;
+  private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
   private loader: ChunkLoader;
   private requestController?: AbortController;
@@ -337,26 +344,107 @@ export class ArticleCache {
     job: ArticleJob,
     progress: (done: number, total: number) => void = () => undefined,
   ): Promise<PreparedWav> {
-    return this.prepareCachedAudio(job, assemblePreparedWav, progress);
+    const plan = await this.preparedInput(job);
+    const result = await assemblePreparedWav(
+      plan.count,
+      plan.read,
+      plan.decode,
+      progress,
+    );
+    await plan.verify();
+    return result;
   }
 
   async prepareCachedMp3(
     job: ArticleJob,
     progress: (done: number, total: number) => void = () => undefined,
-  ): Promise<PreparedMp3> {
-    return this.prepareCachedAudio(job, assemblePreparedMp3, progress);
+    saving: () => void = () => undefined,
+  ): Promise<CachedPreparedMp3> {
+    const preparation: PreparedCacheMetrics = {
+      cache: "miss",
+      bytes: 0,
+      lookupMs: 0,
+      readMs: 0,
+      verifyMs: 0,
+      saveMs: 0,
+      chunkReads: 0,
+      chunkLookupMs: 0,
+      chunkReadMs: 0,
+      chunkVerifyMs: 0,
+      decodes: 0,
+      encodeCalls: 0,
+      decodeMs: 0,
+      encodeMs: 0,
+      timelineMs: 0,
+      assemblyMs: 0,
+    };
+    const plan = await this.preparedInput(job, preparation);
+    const key = await preparedAudioKey(
+      job.id,
+      plan.text,
+      job.start,
+      job.end,
+      job.voice,
+      job.chunkType,
+      plan.voiceOptions,
+      plan.keys,
+    );
+    const cached = await this.vault.getPrepared(
+      plan.folder,
+      key,
+      plan.count,
+      preparation,
+    );
+    if (cached) {
+      await plan.verify();
+      return { ...cached, preparation };
+    }
+    const result = await assemblePreparedMp3(
+      plan.count,
+      plan.read,
+      plan.decode,
+      progress,
+      preparation,
+    );
+    await plan.verify();
+    saving();
+    const at = performance.now();
+    try {
+      if (
+        !(await this.vault.savePrepared(
+          plan.folder,
+          key,
+          result,
+          plan.isCurrent,
+        ))
+      )
+        preparation.cache = "unsaved";
+    } catch {
+      // A disposable copy should never block verified playback on a full or
+      // temporarily read-only vault. The in-memory source is already complete.
+      preparation.cache = "unsaved";
+    }
+    preparation.saveMs = performance.now() - at;
+    preparation.bytes = result.mp3.byteLength;
+    await plan.verify();
+    return { ...result, preparation };
   }
 
-  private async prepareCachedAudio<T>(
+  private async preparedInput(
     job: ArticleJob,
-    assemble: (
-      count: number,
-      read: (index: number) => Promise<AudioData | null>,
-      decode: (data: ArrayBuffer) => Promise<DecodedAudioData>,
-      progress: (done: number, total: number) => void,
-    ) => Promise<T>,
-    progress: (done: number, total: number) => void,
-  ): Promise<T> {
+    metrics?: PreparedCacheMetrics,
+  ): Promise<{
+    text: string;
+    folder: string;
+    voiceOptions: TTSModelOptions;
+    keys: string[];
+    count: number;
+    read: (index: number) => Promise<AudioData | null>;
+    decode: (data: ArrayBuffer) => Promise<DecodedAudioData>;
+    verify: () => Promise<void>;
+    isCurrent: () => boolean;
+  }> {
+    const generation = this.preparedGeneration;
     const opts = await this.options(job);
     const chunks = buildTrack(opts, job.chunkType).chunks;
     const voiceOptions = this.system.ttsModel.convertToOptions(
@@ -366,31 +454,49 @@ export class ArticleCache {
       hashAudioInputs(chunk.text, voiceOptions, "mp3"),
     );
     const folder = this.vault.folder;
+    const provider = this.system.settings.modelProvider;
     const valid = (): boolean =>
+      this.preparedGeneration === generation &&
+      !this.deletingAudio &&
       !this.stopped &&
-      this.voice() === job.voice &&
+      this.system.settings.modelProvider === provider &&
       this.system.settings.chunkType === job.chunkType &&
       this.vault.folder === folder &&
-      keys.length === job.chunks.length &&
-      keys.every((key, index) => key === job.chunks[index].key);
-    if (!valid()) throw new Error("Article cache identity changed.");
-    const result = await assemble(
-      chunks.length,
-      async (index) => {
+      mobx.comparer.structural(
+        this.system.ttsModel.convertToOptions(this.system.settings),
+        voiceOptions,
+      );
+    if (
+      !valid() ||
+      this.voice() !== job.voice ||
+      keys.length !== job.chunks.length ||
+      keys.some((key, index) => key !== job.chunks[index].key)
+    )
+      throw new Error("Article cache identity changed.");
+    return {
+      text: opts.text,
+      folder,
+      voiceOptions,
+      keys,
+      count: chunks.length,
+      isCurrent: valid,
+      read: (index) => {
         if (!valid()) throw new Error("Article cache identity changed.");
         return this.vault.getAudio(
           chunks[index].text,
           voiceOptions,
           "mp3",
           false,
+          metrics,
         );
       },
-      (data) => this.system.audioSink.decodeAudioData(data),
-      progress,
-    );
-    await this.options(job);
-    if (!valid()) throw new Error("Article cache identity changed.");
-    return result;
+      decode: (data) => this.system.audioSink.decodeAudioData(data),
+      verify: async () => {
+        const current = await this.options(job);
+        if (!valid() || current.text !== opts.text)
+          throw new Error("Article cache identity changed.");
+      },
+    };
   }
 
   async exportPreparedWav(
@@ -851,22 +957,41 @@ export class ArticleCache {
     await this.save(job);
   }
 
+  async clearPreparedCopies(): Promise<void> {
+    this.preparedGeneration++;
+    await this.vault.clearPrepared();
+  }
+
   async deleteAudio(job: ArticleJob): Promise<void> {
-    if (this.busy)
+    if (this.busy || this.deletingAudio)
       throw new Error(
         "Wait for the current chunk to finish before deleting audio.",
       );
-    await this.vault.removeChunks(job.chunks.map((chunk) => chunk.key));
-    mobx.runInAction(() => {
-      for (const item of this.jobs)
-        for (const chunk of item.chunks)
-          if (job.chunks.some((target) => target.key === chunk.key)) {
-            chunk.state = "missing";
-            chunk.size = 0;
-            item.state = "paused";
-          }
-    });
-    for (const item of this.jobs) await this.save(item);
+    this.deletingAudio = true;
+    this.preparedGeneration++;
+    try {
+      const keys = new Set(job.chunks.map((chunk) => chunk.key));
+      const affected = new Set(
+        this.jobs
+          .filter((item) => item.chunks.some((chunk) => keys.has(chunk.key)))
+          .map((item) => item.id),
+      );
+      affected.add(job.id);
+      await this.vault.clearPrepared(affected);
+      await this.vault.removeChunks([...keys]);
+      mobx.runInAction(() => {
+        for (const item of this.jobs)
+          for (const chunk of item.chunks)
+            if (job.chunks.some((target) => target.key === chunk.key)) {
+              chunk.state = "missing";
+              chunk.size = 0;
+              item.state = "paused";
+            }
+      });
+      for (const item of this.jobs) await this.save(item);
+    } finally {
+      this.deletingAudio = false;
+    }
   }
 
   private save(job: ArticleJob): Promise<void> {

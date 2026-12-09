@@ -10,6 +10,15 @@ export interface PreparedMp3 {
   chunks: { startFrame: number; endFrame: number }[];
 }
 
+export interface PreparedMp3AssemblyMetrics {
+  decodes: number;
+  encodeCalls: number;
+  decodeMs: number;
+  encodeMs: number;
+  timelineMs: number;
+  assemblyMs: number;
+}
+
 const MAX_SECONDS = 3600;
 const MAX_CHUNKS = 4096;
 const MAX_INPUT_BYTES = 1024 * 1024;
@@ -27,6 +36,7 @@ export async function assemblePreparedMp3(
   read: (index: number) => Promise<AudioData | null>,
   decode: (data: ArrayBuffer) => Promise<DecodedAudioData>,
   progress: (done: number, total: number) => void = () => undefined,
+  metrics?: PreparedMp3AssemblyMetrics,
 ): Promise<PreparedMp3> {
   if (!Number.isSafeInteger(count) || count < 1 || count > MAX_CHUNKS)
     throw new Error("Unsupported chunk count for the compressed test.");
@@ -59,7 +69,12 @@ export async function assemblePreparedMp3(
       throw new Error("A verified cached MP3 chunk is unavailable.");
     if (cached.data.byteLength > MAX_INPUT_BYTES)
       throw new Error("A cached chunk exceeds the prototype input limit.");
+    const decodeAt = performance.now();
     const decoded = await decode(cached.data);
+    if (metrics) {
+      metrics.decodes++;
+      metrics.decodeMs += performance.now() - decodeAt;
+    }
     if (
       ![24000, 32000, 44100, 48000].includes(decoded.sampleRate) ||
       ![1, 2].includes(decoded.numberOfChannels) ||
@@ -80,6 +95,8 @@ export async function assemblePreparedMp3(
       throw new Error("Cached chunks have incompatible audio properties.");
     if ((frames + decoded.length) / sampleRate > MAX_SECONDS)
       throw new Error("Compressed test exceeds 60 media minutes.");
+    const assemblyAt = performance.now();
+    let chunkEncodeMs = 0;
     const first = decoded.getChannelData(0);
     const second = channels === 2 ? decoded.getChannelData(1) : undefined;
     if (
@@ -95,17 +112,38 @@ export async function assemblePreparedMp3(
       }
       const leftBlock = left.subarray(0, size);
       const rightBlock = right.subarray(0, size);
+      const encodeAt = metrics ? performance.now() : 0;
       const encoded = second
         ? encoder.encodeBuffer(leftBlock, rightBlock)
         : encoder.encodeBuffer(leftBlock);
+      if (metrics) {
+        chunkEncodeMs += performance.now() - encodeAt;
+        metrics.encodeCalls++;
+      }
       append(encoded);
     }
+    const timelineAt = performance.now();
     chunks.push({ startFrame: frames, endFrame: frames + decoded.length });
     frames += decoded.length;
+    if (metrics) {
+      metrics.timelineMs += performance.now() - timelineAt;
+      metrics.encodeMs += chunkEncodeMs;
+      metrics.assemblyMs += Math.max(
+        0,
+        timelineAt - assemblyAt - chunkEncodeMs,
+      );
+    }
     progress(index + 1, count);
   }
   if (!encoder) throw new Error("No audio to encode.");
-  append(encoder.flush());
+  const flushAt = performance.now();
+  const tail = encoder.flush();
+  if (metrics) {
+    metrics.encodeCalls++;
+    metrics.encodeMs += performance.now() - flushAt;
+  }
+  const assemblyAt = performance.now();
+  append(tail);
   if (!bytes) throw new Error("MP3 encoder produced no audio.");
   const output = new Uint8Array(bytes);
   let offset = 0;
@@ -113,6 +151,7 @@ export async function assemblePreparedMp3(
     output.set(part, offset);
     offset += part.length;
   }
+  if (metrics) metrics.assemblyMs += performance.now() - assemblyAt;
   return {
     mp3: output.buffer,
     sampleRate,

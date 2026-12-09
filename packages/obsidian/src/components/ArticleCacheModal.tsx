@@ -382,8 +382,23 @@ export const ArticleCacheView = observer(
           </>
         )}
         <p>
-          Persistent vault folder usage on this device:{" "}
-          {(bytes / 1048576).toFixed(1)} MB (not the local playback cache).
+          Persistent vault folder usage on this device (including prepared
+          copies): {(bytes / 1048576).toFixed(1)} MB (not the local playback
+          cache).
+        </p>
+        <button
+          type="button"
+          onClick={() =>
+            run(async () => {
+              await manager.clearPreparedCopies();
+              setBytes(await manager.vault.getStorageSize());
+            })
+          }
+        >
+          Clear Prepared Copies
+        </button>
+        <p>
+          Removes the assembled copies. Keeps the original chunks and bookmarks.
         </p>
         <label>
           Cache Folder{" "}

@@ -1,5 +1,6 @@
 import * as mobx from "mobx";
 import { Notice } from "obsidian";
+import { createPreparedTransport } from "./PreparedTransport";
 import type { ArticleCache, ArticleJob } from "../ArticleCache";
 import {
   isNativeGestureError,
@@ -72,6 +73,7 @@ export class PreparedPlaybackPanel {
     status.setAttribute("role", "status");
     const meter = this.add("progress");
     meter.setAttribute("aria-label", "Preparing cached audio");
+    meter.hidden = true;
     meter.max = 1;
     meter.value = 0;
     const audio = document.createElement("audio");
@@ -80,10 +82,49 @@ export class PreparedPlaybackPanel {
     audio.hidden = true;
     if (updateRate) document.body.appendChild(audio);
     else this.element.appendChild(audio);
-    const updateControls = updateRate
-      ? this.addTransportControls(audio, updateRate)
+    const transport = updateRate
+      ? createPreparedTransport({
+          playPause: () => this.togglePlay(),
+          step: (direction) => this.stepSentence(direction),
+          seek: (time) => {
+            audio.currentTime = time;
+          },
+          jump: (index) => this.session?.seekToChunk(index),
+          changeRate: (rate) => {
+            void updateRate(rate).catch(
+              () => new Notice("Could not save playback speed."),
+            );
+          },
+        })
       : undefined;
-    const copy = this.add("button", "Copy Prepared Playback Diagnostics");
+    if (transport) {
+      this.element.classList.add("tts-prepared-integrated");
+      this.element.appendChild(transport.element);
+    }
+    const updateControls = transport
+      ? (): void => {
+          const session = this.session;
+          transport.render(
+            session?.isReady
+              ? {
+                  position: session.position,
+                  count: session.chunkCount,
+                  elapsed: audio.currentTime,
+                  duration: audio.duration,
+                  playing: session.isPlaying,
+                  rate: audio.playbackRate,
+                }
+              : undefined,
+          );
+        }
+      : undefined;
+    const secondaryButton = (label: string): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      (transport?.options ?? this.element).appendChild(button);
+      return button;
+    };
+    const copy = secondaryButton("Copy Prepared Playback Diagnostics");
     copy.type = "button";
     copy.disabled = true;
     copy.addEventListener("click", () => {
@@ -93,8 +134,7 @@ export class PreparedPlaybackPanel {
         .then(() => new Notice("Prepared playback diagnostics copied."))
         .catch(() => new Notice("Could not copy playback diagnostics."));
     });
-    const done = this.add(
-      "button",
+    const done = secondaryButton(
       this.switchBack ? "Switch to Stable" : "Close and Return to Stable",
     );
     done.type = "button";
@@ -132,13 +172,17 @@ export class PreparedPlaybackPanel {
     };
     const progress = (completed: number, total: number): void => {
       check();
+      meter.hidden = false;
       meter.max = total;
       meter.value = completed;
       status.textContent = `Preparing cached audio: ${completed}/${total}.`;
     };
     const preparation =
       this.format === "mp3"
-        ? this.manager.prepareCachedMp3(this.job, progress)
+        ? this.manager.prepareCachedMp3(this.job, progress, () => {
+            check();
+            status.textContent = "Saving prepared audio…";
+          })
         : this.manager.prepareCachedWav(this.job, progress);
     void preparation
       .then((prepared) => {
@@ -275,102 +319,6 @@ export class PreparedPlaybackPanel {
       return;
     const next = session.position + direction;
     session.seekToChunk(next < 0 ? session.chunkCount - 1 : next);
-  }
-
-  private addTransportControls(
-    audio: HTMLAudioElement,
-    updateRate: (rate: number) => Promise<void>,
-  ): () => void {
-    const controls = this.add("div");
-    controls.className = "tts-prepared-controls";
-    controls.hidden = true;
-    const button = (label: string, action: () => void): HTMLButtonElement => {
-      const control = document.createElement("button");
-      control.type = "button";
-      control.textContent = label;
-      control.addEventListener("click", action);
-      controls.appendChild(control);
-      return control;
-    };
-    const previous = button("Previous sentence", () => this.stepSentence(-1));
-    const play = button("Play prepared audio", () => this.togglePlay());
-    const next = button("Next sentence", () => this.stepSentence(1));
-    const scrub = document.createElement("input");
-    scrub.type = "range";
-    scrub.min = "0";
-    scrub.step = "0.1";
-    scrub.setAttribute("aria-label", "Seek prepared audio");
-    const elapsed = document.createElement("output");
-    const formatTime = (seconds: number): string => {
-      const value = Math.max(0, Math.floor(seconds));
-      return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
-    };
-    const updateTime = (time: number): void => {
-      const value = `${formatTime(time)} / ${formatTime(audio.duration)}`;
-      if (elapsed.value !== value) elapsed.value = value;
-    };
-    let scrubbing = false;
-    scrub.addEventListener("input", () => {
-      scrubbing = true;
-      updateTime(scrub.valueAsNumber);
-    });
-    scrub.addEventListener("change", () => {
-      scrubbing = false;
-      audio.currentTime = scrub.valueAsNumber;
-    });
-    scrub.addEventListener("blur", () => {
-      scrubbing = false;
-    });
-    controls.append(scrub, elapsed);
-
-    const jump = document.createElement("input");
-    jump.type = "number";
-    jump.min = "1";
-    jump.step = "1";
-    jump.placeholder = "Sentence";
-    jump.setAttribute("aria-label", "Sentence number");
-    controls.appendChild(jump);
-    button("Go to sentence", () => {
-      if (jump.reportValidity())
-        this.session?.seekToChunk(jump.valueAsNumber - 1);
-    });
-    const speed = document.createElement("select");
-    speed.setAttribute("aria-label", "Playback speed");
-    for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
-      speed.add(new Option(`${rate}×`, String(rate)));
-    }
-    speed.addEventListener("change", () => {
-      void updateRate(Number(speed.value)).catch(
-        () => new Notice("Could not save playback speed."),
-      );
-    });
-    controls.appendChild(speed);
-    return () => {
-      const session = this.session;
-      if (!session?.isReady) {
-        controls.hidden = true;
-        return;
-      }
-      controls.hidden = false;
-
-      play.textContent = session.isPlaying
-        ? "Pause prepared audio"
-        : "Play prepared audio";
-      previous.disabled = session.position === undefined;
-      next.disabled =
-        session.position === undefined ||
-        session.position >= session.chunkCount - 1;
-      scrub.max = String(audio.duration);
-      if (!scrubbing) {
-        scrub.value = String(audio.currentTime);
-        updateTime(audio.currentTime);
-      }
-      jump.max = String(session.chunkCount);
-      const rate = String(audio.playbackRate);
-      if (!Array.from(speed.options).some((option) => option.value === rate))
-        speed.add(new Option(`${rate}×`, rate));
-      speed.value = rate;
-    };
   }
 
   cancelReturn(): void {
