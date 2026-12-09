@@ -126,10 +126,8 @@ export class PreparedPlaybackModal extends Modal {
         });
         audio.hidden = false;
         meter.hidden = true;
-        this.session.attach(
-          this.manager.system.settings.playbackSpeed,
-          position,
-        );
+        const rate = this.manager.system.settings.playbackSpeed;
+        this.session.attach(rate, position);
         copy.disabled = false;
       })
       .catch((error: unknown) => {
@@ -149,7 +147,8 @@ export class PreparedPlaybackModal extends Modal {
     if (session && this.saveCheckpoint) {
       session.pause();
       const position = session.checkpointPosition;
-      if (position !== undefined && !this.manager.system.audioStore.activeText) {
+      const stable = this.manager.system.audioStore.activeText;
+      if (position !== undefined && !stable) {
         await this.saveCheckpoint(position);
         this.lastCheckpoint = position;
       }
