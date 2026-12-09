@@ -13,6 +13,21 @@ const mediaEvents = [
   "error",
 ] as const;
 
+export type PreparedStart =
+  | "playing"
+  | "gesture-required"
+  | "failed"
+  | "cancelled";
+
+export function isNativeGestureError(error: unknown): boolean {
+  return (
+    !!error &&
+    typeof error === "object" &&
+    "name" in error &&
+    error.name === "NotAllowedError"
+  );
+}
+
 interface PreparedEvent {
   event: string;
   time: number | null;
@@ -29,6 +44,7 @@ export class PreparedPlaybackSession {
   private ready = false;
   private heard = false;
   private initialPosition = 0;
+  private seekAnchor?: { position: number; time: number };
   private resolveInitialPosition?: () => number;
   private events: PreparedEvent[] = [];
   private readonly onEvent = (event: Event): void => {
@@ -59,9 +75,8 @@ export class PreparedPlaybackSession {
         if (!Number.isSafeInteger(position) || !this.prepared.chunks[position])
           throw new Error("Invalid prepared start position.");
         this.initialPosition = position;
-        const chunk = this.prepared.chunks[position];
-        this.audio.currentTime = chunk.startFrame / this.prepared.sampleRate;
         this.ready = true;
+        this.seekToChunk(position);
       } catch {
         this.failure = "Could not restore the prepared reading position.";
         this.audio.pause();
@@ -112,13 +127,37 @@ export class PreparedPlaybackSession {
     return this.ready && !this.failure && !this.closed;
   }
 
+  get error(): string | undefined {
+    return this.failure;
+  }
+
+  get isPlaying(): boolean {
+    return this.isReady && !this.audio.paused && !this.audio.ended;
+  }
+
+  get chunkCount(): number {
+    return this.prepared.chunks.length;
+  }
+
+  seekToChunk(position: number): void {
+    const chunk = this.prepared.chunks[position];
+    if (!this.isReady || !chunk) return;
+    const time = chunk.startFrame / this.prepared.sampleRate;
+    this.seekAnchor = { position, time };
+    this.audio.currentTime = time;
+  }
+
   get mediaTime(): number | null {
     const time = this.audio.currentTime;
     return Number.isFinite(time) ? time : null;
   }
 
   get position(): number | undefined {
-    return preparedChunkAtTime(this.prepared, this.mediaTime ?? NaN);
+    const time = this.mediaTime ?? NaN;
+    const anchor = this.seekAnchor;
+    // Native MP3 seeks may settle a few milliseconds before a sample boundary.
+    if (anchor && Math.abs(time - anchor.time) <= 0.025) return anchor.position;
+    return preparedChunkAtTime(this.prepared, time);
   }
 
   /** Conservative checkpoint; never save an unplayed initial seek. */
@@ -164,14 +203,24 @@ export class PreparedPlaybackSession {
     };
   }
 
-  async requestPlay(): Promise<void> {
-    if (!this.isReady) return;
+  async requestPlay(): Promise<PreparedStart> {
+    if (!this.isReady) return this.closed ? "cancelled" : "failed";
     try {
       await this.audio.play();
-    } catch {
-      if (!this.isReady || !this.audio.paused) return;
-      this.playPrompt = true;
+      if (this.closed) return "cancelled";
+      return this.failure || this.audio.paused ? "failed" : "playing";
+    } catch (error) {
+      if (this.closed) return "cancelled";
+      if (this.failure) return "failed";
+      if (isNativeGestureError(error)) {
+        this.playPrompt = true;
+        this.changed();
+        return "gesture-required";
+      }
+      this.failure = "The native player could not start prepared audio.";
+      this.audio.pause();
       this.changed();
+      return "failed";
     }
   }
 

@@ -108,6 +108,9 @@ describe("prepared playback session", () => {
       session.attach(1, 1);
       audio.dispatchEvent(new Event("loadedmetadata"));
       expect(audio.currentTime).toBe(1);
+      audio.currentTime = 0.999;
+      audio.dispatchEvent(new Event("seeked"));
+      expect(session.position).toBe(1);
       expect(session.checkpointPosition).toBeUndefined();
       audio.dispatchEvent(new Event("playing"));
       expect(session.checkpointPosition).toBe(1);

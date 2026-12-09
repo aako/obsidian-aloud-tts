@@ -309,9 +309,22 @@ describe("ObsidianBridge", () => {
     metadataChanged?.(ordinary);
     expect(bridge.isInnermazeContext).toBe(false);
     expect(bridge.activeMarkdownPath).toBe(ordinary.path);
+    const active = await player.startPlayer({
+      text: "The ordinary article is playing.",
+      filename: ordinary.path,
+      sourcePath: ordinary.path,
+      start: 0,
+      end: 32,
+    });
+    expect(active.isPlaying).toBe(true);
     file = innermaze;
     metadataChanged?.(innermaze);
     expect(bridge.isInnermazeContext).toBe(true);
+    expect(active.isPlaying).toBe(false);
+    expect(player.activeText).toBeNull();
+    file = ordinary;
+    metadataChanged?.(ordinary);
+    expect(player.activeText).toBeNull();
     bridge.destroy();
     player.destroy();
   });

@@ -1305,3 +1305,19 @@ body.is-mobile
   width: 100% !important;
   height: 44px !important;
 }
+
+.tts-prepared-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tts-prepared-controls input[type="range"] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.tts-prepared-controls input[type="number"] {
+  width: 6em;
+}

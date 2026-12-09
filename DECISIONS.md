@@ -29,3 +29,22 @@
 **Justification:** The PR trigger is restricted to main and the stacked review targets the experimental branch. The publish job requires a main-branch ref. The branch dispatch exercises the same validation job without changing workflow triggers or release safeguards.
 **Outcome:** applied
 **Ref:** `.github/workflows/release.yml`; follow-up draft and exact-head validation run recorded in the Flight Recorder checkpoint.
+
+## Q4 — Prepared Audio First — Gate Resolution
+
+**Question:** What owns playback when Obsidian changes views?
+**Chosen:** Stop and checkpoint both engines on the existing Innermaze signal. Keep ordinary playback independent of the active editor and keep the prepared audio element connected outside the note dock.
+**Decided-by:** human (Innermaze exclusivity), agent (media placement)
+**Justification:** The Mango report measured a pause after detaching and reattaching the same native element. A connected, plugin-owned element lets the visible note controls move independently. Innermaze deliberately ends the session according to the follow-up request. An explicit Play restores the bookmark.
+**Outcome:** applied
+**Ref:** PR #50; Mango QA report.
+
+## Q5 — Prepared Audio First — Tradeoff
+
+**Question:** How should a live engine change contend for audio output?
+**Options considered:** Retire the old player at metadata readiness / trial-start the destination with the source paused and recoverable / create a parallel output.
+**Chosen:** Validate the destination position before pausing the source, then commit only after native Play resolves for a playing handoff. Use a cache-only streaming session on the reverse handoff.
+**Decided-by:** agent
+**Justification:** The Mango baseline dropped play intent at metadata readiness. Keeping the old source paused through the trial bounds the handoff to one audible element and allows recovery on denied or failed starts. A cache miss during an engine change must never authorize synthesis.
+**Outcome:** applied
+**Ref:** PR #50; Prepared Playback Panel and Audio Store.
