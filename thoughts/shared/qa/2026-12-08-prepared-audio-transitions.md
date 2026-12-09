@@ -29,6 +29,25 @@ Typecheck, lint, formatting, all 651 tests and the full build passed locally. Th
 
 Moving the same audio element with the dock had already caused it to pause on Mango. The current dock controls a media element that stays connected for the prepared session, and both the visible transport and the source are released on Innermaze entry. Stable retains its plugin-owned sink and clears the closed track's buffer. Engine transitions pause the source for the native trial and use a cache-only Stable route on return. No automatic physical-source promotion is used.
 
-## Physical Acceptance Before Release
+## Install ios.51 Through BRAT
 
-Install the test assets into a separately synced iPhone test vault. Confirm one Play from Edit View and Reading View, both live and paused engine round trips, and actual speech across ordinary note and file-picker navigation. Check Innermaze entry while playing and preparing, independent Innermaze audio, and explicit bookmarked resume. Retest restart, offline iCloud-downloaded cache, native seeking, speed and long-article latency. Use AirPods and Lock Screen commands with active audio, brief pauses, and prolonged locked pauses. The earlier failure reproduced with Aloud disabled, so the host's long locked-pause behavior still needs physical evidence. The release gate requires explicit authorization.
+Use a separately synced iPhone test vault with BRAT enabled. Keep a backup of the installed test plugin files and use fully downloaded synthetic or non-private cached audio for replay.
+
+1. In Obsidian, open **Settings → BRAT**. If `aako/obsidian-aloud-tts` is in the beta plugin list, tap its edit button, choose `0.15.1-ios.51`, and tap **Change version**. For a fresh install, run **BRAT: Plugins: Add a beta plugin for testing (with or without version)**, enter `aako/obsidian-aloud-tts`, select `0.15.1-ios.51`, and add the plugin. The exact version pins this test vault to the prerelease.
+2. In **Settings → Community plugins**, confirm **Aloud (iOS Fork)** reports `0.15.1-ios.51` and is enabled. Reopen Obsidian if the version is installed but the old interface is still loaded.
+3. Open a cached reading and establish a Stable baseline. In the Aloud controls, set **Preferred engine** to **Experimental** to test prepared playback. The preference is local to this device and vault. A fresh preference defaults to Stable.
+4. To roll back the installed build, use the same BRAT edit control to select the frozen version `0.15.1-ios.50`. Confirm the installed version after the change. Keep the cache and reading progress files in place.
+
+BRAT's **Latest** setting can pick up prereleases. Exact-version selection controls which package the test vault receives. [BRAT version and tracked-plugin documentation](https://github.com/TfTHacker/obsidian42-brat/blob/main/BRAT-DEVELOPER-GUIDE.md#github-releases-and-manifestjson)
+
+## Outstanding Physical iPhone Acceptance
+
+Record the iPhone model, iOS, Obsidian and BRAT versions, installed Aloud version, engine, and whether speech was actually audible. Run the comparison on verified cached audio.
+
+- [ ] Confirm one Play from Edit View and Reading View. Check a short note and a long article. Measure time to audible output and verify seek, 1.5× playback, sentence navigation and bookmark restoration after reopening Obsidian.
+- [ ] Switch between Stable and Experimental while playing and while paused. Check the sentence, speed, audibility, and whether recovery is clear if iOS requires a new Play gesture.
+- [ ] Keep audio playing while browsing ordinary notes and using the file picker. Enter Innermaze during playback and preparation. Confirm Aloud stops, Innermaze can play independently, and returning stays idle until one explicit Play resumes the saved sentence.
+- [ ] With verified audio fully downloaded from iCloud, go offline. Confirm both engines can replay their cached path, then restart and verify the bookmark. Record any downloaded-cache failure separately.
+- [ ] Compare actual audible playback during at least ten minutes locked, then test AirPods and Lock Screen play and pause with both short and longer locked pauses. Check foreground recovery. An earlier control reproduced long locked-pause failure with Aloud disabled, so record the observed host behavior independently of the engine.
+
+The December 9 authorization permits this prerelease to enable physical testing. Device acceptance is still pending.

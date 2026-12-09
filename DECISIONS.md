@@ -48,3 +48,13 @@
 **Justification:** The Mango baseline dropped play intent at metadata readiness. Keeping the old source paused through the trial bounds the handoff to one audible element and allows recovery on denied or failed starts. A cache miss during an engine change must never authorize synthesis.
 **Outcome:** applied
 **Ref:** PR #50; Prepared Playback Panel and Audio Store.
+
+## Q6 — ios.51 Prerelease — Gate Resolution
+
+**Question:** May ios.51 be published before physical iPhone acceptance?
+**Options considered:** Hold publication for phone testing / publish a prerelease for exact-version BRAT testing.
+**Chosen:** Publish the verified stacked candidate through the existing manual main workflow. Stable remains the default. Keep ios.50 available as an exact rollback and finish physical acceptance in a separately synced test vault.
+**Decided-by:** human
+**Justification:** The user explicitly authorized the merges and prerelease on December 9, 2026 to enable physical iPhone acceptance through BRAT. Mango testing and both exact heads passed validation. The integrated PR and main must pass the full suite before dispatch.
+**Outcome:** applied
+**Ref:** PRs #50 and #49, ios.51 release and iPhone acceptance checklist.
