@@ -10,6 +10,7 @@ export class PreparedPlaybackModal extends Modal {
   private disposeStable?: mobx.IReactionDisposer;
   private lastCheckpoint?: number;
   private checkpointFailed = false;
+  private returning = false;
 
   constructor(
     app: App,
@@ -52,24 +53,37 @@ export class PreparedPlaybackModal extends Modal {
     const done = this.contentEl.createEl("button", {
       text: "Close and Return to Stable",
     });
-    done.addEventListener("click", () => this.close());
+    done.addEventListener("click", () => {
+      if (this.returning) return;
+      this.returning = true;
+      done.disabled = true;
+      void this.returnToStable()
+        .catch(() => {
+          status.textContent =
+            "Could not save the final bookmark. Retry Close and Return to Stable.";
+        })
+        .finally(() => {
+          this.returning = false;
+          done.disabled = false;
+        });
+    });
 
     const store = this.manager.system.audioStore;
     if (this.manager.isBusy || store.exportProgress) {
       status.textContent = "Finish or pause the current render/export first.";
       return;
     }
-    // The current reading checkpoint is captured by ReadingProgress when
-    // activeText becomes null. Only an explicit handoff enables new writes.
-    store.closePlayer();
+    // Keep the original player intact until cache-only preparation succeeds.
+    // This also lets the listener continue while the compressed file is built.
+    const original = store.activeText;
     this.disposeStable = mobx.reaction(
       () => store.activeText,
       (active) => {
-        if (active) this.close();
+        if (active !== original) this.close();
       },
     );
     const check = (): void => {
-      if (this.retired || store.activeText)
+      if (this.retired || store.activeText !== original)
         throw new Error("Prepared playback was cancelled.");
     };
     const progress = (completed: number, total: number): void => {
@@ -85,6 +99,27 @@ export class PreparedPlaybackModal extends Modal {
     void preparation
       .then((prepared) => {
         check();
+        let position = this.startPosition;
+        if (this.saveCheckpoint) {
+          if (
+            !original ||
+            this.manager.completedJobForActiveReading() !== this.job ||
+            original.position < 0 ||
+            !prepared.chunks[original.position]
+          )
+            throw new Error("The active reading changed before handoff.");
+          position = original.position;
+        }
+        // Retire the original only after the complete source is available.
+        this.disposeStable?.();
+        original?.pause();
+        store.closePlayer();
+        this.disposeStable = mobx.reaction(
+          () => store.activeText,
+          (active) => {
+            if (active) this.close();
+          },
+        );
         this.session = new PreparedPlaybackSession(audio, prepared, () => {
           if (this.session) status.textContent = this.session.message;
           this.captureCheckpoint();
@@ -93,7 +128,7 @@ export class PreparedPlaybackModal extends Modal {
         meter.hidden = true;
         this.session.attach(
           this.manager.system.settings.playbackSpeed,
-          this.startPosition,
+          position,
         );
         copy.disabled = false;
       })
@@ -108,10 +143,25 @@ export class PreparedPlaybackModal extends Modal {
       });
   }
 
+  /** Explicit return waits for the final write instead of racing Resume. */
+  private async returnToStable(): Promise<void> {
+    const session = this.session;
+    if (session && this.saveCheckpoint) {
+      session.pause();
+      const position = session.checkpointPosition;
+      if (position !== undefined && !this.manager.system.audioStore.activeText) {
+        await this.saveCheckpoint(position);
+        this.lastCheckpoint = position;
+      }
+    }
+    this.close();
+  }
+
   private captureCheckpoint(): void {
     const position = this.session?.checkpointPosition;
     if (
       this.retired ||
+      this.returning ||
       position === undefined ||
       position === this.lastCheckpoint ||
       !this.saveCheckpoint ||

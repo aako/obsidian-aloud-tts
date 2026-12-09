@@ -81,6 +81,20 @@ describe("prepared playback session", () => {
     }
   });
 
+  it("can pause before committing a final checkpoint", () => {
+    const { audio, pause, session } = fixture();
+    try {
+      session.attach(1, 1);
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      audio.dispatchEvent(new Event("playing"));
+      session.pause();
+      expect(pause).toHaveBeenCalledOnce();
+      expect(session.checkpointPosition).toBe(1);
+    } finally {
+      session.close();
+    }
+  });
+
   it("rejects a mismatched native duration", () => {
     const { audio, pause, session } = fixture();
     try {

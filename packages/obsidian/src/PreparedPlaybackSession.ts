@@ -145,6 +145,10 @@ export class PreparedPlaybackSession {
     };
   }
 
+  pause(): void {
+    if (!this.closed) this.audio.pause();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
