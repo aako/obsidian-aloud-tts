@@ -1,6 +1,9 @@
 import * as mobx from "mobx";
 import { Notice } from "obsidian";
-import { createPreparedTransport } from "./PreparedTransport";
+import {
+  idlePlayback,
+  type PlaybackPresentation,
+} from "./PlaybackPresentation";
 import type { ArticleCache, ArticleJob } from "../ArticleCache";
 import {
   isNativeGestureError,
@@ -28,6 +31,10 @@ export class PreparedPlaybackPanel {
   private resumeOriginal?: () => void;
   private startupTimer?: ReturnType<typeof setTimeout>;
   private committed = false;
+  private opened = false;
+  private restoredUntil = 0;
+  private restoredTimer?: ReturnType<typeof setTimeout>;
+  presentation: PlaybackPresentation = idlePlayback;
   position: number | undefined = undefined;
   isPlaying = false;
 
@@ -42,11 +49,14 @@ export class PreparedPlaybackPanel {
     private readonly returnedToStable?: () => void,
     private readonly switchBack?: (request: StableSwitch) => Promise<void>,
     private readonly forwardFailed?: () => void,
+    private readonly noteIsActive?: () => boolean,
+    private readonly restart?: (position: number) => void,
   ) {
     this.element.className = "tts-prepared-player";
     mobx.makeObservable(this, {
       position: mobx.observable,
       isPlaying: mobx.observable,
+      presentation: mobx.observable.ref,
     });
   }
 
@@ -64,11 +74,17 @@ export class PreparedPlaybackPanel {
     return element;
   }
 
-  open(
-    playWhenReady = false,
-    updateRate?: (rate: number) => Promise<void>,
-  ): void {
-    if (this.retired || this.element.childElementCount) return;
+  private show(state: PlaybackPresentation): void {
+    mobx.runInAction(() => {
+      this.presentation = state;
+    });
+  }
+
+  open(playWhenReady = false): void {
+    if (this.retired || this.opened) return;
+    this.opened = true;
+    const integrated = !!this.noteIsActive;
+    this.show({ phase: "starting", count: this.job.chunks.length });
     const status = this.add("p", "Checking cached audio…");
     status.setAttribute("role", "status");
     const meter = this.add("progress");
@@ -80,48 +96,12 @@ export class PreparedPlaybackPanel {
     this.audio = audio;
     audio.style.width = "100%";
     audio.hidden = true;
-    if (updateRate) document.body.appendChild(audio);
+    if (integrated) document.body.appendChild(audio);
     else this.element.appendChild(audio);
-    const transport = updateRate
-      ? createPreparedTransport({
-          playPause: () => this.togglePlay(),
-          step: (direction) => this.stepSentence(direction),
-          seek: (time) => {
-            audio.currentTime = time;
-          },
-          jump: (index) => this.session?.seekToChunk(index),
-          changeRate: (rate) => {
-            void updateRate(rate).catch(
-              () => new Notice("Could not save playback speed."),
-            );
-          },
-        })
-      : undefined;
-    if (transport) {
-      this.element.classList.add("tts-prepared-integrated");
-      this.element.appendChild(transport.element);
-    }
-    const updateControls = transport
-      ? (): void => {
-          const session = this.session;
-          transport.render(
-            session?.isReady
-              ? {
-                  position: session.position,
-                  count: session.chunkCount,
-                  elapsed: audio.currentTime,
-                  duration: audio.duration,
-                  playing: session.isPlaying,
-                  rate: audio.playbackRate,
-                }
-              : undefined,
-          );
-        }
-      : undefined;
     const secondaryButton = (label: string): HTMLButtonElement => {
       const button = document.createElement("button");
       button.textContent = label;
-      (transport?.options ?? this.element).appendChild(button);
+      this.element.appendChild(button);
       return button;
     };
     const copy = secondaryButton("Copy Prepared Playback Diagnostics");
@@ -145,9 +125,15 @@ export class PreparedPlaybackPanel {
       });
     });
 
+    if (integrated) this.element.replaceChildren();
     const store = this.manager.system.audioStore;
     if (this.manager.isBusy || store.exportProgress) {
       status.textContent = "Finish or pause the current render/export first.";
+      this.show({
+        ...this.presentation,
+        phase: "failed",
+        detail: status.textContent,
+      });
       return;
     }
     // Keep the original player intact until cache-only preparation succeeds.
@@ -176,6 +162,7 @@ export class PreparedPlaybackPanel {
       meter.max = total;
       meter.value = completed;
       status.textContent = `Preparing cached audio: ${completed}/${total}.`;
+      this.show({ ...this.presentation, progress: completed / total });
     };
     const preparation =
       this.format === "mp3"
@@ -205,6 +192,12 @@ export class PreparedPlaybackPanel {
           clearTimeout(this.startupTimer);
           this.resumeOriginal = undefined;
           this.committed = true;
+          if (!transactional && this.startPosition > 0) {
+            this.restoredUntil = Date.now() + 2000;
+            this.restoredTimer = setTimeout(() => {
+              if (this.session) this.updatePlaybackState(this.session);
+            }, 2000);
+          }
           this.updatePlaybackState(this.session!);
           this.disposeStable?.();
           store.closePlayer();
@@ -214,9 +207,8 @@ export class PreparedPlaybackPanel {
               if (active && !this.returning) this.close();
             },
           );
-          audio.hidden = !!updateControls;
-          audio.controls = !updateControls;
-          updateControls?.();
+          audio.hidden = integrated;
+          audio.controls = !integrated;
         };
         const start = async (
           session: PreparedPlaybackSession,
@@ -239,7 +231,10 @@ export class PreparedPlaybackPanel {
           }
           if (!this.resumeOriginal) original?.pause();
           accept();
-          if (playWhenReady && this.element.isConnected)
+          if (
+            playWhenReady &&
+            (this.noteIsActive?.() ?? this.element.isConnected)
+          )
             void session.requestPlay();
         };
         this.session = new PreparedPlaybackSession(audio, prepared, () => {
@@ -256,7 +251,6 @@ export class PreparedPlaybackPanel {
             }
             return;
           }
-          updateControls?.();
           this.captureCheckpoint();
         });
         if (transactional)
@@ -268,12 +262,11 @@ export class PreparedPlaybackPanel {
         meter.hidden = true;
         const rate = this.manager.system.settings.playbackSpeed;
         this.session.attach(rate, resolvePosition);
-        if (updateRate && !this.retired)
+        if (integrated && !this.retired)
           this.disposeRate = mobx.reaction(
             () => this.manager.system.settings.playbackSpeed,
             (speed) => {
               audio.playbackRate = speed;
-              updateControls?.();
             },
           );
         copy.disabled = false;
@@ -292,13 +285,24 @@ export class PreparedPlaybackPanel {
         meter.hidden = true;
         status.textContent =
           error instanceof Error ? error.message : "Preparation failed.";
+        this.show({
+          ...this.presentation,
+          phase: "failed",
+          detail: status.textContent,
+        });
       });
   }
 
   private updatePlaybackState(session: PreparedPlaybackSession): void {
     mobx.runInAction(() => {
-      this.position = session.isReady ? session.position : undefined;
-      this.isPlaying = session.isPlaying;
+      const state = session.presentation;
+      this.position = session.isReady ? state.position : undefined;
+      this.isPlaying = state.phase === "playing";
+      this.presentation = {
+        ...state,
+        phase: this.returning ? "seeking" : state.phase,
+        restored: Date.now() < this.restoredUntil,
+      };
     });
   }
 
@@ -308,17 +312,32 @@ export class PreparedPlaybackPanel {
     else void this.session.requestPlay();
   }
 
+  seek(seconds: number): void {
+    if (this.committed && !this.returning) this.session?.seekToTime(seconds);
+  }
+
+  jump(index: number): void {
+    if (this.committed && !this.returning) this.session?.seekToChunk(index);
+  }
+
+  retry(): void {
+    this.restart?.(this.presentation.position ?? this.startPosition);
+  }
+
+  cancelPending(): void {
+    if (this.returning) this.cancelReturn();
+    else if (!this.committed) this.close(true);
+    else if (!this.session?.cancelSeek()) this.session?.pause();
+  }
+
+  diagnostics(): unknown {
+    return this.session?.diagnostics() ?? this.presentation;
+  }
+
   stepSentence(direction: 1 | -1): void {
-    const session = this.session;
-    if (
-      !this.committed ||
-      this.returning ||
-      !session ||
-      session.position === undefined
-    )
-      return;
-    const next = session.position + direction;
-    session.seekToChunk(next < 0 ? session.chunkCount - 1 : next);
+    const { position, count } = this.presentation;
+    if (position === undefined) return;
+    this.jump((position + direction + count) % count);
   }
 
   cancelReturn(): void {
@@ -334,10 +353,7 @@ export class PreparedPlaybackPanel {
       return;
     }
     this.returning = true;
-    const transport = this.element.querySelector<HTMLElement>(
-      ".tts-prepared-controls",
-    );
-    if (transport) transport.inert = true;
+    this.show({ ...this.presentation, phase: "seeking" });
     const playing = session?.isPlaying ?? false;
     const position = session?.position;
     const controller = new AbortController();
@@ -388,7 +404,7 @@ export class PreparedPlaybackPanel {
         new Notice("Press Play to resume Experimental.");
     } finally {
       this.returning = false;
-      if (transport) transport.inert = false;
+      if (session && !this.retired) this.updatePlaybackState(session);
       this.returnController = undefined;
     }
   }
@@ -420,6 +436,7 @@ export class PreparedPlaybackPanel {
     this.retired = true;
     this.returnController?.abort();
     clearTimeout(this.startupTimer);
+    clearTimeout(this.restoredTimer);
     this.disposeStable?.();
     this.disposeRate?.();
     this.session?.close();

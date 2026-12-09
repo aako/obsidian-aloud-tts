@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioStore } from "open-tts";
 import type { App } from "obsidian";
 import type { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
@@ -27,11 +27,11 @@ function samplePlayer(active: boolean): AudioStore {
           isPlaying: true,
           pause: vi.fn(),
           play: vi.fn(),
-          goToPrevious: vi.fn(),
-          goToNext: vi.fn(),
+          setPosition: vi.fn(),
         }
       : null,
     closePlayer: vi.fn(),
+    enableAutoScrollAndScrollToCurrent: vi.fn(),
   } as unknown as AudioStore;
 }
 
@@ -46,55 +46,66 @@ function phoneBridge() {
   };
 }
 
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    show(): void {
+      this.open = true;
+    },
+    showModal(): void {
+      this.open = true;
+    },
+    close(): void {
+      this.open = false;
+    },
+  });
+});
+
 describe("global phone dock", () => {
-  it("mounts the same prepared session in the matching note dock", async () => {
+  it("displays the same prepared playback snapshot when returning to the source note", async () => {
     const settings = await createTestSettingsStore();
-    const element = document.createElement("div");
-    element.textContent = "Prepared session controls";
+    const togglePlay = vi.fn();
     const preparedPlayback = {
-      element,
       sourcePath: "Articles/Whose Leash.md",
-    } as PreparedPlaybackPanel;
+      presentation: {
+        phase: "playing",
+        position: 41,
+        count: 156,
+        duration: 1238,
+        elapsed: 252,
+      },
+      togglePlay,
+    } as unknown as PreparedPlaybackPanel;
     const bridge = { ...phoneBridge(), preparedPlayback };
-    const width = window.innerWidth;
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 390,
-    });
     const player = samplePlayer(false);
-    try {
-      const view = render(
-        <GlobalMobilePlayer
-          player={player}
-          settings={settings}
-          bridge={bridge}
-        />,
-      );
-      expect(screen.getByText("Experimental")).toBeTruthy();
-      expect(screen.getByText("Prepared session controls")).toBe(element);
-      view.rerender(
-        <GlobalMobilePlayer
-          player={player}
-          settings={settings}
-          bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
-        />,
-      );
-      expect(screen.queryByText("Prepared session controls")).toBeNull();
-      view.rerender(
-        <GlobalMobilePlayer
-          player={player}
-          settings={settings}
-          bridge={bridge}
-        />,
-      );
-      expect(screen.getByText("Prepared session controls")).toBe(element);
-      expect(player.closePlayer).not.toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(window, "innerWidth", {
-        configurable: true,
-        value: width,
-      });
-    }
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
+    );
+    expect(screen.getByText("42/156")).toBeTruthy();
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
+      "4:12 of 20:38",
+    );
+    view.rerender(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
+      />,
+    );
+    expect(screen.queryByText("42/156")).toBeNull();
+    view.rerender(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(togglePlay).toHaveBeenCalledOnce();
+    expect(player.closePlayer).not.toHaveBeenCalled();
   });
 
   it("places the note dock below a floating phone header, not under the status bar", async () => {
@@ -152,7 +163,7 @@ describe("global phone dock", () => {
         ".tts-global-mobile-host",
       );
       expect(dock?.parentElement).toBe(noteRoot.querySelector(".view-content"));
-      expect(dock?.style.marginTop).toBe("158px");
+      expect(dock?.style.marginTop).toBe("150px");
       expect(player.activeText?.position).toBe(73);
       expect(player.activeText?.pause).not.toHaveBeenCalled();
     } finally {
@@ -251,9 +262,7 @@ describe("global phone dock", () => {
           }}
         />,
       );
-      expect(
-        screen.queryByRole("toolbar", { name: "Aloud player" }),
-      ).toBeNull();
+      expect(screen.queryByRole("group", { name: "Aloud player" })).toBeNull();
     } finally {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
@@ -279,17 +288,13 @@ describe("global phone dock", () => {
           bridge={bridge}
         />,
       );
-      expect(screen.getByText("New.md")).toBeTruthy();
-      expect(screen.getByText("Current note")).toBeTruthy();
-      expect(screen.queryByText("74 / 85")).toBeNull();
+      expect(screen.queryByText("74/85")).toBeNull();
       expect(
         screen
           .getByRole("button", { name: "Previous sentence" })
           .hasAttribute("disabled"),
       ).toBe(true);
-      fireEvent.click(
-        screen.getByRole("button", { name: "Play current note" }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
       expect(bridge.playSelection).toHaveBeenCalledOnce();
       expect(player.activeText?.play).not.toHaveBeenCalled();
     } finally {
@@ -353,13 +358,8 @@ describe("global phone dock", () => {
           bridge={bridge}
         />,
       );
-      expect(
-        screen.getByRole("toolbar", { name: "Aloud player" }),
-      ).toBeTruthy();
-      expect(screen.getByText("Current note")).toBeTruthy();
-      fireEvent.click(
-        screen.getByRole("button", { name: "Play current note" }),
-      );
+      expect(screen.getByRole("group", { name: "Aloud player" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
       expect(bridge.playSelection).toHaveBeenCalledOnce();
       expect(
         screen
@@ -390,24 +390,24 @@ describe("global phone dock", () => {
           bridge={phoneBridge()}
         />,
       );
-      expect(screen.getByText("Whose Leash.md")).toBeTruthy();
-      expect(screen.getByText("74 / 85")).toBeTruthy();
+      expect(screen.getByText("74/85")).toBeTruthy();
       fireEvent.click(
         screen.getByRole("button", { name: "Previous sentence" }),
       );
-      fireEvent.click(screen.getByRole("button", { name: "Pause Aloud" }));
+      fireEvent.click(screen.getByRole("button", { name: "Pause" }));
       fireEvent.click(screen.getByRole("button", { name: "Next sentence" }));
-      expect(player.activeText?.goToPrevious).toHaveBeenCalledOnce();
+      expect(player.activeText?.setPosition).toHaveBeenCalledWith(72);
       expect(player.activeText?.pause).toHaveBeenCalledOnce();
-      expect(player.activeText?.goToNext).toHaveBeenCalledOnce();
+      expect(player.activeText?.setPosition).toHaveBeenCalledWith(74);
       fireEvent.click(
         screen.getByRole("button", { name: "More Aloud controls" }),
       );
-      expect(screen.getByLabelText("Aloud playback menu")).toBeTruthy();
-      expect(screen.getByText("Manage Article Cache")).toBeTruthy();
-      expect(screen.getByText("Copy playback diagnostics")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Close Aloud menu" }));
-      expect(screen.queryByLabelText("Aloud playback menu")).toBeNull();
+      expect(
+        screen.getByRole("dialog", { name: "Listening Options" }),
+      ).toBeTruthy();
+      expect(screen.getByText("Manage article cache")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
@@ -434,7 +434,10 @@ describe("global phone dock", () => {
         />,
       );
       fireEvent.click(
-        screen.getByRole("button", { name: "Jump to playing line" }),
+        screen.getByRole("button", { name: "More Aloud controls" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Return to spoken text" }),
       );
       expect(bridge.jumpToPlayingLine).toHaveBeenCalledOnce();
       expect(player.activeText?.position).toBe(73);
@@ -443,26 +446,6 @@ describe("global phone dock", () => {
         configurable: true,
         value: before,
       });
-    }
-  });
-
-  it("reacts to top and full-width settings without replacing the player", async () => {
-    const settings = await createTestSettingsStore();
-    const host = new GlobalMobilePlayerHost(samplePlayer(false), settings, {
-      ...phoneBridge(),
-      isMobile: () => false,
-    });
-    try {
-      const container = document.querySelector(".tts-global-desktop-host");
-      expect(container?.classList.contains("tts-player-top")).toBe(false);
-      await settings.updateSettings({
-        floatingPlayerPosition: "top",
-        floatingPlayerWidth: "full",
-      });
-      expect(container?.classList.contains("tts-player-top")).toBe(true);
-      expect(container?.classList.contains("tts-player-full")).toBe(true);
-    } finally {
-      host.destroy();
     }
   });
 
@@ -483,9 +466,7 @@ describe("global phone dock", () => {
           bridge={bridge}
         />,
       );
-      expect(
-        screen.getByRole("toolbar", { name: "Aloud player" }),
-      ).toBeTruthy();
+      expect(screen.getByRole("group", { name: "Aloud player" })).toBeTruthy();
       view.rerender(
         <GlobalMobilePlayer
           player={player}
@@ -493,9 +474,7 @@ describe("global phone dock", () => {
           bridge={{ ...bridge, isInnermazeContext: true }}
         />,
       );
-      expect(
-        screen.queryByRole("toolbar", { name: "Aloud player" }),
-      ).toBeNull();
+      expect(screen.queryByRole("group", { name: "Aloud player" })).toBeNull();
       expect(player.activeText?.position).toBe(73);
     } finally {
       Object.defineProperty(window, "innerWidth", {
@@ -515,22 +494,23 @@ describe("global phone dock", () => {
         bridge={{ ...phoneBridge(), isMobile: () => false }}
       />,
     );
-    expect(screen.getByRole("toolbar", { name: "Aloud player" })).toBeTruthy();
-    expect(screen.getByText("Whose Leash.md")).toBeTruthy();
-    expect(screen.getByText("74 / 85")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Aloud player" })).toBeTruthy();
+    expect(screen.getByText("74/85")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Previous sentence" }));
-    fireEvent.click(screen.getByRole("button", { name: "Pause Aloud" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     fireEvent.click(screen.getByRole("button", { name: "Next sentence" }));
-    expect(player.activeText?.goToPrevious).toHaveBeenCalledOnce();
+    expect(player.activeText?.setPosition).toHaveBeenCalledWith(72);
     expect(player.activeText?.pause).toHaveBeenCalledOnce();
-    expect(player.activeText?.goToNext).toHaveBeenCalledOnce();
+    expect(player.activeText?.setPosition).toHaveBeenCalledWith(74);
     fireEvent.click(
       screen.getByRole("button", { name: "More Aloud controls" }),
     );
-    expect(screen.getByLabelText("Aloud playback menu")).toBeTruthy();
-    expect(screen.getByText("Manage Article Cache")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close Aloud menu" }));
-    expect(screen.queryByLabelText("Aloud playback menu")).toBeNull();
+    expect(
+      screen.getByRole("dialog", { name: "Listening Options" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Manage article cache")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("offers play on an idle Mac Reading View note", async () => {
@@ -544,8 +524,8 @@ describe("global phone dock", () => {
         bridge={bridge}
       />,
     );
-    expect(screen.getByRole("toolbar", { name: "Aloud player" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Play current note" }));
+    expect(screen.getByRole("group", { name: "Aloud player" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
     expect(bridge.playSelection).toHaveBeenCalledOnce();
   });
 
@@ -563,50 +543,94 @@ describe("global phone dock", () => {
         }}
       />,
     );
-    expect(screen.queryByRole("toolbar", { name: "Aloud player" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Aloud player" })).toBeNull();
   });
 
-  it("does not show a Mac bar on a mobile tablet", async () => {
+  it("moves the desktop footer between note panes without mounting in the workspace", async () => {
+    const settings = await createTestSettingsStore();
+    const createView = (): {
+      file: { path: string };
+      containerEl: HTMLElement;
+      getViewType: () => string;
+    } => {
+      const containerEl = document.createElement("div");
+      containerEl.innerHTML =
+        '<div class="view-content"><div class="markdown-reading-view"></div></div>';
+      document.body.append(containerEl);
+      return {
+        containerEl,
+        file: { path: "Articles/Whose Leash.md" },
+        getViewType: () => "markdown",
+      };
+    };
+    const first = createView();
+    const second = createView();
+    const activeLeaf = { view: first };
+    const handlers = new Map<string, () => void>();
+    const app = {
+      workspace: {
+        activeLeaf,
+        getActiveViewOfType: () => activeLeaf.view,
+        on: (name: string, handler: () => void): void => {
+          handlers.set(name, handler);
+        },
+        off: (name: string): void => {
+          handlers.delete(name);
+        },
+      },
+    } as unknown as App;
     const player = samplePlayer(true);
-    const settings = await createTestSettingsStore();
-    const before = window.innerWidth;
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1024,
-    });
+    const host = new GlobalMobilePlayerHost(
+      player,
+      settings,
+      { ...phoneBridge(), isMobile: () => false },
+      app,
+    );
     try {
-      render(
-        <GlobalMobilePlayer
-          player={player}
-          settings={settings}
-          bridge={phoneBridge()}
-        />,
-      );
+      const footer =
+        first.containerEl.querySelector(".view-content")?.lastElementChild;
+      expect(footer?.classList.contains("tts-global-desktop-host")).toBe(true);
       expect(
-        screen.queryByRole("toolbar", { name: "Aloud player" }),
+        second.containerEl.querySelector(".tts-global-desktop-host"),
       ).toBeNull();
-    } finally {
-      Object.defineProperty(window, "innerWidth", {
-        configurable: true,
-        value: before,
-      });
-    }
-  });
-
-  it("mounts and removes the app-level Mac host", async () => {
-    const settings = await createTestSettingsStore();
-    const host = new GlobalMobilePlayerHost(samplePlayer(false), settings, {
-      ...phoneBridge(),
-      isMobile: () => false,
-    });
-    try {
+      activeLeaf.view = second;
+      handlers.get("active-leaf-change")?.();
       expect(
-        await screen.findByRole("toolbar", { name: "Aloud player" }),
-      ).toBeTruthy();
-      expect(document.querySelector(".tts-global-desktop-host")).toBeTruthy();
+        second.containerEl.querySelector(".view-content")?.lastElementChild,
+      ).toBe(footer);
+      expect(
+        first.containerEl.querySelector(".tts-global-desktop-host"),
+      ).toBeNull();
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
     } finally {
       host.destroy();
+      first.containerEl.remove();
+      second.containerEl.remove();
     }
     expect(document.querySelector(".tts-global-desktop-host")).toBeNull();
+  });
+
+  it("wraps Previous from the first sentence to the last and validates direct navigation", async () => {
+    const player = samplePlayer(true);
+    if (player.activeText) player.activeText.position = 0;
+    render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={await createTestSettingsStore()}
+        bridge={phoneBridge()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Previous sentence" }));
+    expect(player.activeText?.setPosition).toHaveBeenCalledWith(84);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Go to sentence, 1 of 85" }),
+    );
+    const field = screen.getByRole("spinbutton");
+    fireEvent.change(field, { target: { value: "86" } });
+    fireEvent.submit(field.closest("form")!);
+    expect(player.activeText?.setPosition).toHaveBeenCalledTimes(1);
+    fireEvent.change(field, { target: { value: "50" } });
+    fireEvent.submit(field.closest("form")!);
+    expect(player.activeText?.setPosition).toHaveBeenLastCalledWith(49);
   });
 });

@@ -18,7 +18,7 @@ const prepared: PreparedWav = {
 };
 
 function fixture(transactional = false) {
-  const job = {} as ArticleJob;
+  const job = { chunks: [] } as unknown as ArticleJob;
   const original = {
     position: 0,
     isPlaying: transactional,

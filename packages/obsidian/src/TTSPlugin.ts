@@ -268,6 +268,30 @@ export default class TTSPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "go-to-sentence",
+      name: "Go to sentence",
+      callback: () => {
+        this.globalMobilePlayerHost?.openControls("sentence");
+      },
+    });
+    this.addCommand({
+      id: "playback-speed",
+      name: "Playback speed",
+      callback: () => {
+        this.globalMobilePlayerHost?.openControls("speed");
+      },
+    });
+
+    this.addCommand({
+      id: "playback-diagnostics",
+      name: "Playback diagnostics",
+      callback: () => {
+        if (!this.globalMobilePlayerHost?.openControls("diagnostics"))
+          void this.bridge.copyPlaybackDiagnostics();
+      },
+    });
+
     // track navigation
     this.addCommand({
       id: "next-track",
@@ -286,8 +310,12 @@ export default class TTSPlugin extends Plugin {
       checkCallback: (checking) => {
         if (checking)
           return !!this.player.activeText || !!this.bridge.preparedPlayback;
-        if (!this.bridge.stepPreparedSentence?.(-1))
-          this.player.activeText?.goToPrevious();
+        if (!this.bridge.stepPreparedSentence?.(-1)) {
+          const active = this.player.activeText;
+          if (active?.position === 0)
+            active.setPosition(active.audio.chunks.length - 1);
+          else active?.goToPrevious();
+        }
       },
     });
 
@@ -338,7 +366,11 @@ export default class TTSPlugin extends Plugin {
       id: "jump-to-playing-line",
       name: "Jump to playing line",
       checkCallback: (checking) => {
-        if (!this.player.activeText?.currentChunk) return false;
+        if (
+          !this.player.activeText?.currentChunk &&
+          !this.bridge.preparedReadingPosition
+        )
+          return false;
         if (!checking) this.bridge.jumpToPlayingLine();
         return true;
       },

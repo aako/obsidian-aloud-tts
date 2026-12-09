@@ -203,6 +203,7 @@ type HighlightConstructor = new (...ranges: Range[]) => unknown;
  */
 export class ReadingViewHighlight {
   private readonly name = "aloud-reading-current";
+  private readonly pausedName = "aloud-reading-paused";
   private observer?: MutationObserver;
   private disposeReaction: () => void;
   private root: HTMLElement | null = null;
@@ -270,6 +271,7 @@ export class ReadingViewHighlight {
 
   private clear(): void {
     this.registry()?.delete(this.name);
+    this.registry()?.delete(this.pausedName);
   }
 
   private schedule(): void {
@@ -327,7 +329,10 @@ export class ReadingViewHighlight {
       }
     ).Highlight;
     if (range && registry && HighlightCtor)
-      registry.set(this.name, new HighlightCtor(range));
+      registry.set(
+        active.isPlaying ? this.name : this.pausedName,
+        new HighlightCtor(range),
+      );
 
     // Auto scroll already exists for CodeMirror, but Reading View needs native
     // source-line navigation for unmounted/virtualized distant paragraphs.
@@ -336,6 +341,7 @@ export class ReadingViewHighlight {
     if (
       !this.player.autoScrollEnabled ||
       !active.isPlaying ||
+      container?.querySelector(".tts-v3-timeline[data-preview]") ||
       document.hidden
     ) {
       this.followedKey = null;
