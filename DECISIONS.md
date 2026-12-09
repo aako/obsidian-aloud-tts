@@ -68,3 +68,23 @@
 **Justification:** The ios.51 path verifies and decodes every chunk, then encodes a new finite MP3. A single verified derivative removes that repeated work while preserving the native handoff. The existing cache folder and quota make size and explicit cleanup visible. Missing synchronized bytes or a corrupt committed index must never trigger synthesis or an automatic replacement.
 **Outcome:** applied
 **Ref:** PersistentVaultCache, PreparedAudioCache, ios.52 Mango QA.
+
+## Q8 — Aloud V3 — Gate Resolution
+
+**Question:** Which engineering baseline and cache contract should V3 use?
+**Options considered:** Restart from ios.51 / build on the released ios.52 derivative cache.
+**Chosen:** Start the design worktree from fork main at ios.52. Keep the published derivative format and use its existing finite native player.
+**Decided-by:** agent
+**Justification:** GitHub shows PR #51 merged at 8289515 and ios.52 published at that revision. The cache already verifies the source, immutable chunk identities and persisted audio and index. The existing Mango evidence observed zero chunk reads or decodes after relaunch.
+**Outcome:** applied
+**Ref:** PR #51 and thoughts/shared/qa/2026-12-09-ios52-prepared-audio.md.
+
+## Q9 — Aloud V3 — Tradeoff
+
+**Question:** What timeline can each engine safely display?
+**Options considered:** Extrapolate timing from the number of prepared sentences / show an exact seek control only when a complete source-relative map exists.
+**Chosen:** Use a verified finite timeline for Experimental and an inactive timeline with sentence navigation for Stable. Show recorded Stable cache progress only in the options panel.
+**Decided-by:** agent
+**Justification:** Stable maps the currently buffered playback epoch, which can restart on a sentence jump. The recorded job state does not verify that synchronized bytes are readable on the device. V3 §4 requires a trustworthy time axis and verified ranges.
+**Outcome:** applied
+**Ref:** ChunkPlayer, ArticleCache.activePreparationStatus and PreparedPlaybackSession.
