@@ -64,7 +64,11 @@ describe("global phone dock", () => {
     const player = samplePlayer(false);
     try {
       const view = render(
-        <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={bridge}
+        />,
       );
       expect(screen.getByText("Experimental")).toBeTruthy();
       expect(screen.getByText("Prepared session controls")).toBe(element);
@@ -77,7 +81,11 @@ describe("global phone dock", () => {
       );
       expect(screen.queryByText("Prepared session controls")).toBeNull();
       view.rerender(
-        <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={bridge}
+        />,
       );
       expect(screen.getByText("Prepared session controls")).toBe(element);
       expect(player.closePlayer).not.toHaveBeenCalled();

@@ -221,7 +221,11 @@ export const GlobalMobilePlayer = observer(
       (!currentNotePath || currentNotePath === prepared.sourcePath)
     )
       return (
-        <div className="tts-global-mobile-dock" role="toolbar" aria-label="Aloud player">
+        <div
+          className="tts-global-mobile-dock"
+          role="toolbar"
+          aria-label="Aloud player"
+        >
           <div className="tts-global-mobile-caption">
             <span className="tts-global-mobile-title">
               {prepared.sourcePath.split("/").pop() || "Aloud"}
@@ -347,7 +351,9 @@ export const GlobalMobilePlayer = observer(
 );
 
 /** Move the same session DOM; a note switch does not create a new player. */
-const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({ element }) => {
+const PreparedPanelHost: React.FC<{ element: HTMLElement }> = ({
+  element,
+}) => {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const host = ref.current;
