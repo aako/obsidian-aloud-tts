@@ -334,6 +334,16 @@ export class PreparedPlaybackPanel {
     if (this.committed && !this.returning) this.session?.seekToTime(seconds);
   }
 
+  timeForSentence(index: number): number | undefined {
+    return this.session?.timeForChunk(index);
+  }
+
+  sentenceAtTime(seconds: number): number | undefined {
+    if (seconds >= (this.presentation.duration ?? Infinity))
+      return this.presentation.count - 1;
+    return this.session?.chunkAtTime(seconds);
+  }
+
   jump(index: number): void {
     if (this.committed && !this.returning) this.session?.seekToChunk(index);
   }

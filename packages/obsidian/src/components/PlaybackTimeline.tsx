@@ -15,9 +15,13 @@ interface Gesture {
 export function PlaybackTimeline({
   state,
   seek,
+  sentenceAtTime,
+  onScrub,
 }: {
   state: PlaybackPresentation;
   seek?: (seconds: number) => void;
+  sentenceAtTime?: (seconds: number) => number | undefined;
+  onScrub?: (scrubbing: boolean) => void;
 }): React.ReactElement {
   const rail = React.useRef<HTMLDivElement>(null);
   const input = React.useRef<HTMLInputElement>(null);
@@ -43,7 +47,12 @@ export function PlaybackTimeline({
     state.duration && Number.isFinite(state.duration) ? state.duration : 0;
   const current = state.elapsed ?? 0;
   const pending = preview ?? state.pendingTime;
-  const status = playbackStatus(state);
+  const previewPosition =
+    preview === undefined ? undefined : sentenceAtTime?.(preview);
+  const status =
+    previewPosition === undefined
+      ? playbackStatus(state)
+      : `Sentence ${previewPosition + 1}`;
   const at = (seconds: number): string =>
     `${duration ? Math.max(0, Math.min(100, (seconds / duration) * 100)) : 0}%`;
   const timeAt = (x: number): number => {
@@ -54,8 +63,10 @@ export function PlaybackTimeline({
     );
   };
   const cancel = (): void => {
+    if (!gesture.current) return;
     gesture.current = undefined;
     setPreview(undefined);
+    onScrub?.(false);
   };
 
   return (
@@ -105,19 +116,23 @@ export function PlaybackTimeline({
           max={duration || 1}
           step="any"
           value={Math.min(current, duration)}
-          onChange={(event) => seek?.(event.currentTarget.valueAsNumber)}
+          onChange={(event) => {
+            if (!gesture.current) seek?.(event.currentTarget.valueAsNumber);
+          }}
           onPointerDown={(event) => {
             if (!event.isPrimary || event.button !== 0) return;
             event.preventDefault();
             event.stopPropagation();
             event.currentTarget.focus({ preventScroll: true });
-            event.currentTarget.setPointerCapture(event.pointerId);
+            event.currentTarget.setPointerCapture?.(event.pointerId);
             gesture.current = {
               id: event.pointerId,
               x: event.clientX,
               y: event.clientY,
               horizontal: false,
             };
+            setPreview(current);
+            onScrub?.(true);
           }}
           onPointerMove={(event) => {
             const start = gesture.current;
@@ -174,7 +189,7 @@ export function PlaybackTimeline({
         <span>{formatPlaybackTime(duration || undefined)}</span>
       </div>
       <span className="tts-v3-sr" role="status">
-        {state.phase === "starting" ? "Preparing audio" : status}
+        {state.phase === "starting" ? "Preparing audio" : playbackStatus(state)}
       </span>
     </div>
   );

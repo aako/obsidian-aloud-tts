@@ -389,7 +389,8 @@ export default class TTSPlugin extends Plugin {
           !this.bridge.preparedReadingPosition
         )
           return false;
-        if (!checking) this.bridge.jumpToPlayingLine();
+        if (!checking && !this.globalMobilePlayerHost?.returnToSpokenText())
+          this.bridge.jumpToPlayingLine();
         return true;
       },
     });

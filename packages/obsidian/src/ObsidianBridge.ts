@@ -104,6 +104,9 @@ export interface ObsidianBridge
   switchToPreparedPlayback?(): Promise<void>;
   preparedPlayback?: PreparedPlaybackPanel;
   readonly preparedReadingPosition?: PreparedReadingPosition;
+  readonly preparedArticle?: AudioText;
+  readonly isListeningViewOpen?: boolean;
+  setListeningViewOpen?(open: boolean): void;
   preferredPlaybackEngine?: PlaybackEngine;
   setPlaybackEngine?(engine: PlaybackEngine): Promise<void>;
   readingProgressLabel(): string | undefined;
@@ -151,6 +154,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
   private engineRequest = 0;
   private preparedTrack?: AudioText;
+  isListeningViewOpen = false;
   private preparedModal?: PreparedPlaybackModal;
   preparedPlayback: PreparedPlaybackPanel | undefined = undefined;
   preferredPlaybackEngine: PlaybackEngine = "stable";
@@ -573,6 +577,14 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       if (request === this.engineRequest)
         new Notice(error instanceof Error ? error.message : "Switch failed.");
     }
+  }
+
+  get preparedArticle(): AudioText | undefined {
+    return this.preparedTrack;
+  }
+
+  setListeningViewOpen(open: boolean): void {
+    this.isListeningViewOpen = open;
   }
 
   get preparedReadingPosition(): PreparedReadingPosition | undefined {

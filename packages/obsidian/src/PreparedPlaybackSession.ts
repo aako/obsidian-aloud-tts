@@ -217,10 +217,20 @@ export class PreparedPlaybackSession {
     return this.prepared.chunks.length;
   }
 
-  seekToChunk(position: number): void {
+  timeForChunk(position: number): number | undefined {
     const chunk = this.prepared.chunks[position];
-    if (!this.isReady || !chunk) return;
-    const time = chunk.startFrame / this.prepared.sampleRate;
+    return this.isReady && chunk
+      ? chunk.startFrame / this.prepared.sampleRate
+      : undefined;
+  }
+
+  chunkAtTime(seconds: number): number | undefined {
+    return preparedChunkAtTime(this.prepared, seconds);
+  }
+
+  seekToChunk(position: number): void {
+    const time = this.timeForChunk(position);
+    if (time === undefined) return;
     this.seekAnchor = { position, time };
     this.audio.currentTime = time;
     this.changed();

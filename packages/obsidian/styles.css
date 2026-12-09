@@ -874,7 +874,8 @@ body.is-mobile
 }
 
 .tts-v3-player,
-.tts-v3-disclosure {
+.tts-v3-disclosure,
+.tts-listening-view {
   --aloud-paper: var(--background-primary, #f8f8fa);
   --aloud-ink: var(--text-normal, #202124);
   --aloud-muted: var(--text-muted, #62646a);
@@ -897,7 +898,7 @@ body.is-mobile
   color: var(--aloud-ink);
 }
 
-.theme-dark :is(.tts-v3-player, .tts-v3-disclosure) {
+.theme-dark :is(.tts-v3-player, .tts-v3-disclosure, .tts-listening-view) {
   --aloud-accent: #6bd3f2;
   --aloud-baseline: #85868d;
   --aloud-prepared: #356777;
@@ -1198,6 +1199,168 @@ body.is-mobile
   }
   .tts-v3-transport > .tts-v3-sentence:not([hidden]) {
     grid-column: 1 / -1;
+  }
+}
+
+/* The host modal covers the note and its navigation only while Listening is open. */
+.tts-listening-host.modal-container,
+.tts-listening-host .tts-listening-modal {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.tts-listening-host .tts-listening-modal {
+  display: flex;
+  overflow: hidden;
+}
+
+.tts-listening-modal > .modal-title,
+.tts-listening-modal > .modal-close-button {
+  display: none;
+}
+
+.tts-listening-modal > .modal-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.tts-listening-view {
+  container: aloud-pane / inline-size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--aloud-paper);
+  padding-top: max(
+    env(safe-area-inset-top, 0px),
+    var(--safe-area-inset-top, 0px)
+  );
+  padding-bottom: max(
+    env(safe-area-inset-bottom, 0px),
+    var(--safe-area-inset-bottom, 0px)
+  );
+}
+
+.tts-listening-header {
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+  align-items: center;
+  min-height: 48px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--aloud-line);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.tts-listening-header > div {
+  display: flex;
+  justify-content: end;
+}
+
+.tts-listening-header button:not([hidden]) {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--aloud-accent);
+}
+
+.tts-listening-header button:focus-visible {
+  outline: 2px solid var(--aloud-accent);
+  outline-offset: -2px;
+}
+
+.tts-listening-article {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px clamp(20px, 6vw, 28px);
+  color: var(--aloud-muted);
+  font-size: max(1.1875rem, calc(var(--font-ui-medium, 16px) * 1.1875));
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+
+.tts-listening-article h1 {
+  margin: 0 0 20px;
+  color: var(--aloud-ink);
+  font-size: 1.316em;
+  font-weight: 600;
+  line-height: 1.16;
+}
+
+.tts-listening-article section {
+  margin: 0 0 18px;
+}
+
+.tts-listening-article p {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.tts-listening-time {
+  font-size: 0.632em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-listening-article [data-listening-current] {
+  color: var(--aloud-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--aloud-prepared);
+  text-underline-offset: 0.17em;
+}
+
+.tts-listening-view .tts-v3-player {
+  padding-block: 4px;
+  border-block-start: 1px solid var(--aloud-line);
+  border-block-end: 0;
+  background: var(--background-secondary, var(--aloud-paper));
+}
+
+.tts-listening-view .tts-v3-transport {
+  grid-template-columns: minmax(44px, 1fr) 44px 52px 44px minmax(44px, 1fr);
+}
+
+.tts-listening-view .tts-v3-transport > .tts-v3-primary {
+  min-height: 52px;
+}
+
+.tts-listening-view .tts-v3-primary svg {
+  width: 34px;
+  height: 34px;
+}
+
+.tts-listening-view .tts-v3-transport > .tts-v3-speed {
+  justify-items: end;
+}
+
+@container aloud-pane (width < 320px) {
+  .tts-listening-view .tts-v3-transport {
+    grid-template-columns: minmax(44px, 1fr) 44px 52px 44px;
+  }
+}
+
+@container aloud-pane (width < 220px) {
+  .tts-listening-view .tts-v3-transport {
+    grid-template-columns: 1fr 52px 1fr;
   }
 }
 

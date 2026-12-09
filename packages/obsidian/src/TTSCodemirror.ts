@@ -130,6 +130,7 @@ export function TTSCodeMirror(
         const obsidianEditor = obsidian.activeObsidianEditor;
         if (
           !obsidianEditor ||
+          obsidian.isListeningViewOpen ||
           obsidian.focusedEditor?.dom
             .closest(".view-content")
             ?.querySelector(".tts-v3-timeline[data-preview]")
