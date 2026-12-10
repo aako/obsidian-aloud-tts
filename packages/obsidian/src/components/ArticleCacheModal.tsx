@@ -66,7 +66,6 @@ export const ArticleCacheView = observer(
     const [approveInterrupted, setApproveInterrupted] = React.useState(false);
     const [error, setError] = React.useState("");
     const [exportMessage, setExportMessage] = React.useState("");
-    const [preparingWav, setPreparingWav] = React.useState(false);
     const [exportingMp3, setExportingMp3] = React.useState(false);
     const [offerReencode, setOfferReencode] = React.useState(false);
     const exportController = React.useRef<AbortController>();
@@ -293,7 +292,7 @@ export const ArticleCacheView = observer(
               {(fullyVerified || job.state === "complete") && (
                 <button
                   type="button"
-                  disabled={exportingMp3 || preparingWav || isRendering}
+                  disabled={exportingMp3 || isRendering}
                   onClick={() => run(() => exportMp3(job, false))}
                 >
                   Export Standalone MP3
@@ -308,7 +307,7 @@ export const ArticleCacheView = observer(
                   </p>
                   <button
                     type="button"
-                    disabled={exportingMp3 || preparingWav || isRendering}
+                    disabled={exportingMp3 || isRendering}
                     onClick={() => run(() => exportMp3(job, true))}
                   >
                     Re-encode and Export MP3
@@ -321,34 +320,6 @@ export const ArticleCacheView = observer(
                   onClick={() => exportController.current?.abort()}
                 >
                   Cancel MP3 Export
-                </button>
-              )}
-              {fullyVerified && (
-                <button
-                  type="button"
-                  disabled={preparingWav || checking || isRendering}
-                  onClick={() =>
-                    run(async () => {
-                      setPreparingWav(true);
-                      try {
-                        const path = await manager.exportPreparedWav(
-                          job,
-                          settings.settings.audioFolder,
-                          (done, total) =>
-                            setExportMessage(
-                              `Preparing test WAV: ${done}/${total} chunks.`,
-                            ),
-                        );
-                        setExportMessage(
-                          `Prepared test WAV: ${path}. Embed it in a test note and use Obsidian's ordinary audio player. No synthesis requested.`,
-                        );
-                      } finally {
-                        setPreparingWav(false);
-                      }
-                    })
-                  }
-                >
-                  Export Prepared WAV (Experimental)
                 </button>
               )}
               {job.state === "complete" && (
