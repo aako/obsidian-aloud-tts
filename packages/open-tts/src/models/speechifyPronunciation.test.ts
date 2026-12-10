@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { hashAudioInputs, memoryStorage } from "../player/AudioCache";
+import { DEFAULT_SETTINGS } from "../player/TTSPluginSettings";
+import { speechifyTextToSpeech } from "./speechify";
+import {
+  parseSpeechifyPronunciations,
+  speechifySpokenText,
+} from "./speechifyPronunciation";
+
+describe("Speechify pronunciation substitutions", () => {
+  it("matches whole words and longer phrases without cascading", () => {
+    const rules = "name = corrected\nfull name = phrase\ncorrected = other";
+    expect(speechifySpokenText("Name, names, full name; name.", rules)).toBe(
+      "corrected, names, phrase; corrected.",
+    );
+  });
+
+  it("matches Unicode boundaries and literal punctuation", () => {
+    expect(
+      speechifySpokenText("Élan, élané, C++!", "élan = e lan\nC++ = C plus plus"),
+    ).toBe("e lan, élané, C plus plus!");
+  });
+
+  it("rejects invalid and duplicate rules", () => {
+    expect(() => parseSpeechifyPronunciations("word")).toThrow();
+    expect(() => parseSpeechifyPronunciations("word = ")).toThrow();
+    expect(() => parseSpeechifyPronunciations("word = a\nWord = b")).toThrow();
+    expect(() => parseSpeechifyPronunciations("word = <tag>")).toThrow();
+  });
+
+  it("preserves unaffected cache keys and changes only the corrected audio", async () => {
+    const original = speechifyTextToSpeech.convertToOptions(DEFAULT_SETTINGS);
+    const corrected = speechifyTextToSpeech.convertToOptions({
+      ...DEFAULT_SETTINGS,
+      speechifyPronunciations: "name = corrected",
+    });
+    expect(hashAudioInputs("Other sentence.", corrected, "mp3")).toBe(
+      hashAudioInputs("Other sentence.", original, "mp3"),
+    );
+    expect(hashAudioInputs("The name.", corrected, "mp3")).not.toBe(
+      hashAudioInputs("The name.", original, "mp3"),
+    );
+    const storage = memoryStorage();
+    const audio = { format: "mp3" as const, data: new ArrayBuffer(1) };
+    await storage.saveAudio("The name.", original, audio);
+    await storage.saveAudio("Other sentence.", original, audio);
+    expect(await storage.getAudio("The name.", corrected, "mp3")).toBeNull();
+    expect(await storage.getAudio("Other sentence.", corrected, "mp3")).toBe(
+      audio,
+    );
+    await storage.saveAudio("The name.", corrected, audio);
+    expect(await storage.getAudio("The name.", original, "mp3")).toBe(audio);
+  });
+});
