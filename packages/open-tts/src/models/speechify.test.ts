@@ -34,6 +34,39 @@ beforeEach(() => {
 });
 
 describe("Speechify streaming", () => {
+  it("sends an explicit French locale only when a language rule matches", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => "audio/mpeg" },
+      json: async () => ({ audio_format: "mp3", audio_data: "//uQAQ==" }),
+    } as unknown as Response);
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyPronunciations: "Lacan = lang: fr-FR",
+    });
+    const input = "Lacan discusses jouissance in this passage.";
+    await speechifySynthesize(input, queued, settings);
+    const body = JSON.parse(
+      String((fetchSpy.mock.calls[0][1] as RequestInit).body),
+    );
+    expect(body).toEqual({
+      input,
+      voice_id: "geffen_32",
+      model: "simba-3.5",
+      language: "fr-FR",
+      audio_format: "mp3",
+    });
+    await speechifySynthesize("Another sentence.", queued, settings);
+    const next = JSON.parse(
+      String((fetchSpy.mock.calls[1][1] as RequestInit).body),
+    );
+    expect(next.model).toBe("simba-3.2");
+    expect(next).not.toHaveProperty("language");
+    expect(speechifyRequestGate.used).toBe(
+      input.length + "Another sentence.".length,
+    );
+  });
+
   it("sends native pronunciation instructions without altering the source or billing count", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
