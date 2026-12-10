@@ -12,7 +12,8 @@ describe("legacy prepared file cleanup", () => {
     const jobs = new Set(["abc"]);
     expect(preparedFileBelongsTo(`${prefix}.json`, jobs)).toBe(true);
     expect(preparedFileBelongsTo(`${prefix}-${digest}.mp3`, jobs)).toBe(true);
-    expect(preparedFileBelongsTo(`${prefix}.json.abc-def.tmp`, jobs)).toBe(true);
+    const staged = `${prefix}.json.abc-def.tmp`;
+    expect(preparedFileBelongsTo(staged, jobs)).toBe(true);
     expect(preparedFileBelongsTo(`${prefix}.json`, new Set(["def"]))).toBe(
       false,
     );
