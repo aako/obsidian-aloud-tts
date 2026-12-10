@@ -132,6 +132,19 @@ describe("article pre-caching", () => {
     expect(await manager.prepare(opts)).toBe(original);
     expect(manager.completedJobForReading(opts)).toBe(original);
     expect(manager.jobs).toHaveLength(2);
+
+    // ios.57 language overrides must obey the same revision semantics.
+    rules = "Lacan = lang: fr-FR";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    rules += "\nreading = lang: fr-FR";
+    const localized = await manager.prepare(opts);
+    expect(localized.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(localized.chunks[1].key).toBe(original.chunks[1].key);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(3);
     expect(call).not.toHaveBeenCalled();
   });
 
