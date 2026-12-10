@@ -94,9 +94,7 @@ const consonants =
     " ",
   );
 const primary =
-  "aɪ aʊ eɪ i iə iː o oʊ oː u uː æ æː ɐ ɑ ɑː ɔ ɔː ə ɛ ɛː ɜː ɪ ʊ ʌ".split(
-    " ",
-  );
+  "aɪ aʊ eɪ i iə iː o oʊ oː u uː æ æː ɐ ɑ ɑː ɔ ɔː ə ɛ ɛː ɜː ɪ ʊ ʌ".split(" ");
 const secondary = "aɪ aʊ eɪ i iː o oʊ oː u uː æ ɐ ɑ ɑː ɔ ə ɛ ɪ ʊ ʌ".split(" ");
 const phones = [...vowels, ...consonants].sort((a, b) => b.length - a.length);
 
@@ -107,10 +105,7 @@ export function normalizeEnglishIpa(value: string): string {
     (input.startsWith("[") && input.endsWith("]"))
   )
     input = input.slice(1, -1);
-  input = input
-    .replace(/g/g, "ɡ")
-    .replace(/:/g, "ː")
-    .replace(/[͜͡]/g, "");
+  input = input.replace(/g/g, "ɡ").replace(/:/g, "ː").replace(/[͜͡]/g, "");
   const result: string[] = [];
   let stress = "";
   for (let rest of input.split(/[\s|.]+/u)) {
@@ -142,7 +137,9 @@ export function normalizeEnglishIpa(value: string): string {
     }
   }
   if (stress || !result.length || result.length > 64)
-    throw new Error("IPA must contain 1–64 phones and no dangling stress mark.");
+    throw new Error(
+      "IPA must contain 1–64 phones and no dangling stress mark.",
+    );
   return result.join(" ");
 }
 
@@ -174,7 +171,9 @@ export function speechifyNativePronunciations(
   if (matches.length > 200)
     throw new Error("Speechify accepts at most 200 native rules per request.");
   return matches.map(({ word, spoken, kind }) =>
-    kind === "ipa" ? { text: word, ipa: spoken } : { text: word, alias: spoken },
+    kind === "ipa"
+      ? { text: word, ipa: spoken }
+      : { text: word, alias: spoken },
   );
 }
 

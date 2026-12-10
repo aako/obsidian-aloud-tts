@@ -42,7 +42,9 @@ export function hashAudioInputs(
     settings.speechifyPronunciations,
   );
   const voice = voiceHash(
-    plan.model === settings.model ? settings : { ...settings, model: plan.model },
+    plan.model === settings.model
+      ? settings
+      : { ...settings, model: plan.model },
   );
   const identity = plan.pronunciations.length
     ? `speechify-native-v1|${JSON.stringify([voice, format, plan.input, plan.pronunciations])}`
