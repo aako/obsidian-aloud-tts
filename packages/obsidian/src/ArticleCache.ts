@@ -1,6 +1,11 @@
 import * as mobx from "mobx";
 import { relocatedVaultPath } from "./util/VaultPathRelocation";
 import { zippedMP3Chunks } from "./CachedAudioZip";
+import {
+  articleExportName,
+  exportStandaloneMp3,
+  writeAudioExport,
+} from "./ArticleExport";
 import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
 import {
   preparedAudioKey,
@@ -14,8 +19,6 @@ import {
   type ActiveAudioText,
   DecodedAudioData,
   type TTSModelOptions,
-  assemblePreparedMp3,
-  assembleConcatenatedMp3,
   parseConcatMp3,
   ChunkLoader,
   azureCharacters,
@@ -637,39 +640,15 @@ export class ArticleCache {
     signal?: AbortSignal,
     download?: (bytes: ArrayBuffer, filename: string) => void,
   ): Promise<string> {
-    const plan = await this.preparedInput(job);
-    const read = async (index: number): Promise<AudioData> => {
-      signal?.throwIfAborted();
-      const audio = await plan.read(index);
-      if (!audio)
-        throw new Error(
-          "A verified cached audio chunk is unavailable. No synthesis was requested.",
-        );
-      return audio;
-    };
-    const report = (done: number, total: number): void => {
-      signal?.throwIfAborted();
-      progress(done, total);
-    };
-    const prepared = reencode
-      ? await assemblePreparedMp3(plan.count, read, plan.decode, report)
-      : await assembleConcatenatedMp3(plan.count, read, report);
-    await plan.verify();
-    signal?.throwIfAborted();
-    const folder = cacheFolder(directory);
-    const name =
-      (job.path.split("/").pop() ?? "Article")
-        .replace(/\.md$/i, "")
-        .replace(/[^a-zA-Z0-9_-]/g, "-")
-        .slice(0, 70) || "Article";
-    const filename = `${name}-${crypto.randomUUID()}.mp3`;
-    if (download) {
-      download(prepared.mp3, filename);
-      return filename;
-    }
-    const target = `${folder}/${filename}`;
-    return this.writeExport(target, prepared.mp3, () =>
-      signal?.throwIfAborted(),
+    return exportStandaloneMp3(
+      this.vault.adapter,
+      job.path,
+      await this.preparedInput(job),
+      directory,
+      reencode,
+      progress,
+      signal,
+      download,
     );
   }
 
@@ -752,7 +731,7 @@ export class ArticleCache {
     const prepared = await this.prepareCachedWav(job, progress);
     const folder = cacheFolder(directory);
     const target = `${folder}/Prepared-test-${crypto.randomUUID()}.wav`;
-    return this.writeExport(target, prepared.wav);
+    return writeAudioExport(this.vault.adapter, target, prepared.wav);
   }
 
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
@@ -784,39 +763,9 @@ export class ArticleCache {
     // Preserve independently encoded MP3 files; do not concatenate MP3 bitstreams.
     const zipped = zippedMP3Chunks(parts);
     const folder = cacheFolder(directory);
-    const name =
-      (job.path.split("/").pop() ?? "Article")
-        .replace(/\.md$/i, "")
-        .replace(/[^a-zA-Z0-9_-]/g, "-")
-        .slice(0, 70) || "Article";
+    const name = articleExportName(job.path);
     const target = `${folder}/${name}-${job.id}-cached-audio.zip`;
-    return this.writeExport(target, zipped);
-  }
-
-  private async writeExport(
-    target: string,
-    bytes: ArrayBuffer,
-    check: () => void = () => undefined,
-  ): Promise<string> {
-    const { adapter } = this.vault;
-    await ensureFolder(adapter, target.slice(0, target.lastIndexOf("/")));
-    if (await adapter.exists(target))
-      throw new Error("An export with this name already exists.");
-    const temp = `${target}.${crypto.randomUUID()}.tmp`;
-    try {
-      check();
-      await adapter.writeBinary(temp, bytes);
-      if ((await adapter.stat(temp))?.size !== bytes.byteLength)
-        throw new Error("Audio export write verification failed.");
-      if (await adapter.exists(target))
-        throw new Error("An export with this name already exists.");
-      check();
-      await adapter.rename(temp, target);
-    } catch (error) {
-      if (await adapter.exists(temp)) await adapter.remove(temp);
-      throw error;
-    }
-    return target;
+    return writeAudioExport(this.vault.adapter, target, zipped);
   }
 
   private voice(): string {
