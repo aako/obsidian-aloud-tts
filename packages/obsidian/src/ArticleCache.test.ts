@@ -287,6 +287,35 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("batches article checkpoints without batching original audio saves", async () => {
+    const { manager, adapter, call, cached, readNote } = fixture();
+    managers.push(manager);
+    const source = Array.from(
+      { length: 25 },
+      (_, index) => `Distinct sentence number ${index} about the article.`,
+    ).join(" ");
+    readNote.mockResolvedValue(source);
+    const opts = {
+      text: source,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: source.length,
+    };
+    const job = await manager.prepare(opts);
+    const chunks = buildTrack(opts, "sentence").chunks;
+    expect(chunks).toHaveLength(25);
+    for (const chunk of chunks)
+      cached.set(chunk.text, { data: new ArrayBuffer(4), format: "mp3" });
+    vi.mocked(adapter.write).mockClear();
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("complete");
+    expect(manager.vault.saveAudio).toHaveBeenCalledTimes(25);
+    // Start, ten, twenty, and completion. The MP3 saves are not batched.
+    expect(adapter.write).toHaveBeenCalledTimes(4);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("does not write a freshly verified persistent chunk twice", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);
