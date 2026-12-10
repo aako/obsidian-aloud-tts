@@ -399,6 +399,48 @@ describe("article pre-caching", () => {
     expect(job.state).toBe("paused");
   });
 
+  it("updates only articles sharing explicitly deleted source chunks", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const article = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const first = await manager.prepare(article);
+    const shared = await manager.prepare({
+      ...article,
+      sourcePath: "Shared.md",
+    });
+    const otherText = "A completely unrelated passage about orchestras.";
+    const other = await manager.prepare({
+      ...article,
+      sourcePath: "Other.md",
+      text: otherText,
+      end: otherText.length,
+    });
+    for (const job of [first, shared, other]) {
+      job.state = "complete";
+      for (const chunk of job.chunks) chunk.state = "cached";
+    }
+    const generation = other.generation;
+    const remove = vi.spyOn(manager.vault, "removeChunks");
+    remove.mockResolvedValue(undefined);
+    const clear = vi.spyOn(manager.vault, "clearPrepared");
+    clear.mockResolvedValue(undefined);
+    await manager.deleteAudio(first);
+    expect(remove).toHaveBeenCalledWith(first.chunks.map((chunk) => chunk.key));
+    expect(clear).toHaveBeenCalledWith(new Set([first.id, shared.id]));
+    expect(first.state).toBe("paused");
+    expect(shared.state).toBe("paused");
+    expect(other.state).toBe("complete");
+    expect(other.generation).toBe(generation);
+    expect(other.chunks.every((chunk) => chunk.state === "cached")).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("plans a complete article without calling the speech provider", async () => {
     const { manager, call, readNote } = fixture();
     managers.push(manager);
