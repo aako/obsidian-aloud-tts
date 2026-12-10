@@ -96,6 +96,7 @@ export class AudioTextChunk {
       setLoading: action,
       setLoaded: action,
       setDecodedAudioData: action,
+      setTimeline: action,
       evictAudioData: action,
       invalidateTimeline: action,
       releaseDecodedAudio: action,
@@ -153,8 +154,19 @@ export class AudioTextChunk {
     timelineStartSeconds: number,
     timelineEpoch: number,
   ) {
-    const duration = decodedAudio.duration;
     this.decodedAudio = decodedAudio;
+    this.setTimeline(
+      decodedAudio.duration,
+      timelineStartSeconds,
+      timelineEpoch,
+    );
+  }
+
+  setTimeline(
+    duration: number,
+    timelineStartSeconds: number,
+    timelineEpoch: number,
+  ): void {
     this.duration = duration;
     this.timelineEpoch = timelineEpoch;
     this.timelineStartSeconds = timelineStartSeconds;
