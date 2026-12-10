@@ -171,21 +171,17 @@ export class LshIndex {
 export function hashStrings(str: string[], bits: 32 | 64 = 64): bigint[] {
   const hash: bigint[] = [];
   const FIVE = BigInt(5);
-  const MASK_32 = BigInt("0xffffffff");
-  const MASK_64 = BigInt("0xffffffffffffffff");
+  const mask =
+    bits === 32 ? BigInt("0xffffffff") : BigInt("0xffffffffffffffff");
   for (let i = 0; i < str.length; i++) {
-    hash[i] = BigInt(0);
+    let value = BigInt(0);
     for (let j = 0; j < str[i].length; j++) {
       const char = BigInt(str[i].charCodeAt(j));
-      hash[i] = (hash[i] << FIVE) - hash[i] + char;
+      // Reduction modulo 2^bits commutes with the polynomial recurrence.
+      // Bound intermediate integers without changing any historical key.
+      value = ((value << FIVE) - value + char) & mask;
     }
-    if (bits === 32) {
-      // Mask to 32 bits and add offset
-      hash[i] = (hash[i] & MASK_32) + BigInt(MAX_HASH);
-    } else {
-      // Mask to 64 bits (unsigned)
-      hash[i] = hash[i] & MASK_64;
-    }
+    hash[i] = bits === 32 ? value + BigInt(MAX_HASH) : value;
   }
   return hash;
 }
