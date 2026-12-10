@@ -61,19 +61,12 @@ export function playbackRateLabel(rate: number): string {
   return `${Number(rate.toFixed(2))}×`;
 }
 
-// The Stable controls support tenths through 2.5×. The prepared player also
-// supported quarter steps and rates through 3×. Keep both sets available.
-const stableRates = Array.from({ length: 21 }, (_, index) => (index + 5) / 10);
-const preparedRates = [...stableRates, 0.75, 1.25, 1.75, 2.75, 3].sort(
-  (left, right) => left - right,
-);
+const rates = Array.from({ length: 21 }, (_, index) => (index + 5) / 10);
 
 export function adjacentPlaybackRate(
   rate: number,
   direction: -1 | 1,
-  prepared: boolean,
 ): number | undefined {
-  const rates = prepared ? preparedRates : stableRates;
   return direction === -1
     ? rates.filter((candidate) => candidate < rate - 0.001).at(-1)
     : rates.find((candidate) => candidate > rate + 0.001);
