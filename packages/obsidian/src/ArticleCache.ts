@@ -1187,6 +1187,7 @@ export class ArticleCache {
             if (job.chunks.some((target) => target.key === chunk.key)) {
               chunk.state = "missing";
               chunk.size = 0;
+              chunk.duration = undefined;
               item.state = "paused";
             }
       });
