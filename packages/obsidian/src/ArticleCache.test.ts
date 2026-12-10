@@ -287,6 +287,59 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("does not write a freshly verified persistent chunk twice", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    for (const [index, chunk] of audio.chunks.entries()) {
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+        verifiedCacheKey: job.chunks[index].key,
+      });
+    }
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("complete");
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not mark audio saved in a changed vault folder", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const folder = vi.spyOn(manager.vault, "folder", "get");
+    vi.mocked(manager.system.storage.getAudio).mockImplementationOnce(
+      async () => {
+        folder.mockReturnValue("Other cache");
+        return {
+          data: new ArrayBuffer(4),
+          format: "mp3",
+          verifiedCacheKey: job.chunks[0].key,
+        };
+      },
+    );
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("failed");
+    expect(job.chunks[0].state).not.toBe("cached");
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("does not mark an interrupted pass complete from old job records", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);
