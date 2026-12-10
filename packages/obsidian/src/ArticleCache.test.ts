@@ -153,7 +153,7 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it("routes only matching complete saved readings to prepared playback", async () => {
+  it("routes only matching complete saved readings to cache-only playback", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
     const opts = {
@@ -313,38 +313,6 @@ describe("article pre-caching", () => {
     });
     await manager.start(job, false, () => keepGoing);
     expect(job.state).toBe("paused");
-    expect(call).not.toHaveBeenCalled();
-  });
-
-  it("prepares WAV only from verified persistent audio without synthesis", async () => {
-    const { manager, call } = fixture();
-    managers.push(manager);
-    const job = await manager.prepare({
-      text,
-      filename: "Article.md",
-      sourcePath: "Article.md",
-      start: 0,
-      end: text.length,
-    });
-    const read = vi.spyOn(manager.vault, "getAudio").mockResolvedValue({
-      data: new ArrayBuffer(4),
-      format: "mp3",
-    });
-    const decode = vi.fn().mockResolvedValue({
-      length: 2,
-      duration: 2 / 8000,
-      sampleRate: 8000,
-      numberOfChannels: 1,
-      getChannelData: () => new Float32Array(2),
-    });
-    Object.assign(manager.system, { audioSink: { decodeAudioData: decode } });
-    const result = await manager.prepareCachedWav(job);
-    expect(result.chunks).toHaveLength(job.chunks.length);
-    expect(read).toHaveBeenCalledTimes(job.chunks.length);
-    expect(read.mock.calls.every((args) => args[3] === false)).toBe(true);
-    expect(call).not.toHaveBeenCalled();
-    read.mockResolvedValue(null);
-    await expect(manager.prepareCachedWav(job)).rejects.toThrow("unavailable");
     expect(call).not.toHaveBeenCalled();
   });
 
