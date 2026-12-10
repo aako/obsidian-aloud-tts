@@ -680,6 +680,7 @@ export class ArticleCache {
     text: string;
     folder: string;
     voiceOptions: TTSModelOptions;
+    chunks: ReturnType<typeof buildTrack>["chunks"];
     keys: string[];
     count: number;
     read: (index: number) => Promise<AudioData | null>;
@@ -688,7 +689,8 @@ export class ArticleCache {
     isCurrent: () => boolean;
   }> {
     const generation = this.preparedGeneration;
-    const opts = await this.options(job);
+    const renderVoice = this.voice();
+    const opts = await this.options(job, renderVoice);
     const chunks = buildTrack(opts, job.chunkType).chunks;
     const voiceOptions = this.system.ttsModel.convertToOptions(
       this.system.settings,
@@ -711,15 +713,17 @@ export class ArticleCache {
       );
     if (
       !valid() ||
-      voiceFamily(this.voice()) !== voiceFamily(job.voice) ||
-      keys.length !== job.chunks.length ||
-      keys.some((key, index) => key !== job.chunks[index].key)
+      this.voice() !== renderVoice ||
+      !sameChunkKeys(job, keys)
     )
-      throw new Error("Article cache identity changed.");
+      throw new Error(
+        "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
+      );
     return {
       text: opts.text,
       folder,
       voiceOptions,
+      chunks,
       keys,
       count: chunks.length,
       isCurrent: valid,
@@ -735,8 +739,8 @@ export class ArticleCache {
       },
       decode: (data) => this.system.audioSink.decodeAudioData(data),
       verify: async () => {
-        const current = await this.options(job);
-        if (!valid() || current.text !== opts.text)
+        const current = await this.options(job, renderVoice);
+        if (!valid() || current.text !== opts.text || !sameChunkKeys(job, keys))
           throw new Error("Article cache identity changed.");
       },
     };
@@ -926,11 +930,10 @@ export class ArticleCache {
 
   async estimate(job: ArticleJob): Promise<CacheEstimate> {
     const input = await this.preparedInput(job);
-    const opts = await this.options(job);
+    const chunks = input.chunks;
+    const options = input.voiceOptions;
     let indexChanged = false;
     const indexed = new Map<number, ArticleJob["chunks"][number]>();
-    const chunks = buildTrack(opts, job.chunkType).chunks;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
     let cached = 0,
       persistentCached = 0,
       persistentUnavailable = 0,
