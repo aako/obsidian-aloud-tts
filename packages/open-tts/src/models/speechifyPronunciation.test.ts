@@ -102,7 +102,10 @@ describe("Native Speechify pronunciation rules", () => {
     expect(
       hashAudioInputs(
         "The name.",
-        { ...corrected, speechifyPronunciations: "name = ipa: w ɪ n\nSQL = sequel" },
+        {
+          ...corrected,
+          speechifyPronunciations: "name = ipa: w ɪ n\nSQL = sequel",
+        },
         "mp3",
       ),
     ).toBe(hashAudioInputs("The name.", corrected, "mp3"));
