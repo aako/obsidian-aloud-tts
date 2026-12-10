@@ -119,7 +119,9 @@ export default class TTSPlugin extends Plugin {
             parseSpeechifyPronunciations(value);
           } catch (error) {
             new Notice(
-              error instanceof Error ? error.message : "Invalid pronunciation rules.",
+              error instanceof Error
+                ? error.message
+                : "Invalid pronunciation rules.",
             );
             return;
           }

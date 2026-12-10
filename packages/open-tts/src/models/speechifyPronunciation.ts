@@ -48,9 +48,7 @@ export function speechifySpokenText(text: string, source?: string): string {
     .map(({ word }) => word.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&"))
     .join("|");
   const pattern = new RegExp(
-    "(^|[^\\p{L}\\p{M}\\p{N}_])(" +
-      alternatives +
-      ")(?![\\p{L}\\p{M}\\p{N}_])",
+    "(^|[^\\p{L}\\p{M}\\p{N}_])(" + alternatives + ")(?![\\p{L}\\p{M}\\p{N}_])",
     "giu",
   );
   return text.replace(

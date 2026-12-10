@@ -17,7 +17,10 @@ describe("Speechify pronunciation substitutions", () => {
 
   it("matches Unicode boundaries and literal punctuation", () => {
     expect(
-      speechifySpokenText("Élan, élané, C++!", "élan = e lan\nC++ = C plus plus"),
+      speechifySpokenText(
+        "Élan, élané, C++!",
+        "élan = e lan\nC++ = C plus plus",
+      ),
     ).toBe("e lan, élané, C plus plus!");
   });
 
