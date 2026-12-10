@@ -247,19 +247,27 @@ export class PersistentVaultCache implements AudioCache {
     if (metrics) metrics.chunkLookupMs += performance.now() - at;
     if (!saved)
       return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
+    return this.readVerifiedAudio(folder, saved.value, format, metrics);
+  }
+
+  /** Verify the exact reference already resolved by the caller. */
+  private async readVerifiedAudio(
+    folder: string,
+    reference: ChunkReference,
+    format: MediaFormat,
+    metrics?: PreparedChunkReadMetrics,
+  ): Promise<AudioData> {
     try {
-      at = metrics ? performance.now() : 0;
-      const data = await this.adapter.readBinary(
-        `${folder}/${saved.value.file}`,
-      );
+      let at = metrics ? performance.now() : 0;
+      const data = await this.adapter.readBinary(`${folder}/${reference.file}`);
       if (metrics) {
         metrics.chunkReads++;
         metrics.chunkReadMs += performance.now() - at;
         at = performance.now();
       }
       const valid =
-        data.byteLength === saved.value.size &&
-        (await digest(data)) === saved.value.digest;
+        data.byteLength === reference.size &&
+        (await digest(data)) === reference.digest;
       if (metrics) metrics.chunkVerifyMs += performance.now() - at;
       if (!valid) throw new Error("checksum mismatch");
       return { data, format };
@@ -346,11 +354,11 @@ export class PersistentVaultCache implements AudioCache {
       validReference,
     );
     if (existing) {
-      await this.getAudio(text, settings, audio.format);
+      await this.readVerifiedAudio(folder, existing.value, audio.format);
       return;
     }
     if (
-      (await this.getStorageSize()) + audio.data.byteLength >
+      (await this.getStorageSize(folder)) + audio.data.byteLength >
       this.limitMB() * 1024 * 1024
     )
       throw new Error(
