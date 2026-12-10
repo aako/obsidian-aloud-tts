@@ -1,7 +1,8 @@
-/** Speechify-only plain-text pronunciation substitutions, applied once. */
+/** Speechify-only pronunciation rules. Unprefixed aliases retain ios.55 semantics. */
 export interface PronunciationRule {
   word: string;
   spoken: string;
+  kind?: "ipa" | "alias";
 }
 
 export function parseSpeechifyPronunciations(
@@ -14,7 +15,10 @@ export function parseSpeechifyPronunciations(
     if (!line.trim()) continue;
     const separator = line.indexOf("=");
     const word = line.slice(0, separator).trim();
-    const spoken = line.slice(separator + 1).trim();
+    const value = line.slice(separator + 1).trim();
+    const native = /^(ipa|alias):\s*/i.exec(value);
+    const kind = native?.[1].toLowerCase() as "ipa" | "alias" | undefined;
+    const spoken = native ? value.slice(native[0].length).trim() : value;
     if (
       separator < 1 ||
       !word ||
@@ -30,14 +34,31 @@ export function parseSpeechifyPronunciations(
     if (seen.has(key))
       throw new Error(`Duplicate pronunciation on line ${index + 1}.`);
     seen.add(key);
-    rules.push({ word, spoken });
+    if (kind) {
+      if (
+        Array.from(word).length > 64 ||
+        /[\p{Cc}]/u.test(word + spoken) ||
+        (kind === "ipa" && /\s/u.test(word)) ||
+        (kind === "alias" && Array.from(spoken).length > 160)
+      )
+        throw new Error(`Invalid native pronunciation on line ${index + 1}.`);
+      rules.push({
+        word,
+        spoken: kind === "ipa" ? normalizeEnglishIpa(spoken) : spoken,
+        kind,
+      });
+    } else {
+      rules.push({ word, spoken });
+    }
   }
   return rules;
 }
 
 export function speechifySpokenText(text: string, source?: string): string {
   if (!source?.trim()) return text;
-  const rules = parseSpeechifyPronunciations(source);
+  const rules = parseSpeechifyPronunciations(source).filter(
+    (rule) => !rule.kind,
+  );
   if (!rules.length) return text;
   // Longest phrase first. Literal whole-word matching; no cascading replacements.
   rules.sort((a, b) => b.word.length - a.word.length);
@@ -55,5 +76,94 @@ export function speechifySpokenText(text: string, source?: string): string {
     pattern,
     (_match, prefix: string, word: string) =>
       prefix + (byWord.get(word.toLowerCase()) ?? word),
+  );
+}
+
+/** The English phone inventory documented for Simba 3.5. Spaces disambiguate
+ * adjacent phones; compact dictionary IPA is tokenized longest-first. */
+const vowels = "i o u æ ɐ ɑ ɔ ə ɚ ɛ ɜ ɝ ɪ ʊ ʌ ᵻ iː oː uː æː ɑː ɔː ɛː ɜː ɪː aɪ aʊ eɪ iə oʊ ɔɪ".split(
+  " ",
+);
+const consonants =
+  "b d f h j k l m n p r s t v w x z ð ŋ ɡ ɹ ɾ ʃ ʒ θ bː kː pː tː dʒ d̠ʒ tʃ tʃː t̠ʃ".split(
+    " ",
+  );
+const primary =
+  "aɪ aʊ eɪ i iə iː o oʊ oː u uː æ æː ɐ ɑ ɑː ɔ ɔː ə ɛ ɛː ɜː ɪ ʊ ʌ".split(
+    " ",
+  );
+const secondary =
+  "aɪ aʊ eɪ i iː o oʊ oː u uː æ ɐ ɑ ɑː ɔ ə ɛ ɪ ʊ ʌ".split(" ");
+const phones = [...vowels, ...consonants].sort((a, b) => b.length - a.length);
+
+export function normalizeEnglishIpa(value: string): string {
+  let input = value.trim().normalize("NFC");
+  if (
+    (input.startsWith("/") && input.endsWith("/")) ||
+    (input.startsWith("[") && input.endsWith("]"))
+  )
+    input = input.slice(1, -1);
+  input = input
+    .replace(/g/g, "ɡ")
+    .replace(/:/g, "ː")
+    .replace(/[͜͡]/g, "");
+  const result: string[] = [];
+  let stress = "";
+  for (let rest of input.split(/[\s|.]+/u)) {
+    while (rest.length) {
+      if (rest.startsWith("ˈ") || rest.startsWith("ˌ")) {
+        if (stress) throw new Error("IPA has consecutive stress marks.");
+        stress = rest[0];
+        rest = rest.slice(1);
+        continue;
+      }
+      const phone = phones.find(
+        (candidate) =>
+          rest.startsWith(candidate) &&
+          (!stress ||
+            !vowels.includes(candidate) ||
+            (stress === "ˈ" ? primary : secondary).includes(candidate)),
+      );
+      if (!phone)
+        throw new Error("Unsupported English IPA phone near: " + rest.slice(0, 8));
+      if (stress && vowels.includes(phone)) {
+        result.push(stress + phone);
+        stress = "";
+      } else {
+        result.push(phone);
+      }
+      rest = rest.slice(phone.length);
+    }
+  }
+  if (stress || !result.length || result.length > 64)
+    throw new Error("IPA must contain 1–64 phones and no dangling stress mark.");
+  return result.join(" ");
+}
+
+export type SpeechifyNativePronunciation =
+  | { text: string; ipa: string }
+  | { text: string; alias: string };
+
+/** Conservative matching: include any potential match, even if Speechify's
+ * tokenizer subsequently excludes it. Never invalidate unrelated sentences. */
+export function speechifyNativePronunciations(
+  input: string,
+  source?: string,
+): SpeechifyNativePronunciation[] {
+  if (!source?.trim()) return [];
+  const text = input.normalize("NFC");
+  const matches = parseSpeechifyPronunciations(source)
+    .filter((rule) => {
+      if (!rule.kind) return false;
+      const escaped = rule.word
+        .normalize("NFC")
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");");
+      return new RegExp(escaped, "iu").test(text);
+    })
+    .sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
+  if (matches.length > 200)
+    throw new Error("Speechify accepts at most 200 native rules per request.");
+  return matches.map(({ word, spoken, kind }) =>
+    kind === "ipa" ? { text: word, ipa: spoken } : { text: word, alias: spoken },
   );
 }
