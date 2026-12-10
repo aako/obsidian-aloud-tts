@@ -30,7 +30,7 @@ export function parseSpeechifyPronunciations(
       throw new Error(
         `Invalid pronunciation on line ${index + 1}. Use word = spoken text.`,
       );
-    const key = word.toLowerCase();
+    const key = word.normalize("NFC").toLowerCase();
     if (seen.has(key))
       throw new Error(`Duplicate pronunciation on line ${index + 1}.`);
     seen.add(key);
@@ -81,9 +81,10 @@ export function speechifySpokenText(text: string, source?: string): string {
 
 /** The English phone inventory documented for Simba 3.5. Spaces disambiguate
  * adjacent phones; compact dictionary IPA is tokenized longest-first. */
-const vowels = "i o u æ ɐ ɑ ɔ ə ɚ ɛ ɜ ɝ ɪ ʊ ʌ ᵻ iː oː uː æː ɑː ɔː ɛː ɜː ɪː aɪ aʊ eɪ iə oʊ ɔɪ".split(
-  " ",
-);
+const vowels =
+  "i o u æ ɐ ɑ ɔ ə ɚ ɛ ɜ ɝ ɪ ʊ ʌ ᵻ iː oː uː æː ɑː ɔː ɛː ɜː ɪː aɪ aʊ eɪ iə oʊ ɔɪ".split(
+    " ",
+  );
 const consonants =
   "b d f h j k l m n p r s t v w x z ð ŋ ɡ ɹ ɾ ʃ ʒ θ bː kː pː tː dʒ d̠ʒ tʃ tʃː t̠ʃ".split(
     " ",
@@ -125,7 +126,9 @@ export function normalizeEnglishIpa(value: string): string {
             (stress === "ˈ" ? primary : secondary).includes(candidate)),
       );
       if (!phone)
-        throw new Error("Unsupported English IPA phone near: " + rest.slice(0, 8));
+        throw new Error(
+          "Unsupported English IPA phone near: " + rest.slice(0, 8),
+        );
       if (stress && vowels.includes(phone)) {
         result.push(stress + phone);
         stress = "";
