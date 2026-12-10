@@ -24,12 +24,6 @@ import {
   exportStandaloneMp3,
   writeAudioExport,
 } from "./ArticleExport";
-import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
-import {
-  preparedAudioKey,
-  type CachedPreparedMp3,
-  type PreparedCacheMetrics,
-} from "./PreparedAudioCache";
 import {
   AudioSystem,
   AudioTextOptions,
@@ -85,7 +79,7 @@ export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
   private stopped = false;
-  private preparedGeneration = 0;
+  private verificationGeneration = 0;
   private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
   private readonly timingSaves = new Map<
@@ -423,96 +417,6 @@ export class ArticleCache {
     return this.options(job);
   }
 
-  /** Export only verified cached bytes. Absolutely no network synthesis requests. */
-  /** Prototype: verified reads only, no synthesis or orphan repair. */
-  async prepareCachedWav(
-    job: ArticleJob,
-    progress: (done: number, total: number) => void = () => undefined,
-  ): Promise<PreparedWav> {
-    const plan = await this.preparedInput(job);
-    const result = await assemblePreparedWav(
-      plan.count,
-      plan.read,
-      plan.decode,
-      progress,
-    );
-    await plan.verify();
-    return result;
-  }
-
-  async prepareCachedMp3(job: ArticleJob): Promise<CachedPreparedMp3> {
-    const preparation: PreparedCacheMetrics = {
-      cache: "miss",
-      bytes: 0,
-      lookupMs: 0,
-      readMs: 0,
-      verifyMs: 0,
-      saveMs: 0,
-      chunkReads: 0,
-      chunkLookupMs: 0,
-      chunkReadMs: 0,
-      chunkVerifyMs: 0,
-      decodes: 0,
-      encodeCalls: 0,
-      decodeMs: 0,
-      encodeMs: 0,
-      timelineMs: 0,
-      assemblyMs: 0,
-    };
-    const plan = await this.preparedInput(job, preparation);
-    const key = await preparedAudioKey(
-      job.id,
-      plan.text,
-      job.start,
-      job.end,
-      job.voice,
-      job.chunkType,
-      plan.voiceOptions,
-      plan.keys,
-    );
-    let cached = await this.vault.getPrepared(
-      plan.folder,
-      key,
-      plan.count,
-      preparation,
-    );
-    // Prior dictionary-enabled releases included the entire dictionary in the
-    // derivative key. Read the exact historical key when its settings still
-    // match. Never guess a derivative identity from a filename alone.
-    if (
-      !cached &&
-      plan.voiceOptions.speechifyPronunciations &&
-      job.voice === this.voice() &&
-      plan.isCurrent()
-    ) {
-      const historicalKey = await preparedAudioKey(
-        job.id,
-        plan.text,
-        job.start,
-        job.end,
-        job.voice,
-        job.chunkType,
-        plan.voiceOptions,
-        plan.keys,
-        true,
-      );
-      if (historicalKey !== key && plan.isCurrent())
-        cached = await this.vault.getPrepared(
-          plan.folder,
-          historicalKey,
-          plan.count,
-          preparation,
-        );
-    }
-    await plan.verify();
-    if (!cached) {
-      throw new Error(
-        "No saved prepared copy for this article. Use playlist playback or export an MP3 to play separately.",
-      );
-    }
-    return { ...cached, preparation };
-  }
-
   /** Export verified persistent audio without changing the active player. */
   async exportStandaloneMp3(
     job: ArticleJob,
@@ -525,7 +429,7 @@ export class ArticleCache {
     return exportStandaloneMp3(
       this.vault.adapter,
       job.path,
-      await this.preparedInput(job),
+      await this.verifiedInput(job),
       directory,
       reencode,
       progress,
@@ -534,9 +438,8 @@ export class ArticleCache {
     );
   }
 
-  private async preparedInput(
+  private async verifiedInput(
     job: ArticleJob,
-    metrics?: PreparedCacheMetrics,
   ): Promise<{
     text: string;
     folder: string;
@@ -549,7 +452,7 @@ export class ArticleCache {
     verify: () => Promise<void>;
     isCurrent: () => boolean;
   }> {
-    const generation = this.preparedGeneration;
+    const generation = this.verificationGeneration;
     const renderVoice = this.voice();
     const opts = await this.options(job, renderVoice);
     const chunks = buildTrack(opts, job.chunkType).chunks;
@@ -562,7 +465,7 @@ export class ArticleCache {
     const folder = this.vault.folder;
     const provider = this.system.settings.modelProvider;
     const valid = (): boolean =>
-      this.preparedGeneration === generation &&
+      this.verificationGeneration === generation &&
       !this.deletingAudio &&
       !this.stopped &&
       this.system.settings.modelProvider === provider &&
@@ -592,7 +495,6 @@ export class ArticleCache {
           voiceOptions,
           "mp3",
           false,
-          metrics,
         );
       },
       decode: (data) => this.system.audioSink.decodeAudioData(data),
@@ -603,17 +505,6 @@ export class ArticleCache {
           throw new Error("Article cache identity changed.");
       },
     };
-  }
-
-  async exportPreparedWav(
-    job: ArticleJob,
-    directory: string,
-    progress: (done: number, total: number) => void,
-  ): Promise<string> {
-    const prepared = await this.prepareCachedWav(job, progress);
-    const folder = cacheFolder(directory);
-    const target = `${folder}/Prepared-test-${crypto.randomUUID()}.wav`;
-    return writeAudioExport(this.vault.adapter, target, prepared.wav);
   }
 
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
@@ -758,7 +649,7 @@ export class ArticleCache {
   }
 
   async estimate(job: ArticleJob): Promise<CacheEstimate> {
-    const input = await this.preparedInput(job);
+    const input = await this.verifiedInput(job);
     const chunks = input.chunks;
     const options = input.voiceOptions;
     let indexChanged = false;
@@ -1097,7 +988,7 @@ export class ArticleCache {
   }
 
   async clearPreparedCopies(): Promise<void> {
-    this.preparedGeneration++;
+    this.verificationGeneration++;
     await this.vault.clearPrepared();
   }
 
@@ -1108,7 +999,7 @@ export class ArticleCache {
       );
     this.deletingAudio = true;
     this.offlineJobs.clear();
-    this.preparedGeneration++;
+    this.verificationGeneration++;
     try {
       const keys = new Set(job.chunks.map((chunk) => chunk.key));
       const affected = new Set(
