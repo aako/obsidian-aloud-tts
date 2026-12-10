@@ -3,7 +3,10 @@ import { hashAudioInputs, memoryStorage } from "../player/AudioCache";
 import { DEFAULT_SETTINGS } from "../player/TTSPluginSettings";
 import { speechifyTextToSpeech } from "./speechify";
 import {
+  normalizeEnglishIpa,
   parseSpeechifyPronunciations,
+  speechifyNativePronunciations,
+  speechifyRequestPlan,
   speechifySpokenText,
 } from "./speechifyPronunciation";
 
@@ -53,5 +56,103 @@ describe("Speechify pronunciation substitutions", () => {
     );
     await storage.saveAudio("The name.", corrected, audio);
     expect(await storage.getAudio("The name.", original, "mp3")).toBe(audio);
+  });
+});
+
+describe("Native Speechify pronunciation rules", () => {
+  it("normalizes compact and separated English IPA", () => {
+    expect(normalizeEnglishIpa("/əˈlaʊd/")).toBe("ə l ˈaʊ d");
+    expect(normalizeEnglishIpa("w ˈɪ n")).toBe("w ˈɪ n");
+    expect(normalizeEnglishIpa("/d͡ʒɪg/")).toBe("dʒ ɪ ɡ");
+    expect(() => normalizeEnglishIpa("")).toThrow();
+    expect(() => normalizeEnglishIpa("w ˈ")).toThrow();
+    expect(() => normalizeEnglishIpa("ʈ")).toThrow();
+  });
+
+  it("keeps legacy spelling and native phonetic rules separate", () => {
+    const rules = "SQL = sequel\nname = ipa: /wɪn/\nABC = alias: letters";
+    const input = speechifySpokenText("Name and SQL.", rules);
+    expect(input).toBe("Name and sequel.");
+    expect(speechifyNativePronunciations(input, rules)).toEqual([
+      { text: "name", ipa: "w ɪ n" },
+    ]);
+    expect(speechifyNativePronunciations("ABC", rules)).toEqual([
+      { text: "ABC", alias: "letters" },
+    ]);
+    expect(speechifyNativePronunciations("Unrelated.", rules)).toEqual([]);
+  });
+
+  it("keeps unchanged and previously spelled audio identities intact", () => {
+    const previous = speechifyTextToSpeech.convertToOptions({
+      ...DEFAULT_SETTINGS,
+      speechifyModel: "simba-3.5",
+      speechifyPronunciations: "SQL = sequel",
+    });
+    const corrected = {
+      ...previous,
+      speechifyPronunciations: "SQL = sequel\nname = ipa: /wɪn/",
+    };
+    for (const text of ["SQL report.", "Other sentence."]) {
+      expect(hashAudioInputs(text, corrected, "mp3")).toBe(
+        hashAudioInputs(text, previous, "mp3"),
+      );
+    }
+    expect(hashAudioInputs("The name.", corrected, "mp3")).not.toBe(
+      hashAudioInputs("The name.", previous, "mp3"),
+    );
+    expect(
+      hashAudioInputs(
+        "The name.",
+        {
+          ...corrected,
+          speechifyPronunciations: "name = ipa: w ɪ n\nSQL = sequel",
+        },
+        "mp3",
+      ),
+    ).toBe(hashAudioInputs("The name.", corrected, "mp3"));
+  });
+});
+
+describe("Per-chunk Speechify model routing", () => {
+  const source = "name = ipa: /wɪn/\nSQL = alias: sequel";
+
+  it("promotes a matching word, including possessives, not a substring", () => {
+    expect(
+      speechifyRequestPlan("The Name's report.", "simba-3.2", source),
+    ).toEqual({
+      input: "The Name's report.",
+      model: "simba-3.5",
+      pronunciations: [{ text: "name", ipa: "w ɪ n" }],
+    });
+    expect(speechifyRequestPlan("The names.", "simba-3.2", source)).toEqual({
+      input: "The names.",
+      model: "simba-3.2",
+      pronunciations: [],
+    });
+    expect(speechifyRequestPlan("SQL.", "simba-3.2", source)).toEqual({
+      input: "sequel.",
+      model: "simba-3.2",
+      pronunciations: [],
+    });
+  });
+
+  it("retains old 3.2 chunks and keys promoted chunks by the actual model", () => {
+    const base = speechifyTextToSpeech.convertToOptions({
+      ...DEFAULT_SETTINGS,
+      speechifyModel: "simba-3.2",
+    });
+    const hybrid = { ...base, speechifyPronunciations: source };
+    expect(hashAudioInputs("The names.", hybrid, "mp3")).toBe(
+      hashAudioInputs("The names.", base, "mp3"),
+    );
+    expect(hashAudioInputs("SQL.", hybrid, "mp3")).toBe(
+      hashAudioInputs("sequel.", base, "mp3"),
+    );
+    expect(hashAudioInputs("The name.", hybrid, "mp3")).not.toBe(
+      hashAudioInputs("The name.", base, "mp3"),
+    );
+    expect(hashAudioInputs("The name.", hybrid, "mp3")).toBe(
+      hashAudioInputs("The name.", { ...hybrid, model: "simba-3.5" }, "mp3"),
+    );
   });
 });

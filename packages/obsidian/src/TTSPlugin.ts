@@ -85,7 +85,7 @@ export default class TTSPlugin extends Plugin {
     const modal = new Modal(this.app);
     modal.titleEl.setText("Speechify Pronunciation Dictionary");
     modal.contentEl.createEl("p", {
-      text: "Enter one word or phrase = spoken text per line. Matches ignore case. Your note is not changed.",
+      text: "One rule per line: word = spoken text, word = ipa: /phonetic transcription/, or word = alias: spoken text. Keep Simba 3.2 selected: only chunks with matching IPA rules use Simba 3.5. Aliases use spelling substitutions on 3.2. Matches ignore case. Your note is unchanged.",
     });
     const input = modal.contentEl.createEl("textarea");
     input.value = original;

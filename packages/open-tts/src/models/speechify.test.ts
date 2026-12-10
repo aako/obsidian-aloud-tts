@@ -34,6 +34,48 @@ beforeEach(() => {
 });
 
 describe("Speechify streaming", () => {
+  it("sends native pronunciation instructions without altering the source or billing count", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => "audio/mpeg" },
+      json: async () => ({ audio_format: "mp3", audio_data: "//uQAQ==" }),
+    } as unknown as Response);
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyPronunciations:
+        "name = ipa: /wɪn/\nother = alias: long replacement",
+    });
+    await speechifySynthesize("The name.", queued, settings);
+    const config = fetchSpy.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(config.body))).toMatchObject({
+      input: "The name.",
+      model: "simba-3.5",
+      pronunciations: [{ text: "name", ipa: "w ɪ n" }],
+    });
+    expect(speechifyRequestGate.used).toBe("The name.".length);
+  });
+
+  it("keeps non-IPA chunks on Simba 3.2, including aliases", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => "audio/mpeg" },
+      json: async () => ({ audio_format: "mp3", audio_data: "//uQAQ==" }),
+    } as unknown as Response);
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyPronunciations: "name = ipa: w ɪ n\nSQL = alias: sequel",
+    });
+    await speechifySynthesize("The names and SQL.", queued, settings);
+    const config = fetchSpy.mock.calls[0][1] as RequestInit;
+    const body = JSON.parse(String(config.body));
+    expect(body).toMatchObject({
+      input: "The names and sequel.",
+      model: "simba-3.2",
+    });
+    expect(body).not.toHaveProperty("pronunciations");
+    expect(speechifyRequestGate.used).toBe("The names and sequel.".length);
+  });
+
   it("sends the queued pronunciation substitution and counts its actual characters", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
