@@ -1,6 +1,9 @@
 import { hashString } from "../util/Minhash";
 import { AudioData, MediaFormat, TTSModelOptions } from "../models/tts-model";
-import { speechifySpokenText } from "../models/speechifyPronunciation";
+import {
+  speechifyNativePronunciations,
+  speechifySpokenText,
+} from "../models/speechifyPronunciation";
 import { voiceHash } from "./TTSPluginSettings";
 
 export interface AudioCache {
@@ -37,9 +40,14 @@ export function hashAudioInputs(
   format: MediaFormat,
 ): string {
   const spoken = speechifySpokenText(text, settings.speechifyPronunciations);
-  return hashString(`${voiceHash(settings)}|${format}|${spoken}`, 64).toString(
-    16,
+  const native = speechifyNativePronunciations(
+    spoken,
+    settings.speechifyPronunciations,
   );
+  const identity = native.length
+    ? `speechify-native-v1|${JSON.stringify([voiceHash(settings), format, spoken, native])}`
+    : `${voiceHash(settings)}|${format}|${spoken}`;
+  return hashString(identity, 64).toString(16);
 }
 
 export function memoryStorage(): AudioCache {
