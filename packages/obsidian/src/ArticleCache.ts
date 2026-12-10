@@ -1,5 +1,23 @@
 import * as mobx from "mobx";
 import { relocatedVaultPath } from "./util/VaultPathRelocation";
+import {
+  type ArticleJob,
+  type ArticlePlaylistTimeline,
+  voiceFamily,
+  sameChunkKeys,
+  playlistTimeline,
+  validDuration,
+  codedDuration,
+  validJob,
+  nextPreparationIndex,
+} from "./ArticleManifest";
+
+export type { ArticleJob, ArticlePlaylistTimeline } from "./ArticleManifest";
+export {
+  nextPreparationIndex,
+  playlistSentenceAtTime,
+  playlistTimeline,
+} from "./ArticleManifest";
 import { zippedMP3Chunks } from "./CachedAudioZip";
 import {
   articleExportName,
@@ -19,7 +37,6 @@ import {
   type ActiveAudioText,
   DecodedAudioData,
   type TTSModelOptions,
-  parseConcatMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -39,97 +56,6 @@ import {
   cacheFolder,
   writeSnapshot,
 } from "./PersistentVaultCache";
-
-export interface ArticleJob {
-  id: string;
-  path: string;
-  start: number;
-  end: number;
-  fingerprint: string;
-  voice: string;
-  chunkType: "sentence" | "paragraph";
-  chunks: {
-    key: string;
-    size: number;
-    start?: number;
-    end?: number;
-    duration?: number;
-    state: "missing" | "cached" | "failed";
-  }[];
-  state: "paused" | "running" | "waiting" | "cancelled" | "complete" | "failed";
-  message: string;
-  generation: number;
-}
-
-/** The historical job voice may include a whole-dictionary fingerprint.
- * It identifies a saved revision, not a reason to reject identical audio.
- */
-function voiceFamily(voice: string): string {
-  return voice.replace(/^(speechify:[^:]+):pronunciation:[a-f0-9]+$/, "$1");
-}
-
-function sameChunkKeys(job: ArticleJob, keys: readonly string[]): boolean {
-  return (
-    job.chunks.length === keys.length &&
-    keys.every((key, index) => key === job.chunks[index].key)
-  );
-}
-
-/** Cumulative starts for the contiguous, timed prefix of an article. */
-export interface ArticlePlaylistTimeline {
-  starts: readonly number[];
-  duration: number;
-  complete: boolean;
-  verifiedOffline: boolean;
-}
-
-export function playlistTimeline(
-  chunks: ArticleJob["chunks"],
-  verifiedOffline: boolean,
-): ArticlePlaylistTimeline {
-  const starts: number[] = [];
-  let duration = 0;
-  for (const chunk of chunks) {
-    if (chunk.state !== "cached" || !validDuration(chunk.duration)) break;
-    starts.push(duration);
-    duration += chunk.duration;
-  }
-  return {
-    starts,
-    duration,
-    complete: starts.length === chunks.length,
-    verifiedOffline,
-  };
-}
-
-export function playlistSentenceAtTime(
-  timeline: ArticlePlaylistTimeline,
-  seconds: number,
-): number | undefined {
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds > timeline.duration)
-    return undefined;
-  for (let index = timeline.starts.length - 1; index >= 0; index--)
-    if (timeline.starts[index] <= seconds) return index;
-  return undefined;
-}
-
-function validDuration(duration: number | undefined): duration is number {
-  return (
-    typeof duration === "number" && Number.isFinite(duration) && duration > 0
-  );
-}
-
-/** Timing for independently decodable CBR chunks without a gapless tag.
- * Tagged and other inputs learn their actual native duration during playback. */
-function codedDuration(audio: AudioData): number | undefined {
-  if (audio.format !== "mp3") return undefined;
-  try {
-    const mp3 = parseConcatMp3(audio.data);
-    return mp3.hasTimingTag ? undefined : mp3.samples / mp3.format.sampleRate;
-  } catch {
-    return undefined;
-  }
-}
 
 interface PreparationStatus {
   recorded: number;
@@ -153,50 +79,6 @@ export interface CacheEstimate {
   approximateBytes: number;
   remaining: number;
   exceedsBudget: boolean;
-}
-
-function validJob(value: unknown): value is ArticleJob {
-  if (!value || typeof value !== "object") return false;
-  const job = value as ArticleJob;
-  return (
-    typeof job.id === "string" &&
-    /^[a-f0-9]+$/.test(job.id) &&
-    typeof job.path === "string" &&
-    typeof job.fingerprint === "string" &&
-    typeof job.voice === "string" &&
-    Number.isSafeInteger(job.start) &&
-    job.start >= 0 &&
-    Number.isSafeInteger(job.end) &&
-    job.end >= job.start &&
-    ["sentence", "paragraph"].includes(job.chunkType) &&
-    Array.isArray(job.chunks) &&
-    job.chunks.every(
-      (chunk) =>
-        chunk &&
-        /^[a-f0-9]+$/.test(chunk.key) &&
-        Number.isFinite(chunk.size) &&
-        chunk.size >= 0 &&
-        ["missing", "cached", "failed"].includes(chunk.state),
-    ) &&
-    Number.isSafeInteger(job.generation) &&
-    job.generation >= 0
-  );
-}
-
-/** Prefer unprocessed chunks at/after the live position, then older gaps. */
-export function nextPreparationIndex(
-  count: number,
-  processed: ReadonlySet<number>,
-  position: number,
-): number | undefined {
-  let start = 0;
-  if (Number.isSafeInteger(position) && position >= 0)
-    start = Math.min(position, count);
-  for (let index = start; index < count; index++)
-    if (!processed.has(index)) return index;
-  for (let index = 0; index < start; index++)
-    if (!processed.has(index)) return index;
-  return undefined;
 }
 
 export class ArticleCache {
