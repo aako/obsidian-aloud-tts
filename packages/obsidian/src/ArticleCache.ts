@@ -711,11 +711,8 @@ export class ArticleCache {
         this.system.ttsModel.convertToOptions(this.system.settings),
         voiceOptions,
       );
-    if (
-      !valid() ||
-      this.voice() !== renderVoice ||
-      !sameChunkKeys(job, keys)
-    )
+    const sameVoice = this.voice() === renderVoice;
+    if (!valid() || !sameVoice || !sameChunkKeys(job, keys))
       throw new Error(
         "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
       );
@@ -740,7 +737,8 @@ export class ArticleCache {
       decode: (data) => this.system.audioSink.decodeAudioData(data),
       verify: async () => {
         const current = await this.options(job, renderVoice);
-        if (!valid() || current.text !== opts.text || !sameChunkKeys(job, keys))
+        const sameText = current.text === opts.text;
+        if (!valid() || !sameText || !sameChunkKeys(job, keys))
           throw new Error("Article cache identity changed.");
       },
     };
