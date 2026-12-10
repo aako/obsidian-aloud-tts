@@ -394,20 +394,21 @@ export class PersistentVaultCache implements AudioCache {
   }
 
   async removeChunks(keys: string[]): Promise<void> {
-    if (!(await this.adapter.exists(this.folder))) return;
-    const files = (await this.adapter.list(this.folder)).files;
-    for (const key of keys) {
+    const selected = new Set(keys);
+    for (const key of selected) {
       if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
-      for (const path of files) {
-        const name = path.slice(this.folder.length + 1);
-        if (
-          path.startsWith(`${this.folder}/`) &&
-          (name === `${key}.a.json` ||
-            name === `${key}.b.json` ||
-            new RegExp(`^${key}-[a-f0-9]{64}\\.mp3$`).test(name))
-        )
-          await this.adapter.remove(path);
-      }
+    }
+    if (!selected.size) return;
+    const folder = this.folder;
+    if (!(await this.adapter.exists(folder))) return;
+    const files = (await this.adapter.list(folder)).files;
+    for (const path of files) {
+      if (!path.startsWith(`${folder}/`)) continue;
+      const name = path.slice(folder.length + 1);
+      const match = /^([a-f0-9]+)(?:\.[ab]\.json|-[a-f0-9]{64}\.mp3)$/.exec(
+        name,
+      );
+      if (match && selected.has(match[1])) await this.adapter.remove(path);
     }
   }
 }
