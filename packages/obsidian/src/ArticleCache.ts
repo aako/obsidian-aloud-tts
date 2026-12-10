@@ -921,11 +921,12 @@ export class ArticleCache {
             job.message =
               error instanceof Error ? error.message : "Chunk failed.";
           });
-          await this.save(job);
           break;
         }
-        await this.save(job);
         processed.add(index);
+        // Each original MP3 is already durable before this point. Batch only
+        // the reconstructible article index; pause/failure/completion save it.
+        if (processed.size % 10 === 0) await this.save(job);
       }
       if (
         automatic &&
