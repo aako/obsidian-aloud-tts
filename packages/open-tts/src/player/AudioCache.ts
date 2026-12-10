@@ -46,9 +46,12 @@ export function hashAudioInputs(
       ? settings
       : { ...settings, model: plan.model },
   );
-  const identity = plan.pronunciations.length
-    ? `speechify-native-v1|${JSON.stringify([voice, format, plan.input, plan.pronunciations])}`
-    : `${voice}|${format}|${plan.input}`;
+  let identity = `${voice}|${format}|${plan.input}`;
+  if (plan.language) {
+    identity = `speechify-language-v1|${JSON.stringify([voice, format, plan.input, plan.language, plan.pronunciations])}`;
+  } else if (plan.pronunciations.length) {
+    identity = `speechify-native-v1|${JSON.stringify([voice, format, plan.input, plan.pronunciations])}`;
+  }
   return hashString(identity, 64).toString(16);
 }
 
