@@ -98,6 +98,39 @@ describe("existing persistent audio verification", () => {
     expect(f.write).not.toHaveBeenCalled();
   });
 
+  it("joins concurrent saves of the same identity", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    await Promise.all([
+      f.cache.saveAudio(f.text, f.settings, audio),
+      f.cache.saveAudio(f.text, f.settings, audio),
+    ]);
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    expect(f.write).not.toHaveBeenCalled();
+    // A later independent call still verifies the disk, not a memoized hit.
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.readBinary).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates a shared failure and permits later explicit verification", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    f.readBinary.mockRejectedValueOnce(new Error("Unavailable"));
+    const results = await Promise.allSettled([
+      f.cache.saveAudio(f.text, f.settings, audio),
+      f.cache.saveAudio(f.text, f.settings, audio),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.readBinary).toHaveBeenCalledTimes(2);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
   it("rejects corrupt audio without overwriting", async () => {
     const f = await fixture();
     const audio = { data: f.data, format: "mp3" as const };
