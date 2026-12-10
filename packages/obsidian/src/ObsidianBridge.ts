@@ -35,6 +35,10 @@ import {
   type ArticlePlaylistTimeline,
 } from "./ArticleManifest";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
+import {
+  PlaybackDashboard,
+  type PlaybackDashboardSnapshot,
+} from "./components/PlaybackDashboard";
 import { selectCurrentArticleCacheJob } from "./components/ArticleCacheSelection";
 import { scrollToSpokenRange } from "./ReadingViewHighlight";
 import {
@@ -89,6 +93,9 @@ export interface ObsidianBridge
   jumpToPlayingLine(): boolean;
   retryCurrentSentence(): boolean;
   copyPlaybackDiagnostics(): Promise<boolean>;
+  readPlaybackDashboard?(): PlaybackDashboardSnapshot;
+  openPlaybackDashboard?(): void;
+  openPronunciationDictionary?(): void;
   cancelPendingReading?(): void;
   readonly isListeningViewOpen?: boolean;
   setListeningViewOpen?(open: boolean): void;
@@ -138,6 +145,7 @@ type PdfFileView = {
 
 /** observable class for obsidian related implementation to activate audio */
 export class ObsidianBridgeImpl implements ObsidianBridge {
+  private dashboard?: Modal;
   private readingActionPending = false;
   private readingRequest = 0;
   isListeningViewOpen = false;
@@ -181,6 +189,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     private articleCache?: ArticleCache,
     readonly version?: string,
     private readonly playbackSink?: AudioSink,
+    readonly openPronunciationDictionary?: () => void,
   ) {
     mobx.makeObservable(this, {
       active: mobx.observable.ref,
@@ -453,6 +462,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   destroy: () => void = () => {
+    this.dashboard?.close();
     this.cancelPendingReading();
     this.app.workspace?.off("active-leaf-change", this._setFocusedEditor);
     this.app.workspace?.off("layout-change", this._onLayoutChange);
@@ -730,12 +740,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     return true;
   }
 
-  async copyPlaybackDiagnostics(): Promise<boolean> {
-    const snapshot = this.playbackSink?.getPlaybackDiagnostics?.();
-    if (!snapshot) {
-      new Notice("Playback diagnostics are unavailable.");
-      return false;
-    }
+  readPlaybackDashboard(): PlaybackDashboardSnapshot {
+    const sink = this.playbackSink;
     const settings = this.settings.settings;
     const provider = settings.modelProvider;
     const gate =
@@ -754,18 +760,53 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           : provider === "azure"
             ? settings.azureMonthlyBudget
             : undefined;
+    return {
+      pluginVersion: this.version ?? "unknown",
+      actualEngine: "playlist",
+      reading: this.readingProgressLabel(),
+      rendering: this.preparationProgressLabel(),
+      native: sink
+        ? {
+            playing: sink.isPlaying,
+            stalled: sink.isPlaybackStalled ?? false,
+            time: sink.currentTime,
+            ahead: sink.bufferedAheadSeconds,
+          }
+        : undefined,
+      synthesis: { provider, budget, gate: gate?.getDiagnostics() },
+      playback: sink?.getPlaybackDiagnostics?.(),
+    };
+  }
+
+  openPlaybackDashboard(): void {
+    if (this.dashboard) return;
+    const modal = new Modal(this.app);
+    this.dashboard = modal;
+    modal.titleEl.setText("Aloud Activity");
+    const root = createRoot(modal.contentEl.createDiv());
+    modal.onClose = () => {
+      root.unmount();
+      this.dashboard = undefined;
+    };
+    root.render(React.createElement(PlaybackDashboard, { bridge: this }));
+    new Setting(modal.contentEl).addButton((button) =>
+      button
+        .setButtonText("Copy diagnostics")
+        .onClick(() => void this.copyPlaybackDiagnostics()),
+    );
+    new Setting(modal.contentEl).addButton((button) =>
+      button.setButtonText("Article Audio Cache").onClick(() => {
+        modal.close();
+        void this.openArticleCache("manage");
+      }),
+    );
+    modal.open();
+  }
+
+  async copyPlaybackDiagnostics(): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(
-        JSON.stringify(
-          {
-            pluginVersion: this.version ?? "unknown",
-            actualEngine: "playlist",
-            playback: snapshot,
-            synthesis: { provider, budget, gate: gate?.getDiagnostics() },
-          },
-          null,
-          2,
-        ),
+        JSON.stringify(this.readPlaybackDashboard(), null, 2),
       );
       new Notice(
         "Aloud playback diagnostics copied (no article text or API keys).",
