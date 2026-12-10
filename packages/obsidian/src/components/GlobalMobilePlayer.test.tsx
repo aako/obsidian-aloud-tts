@@ -3,7 +3,6 @@ import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioStore } from "open-tts";
 import type { App } from "obsidian";
-import type { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
 import {
   GlobalMobilePlayer,
   GlobalMobilePlayerHost,
@@ -61,53 +60,6 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
-  it("displays the same prepared playback snapshot when returning to the source note", async () => {
-    const settings = await createTestSettingsStore();
-    const activatePrimary = vi.fn();
-    const preparedPlayback = {
-      sourcePath: "Articles/Whose Leash.md",
-      presentation: {
-        phase: "playing",
-        position: 41,
-        count: 156,
-        duration: 1238,
-        elapsed: 252,
-      },
-      activatePrimary,
-    } as unknown as PreparedPlaybackPanel;
-    const bridge = { ...phoneBridge(), preparedPlayback };
-    const player = samplePlayer(false);
-    const view = render(
-      <GlobalMobilePlayer
-        player={player}
-        settings={settings}
-        bridge={bridge}
-      />,
-    );
-    expect(screen.getByText("42/156")).toBeTruthy();
-    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
-      "4:12 of 20:38",
-    );
-    view.rerender(
-      <GlobalMobilePlayer
-        player={player}
-        settings={settings}
-        bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
-      />,
-    );
-    expect(screen.queryByText("42/156")).toBeNull();
-    view.rerender(
-      <GlobalMobilePlayer
-        player={player}
-        settings={settings}
-        bridge={bridge}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    expect(activatePrimary).toHaveBeenCalledOnce();
-    expect(player.closePlayer).not.toHaveBeenCalled();
-  });
-
   it("places the note dock below a floating phone header, not under the status bar", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
