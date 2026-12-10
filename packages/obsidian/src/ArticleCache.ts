@@ -585,7 +585,15 @@ export class ArticleCache {
   }
 
   private voice(): string {
-    return `${this.system.settings.modelProvider}:${voiceHash(this.system.ttsModel.convertToOptions(this.system.settings))}`;
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const base = `${this.system.settings.modelProvider}:${voiceHash(options)}`;
+    // Jobs are immutable snapshots of the synthesis configuration. Chunk keys
+    // still depend only on their effective spoken text, so unaffected chunks
+    // are reusable in a new estimate.
+    const rules = options.speechifyPronunciations;
+    return rules
+      ? `${base}:pronunciation:${hashAudioInputs(rules, { model: "pronunciation-v1" }, "mp3")}`
+      : base;
   }
 
   /**
@@ -685,7 +693,7 @@ export class ArticleCache {
         this.system.settings.modelProvider === "google_chirp"
           ? googleChirpCharacters(chunk.text)
           : this.system.settings.modelProvider === "speechify"
-            ? speechifyCharacters(chunk.text)
+            ? speechifyCharacters(chunk.text, options)
             : azureCharacters(chunk.text);
       characters += count;
       const audio = await this.system.storage.getAudio(
@@ -839,7 +847,7 @@ export class ArticleCache {
             const count = google
               ? googleChirpCharacters(chunk.text)
               : speechify
-                ? speechifyCharacters(chunk.text)
+                ? speechifyCharacters(chunk.text, options)
                 : azureCharacters(chunk.text);
             const currentBudget = speechify
               ? this.system.settings.speechifyMonthlyBudget
