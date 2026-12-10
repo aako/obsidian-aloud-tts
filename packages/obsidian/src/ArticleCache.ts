@@ -339,17 +339,6 @@ export class ArticleCache {
             this.matchesReading(candidate, active),
           );
           if (!job) return undefined;
-          const options = this.system.ttsModel.convertToOptions(
-            this.system.settings,
-          );
-          if (
-            active.audio.chunks.some(
-              (chunk, index) =>
-                hashAudioInputs(chunk.text, options, "mp3") !==
-                job.chunks[index].key,
-            )
-          )
-            return undefined;
           return playlistTimeline(job.chunks, this.offlineJobs.has(job));
         },
         { keepAlive: false },
@@ -404,7 +393,6 @@ export class ArticleCache {
     audio: { id: string; chunks: { text: string }[] },
   ): boolean {
     const voice = this.voice();
-    if (job.voice === voice) return true;
     if (voiceFamily(job.voice) !== voiceFamily(voice)) return false;
     const previous = this.liveKeys;
     if (
