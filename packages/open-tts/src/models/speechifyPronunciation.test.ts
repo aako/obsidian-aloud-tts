@@ -156,3 +156,72 @@ describe("Per-chunk Speechify model routing", () => {
     );
   });
 });
+
+describe("Explicit Speechify language overrides", () => {
+  const text = "Lacan discusses jouissance in this passage.";
+  const rules = "Lacan = lang: fr-FR\njouissance = lang: fr-fr";
+
+  it("routes the matching chunk exactly like multilingual audition 06", () => {
+    expect(speechifyRequestPlan(text, "simba-3.2", rules)).toEqual({
+      input: text,
+      model: "simba-3.5",
+      pronunciations: [],
+      language: "fr-FR",
+    });
+    expect(
+      speechifyRequestPlan("Lacanian theory.", "simba-3.2", rules),
+    ).toEqual({
+      input: "Lacanian theory.",
+      model: "simba-3.2",
+      pronunciations: [],
+    });
+  });
+
+  it("preserves ordinary chunk identities and separates language variants", () => {
+    const base = speechifyTextToSpeech.convertToOptions({
+      ...DEFAULT_SETTINGS,
+      speechifyModel: "simba-3.2",
+    });
+    const french = { ...base, speechifyPronunciations: rules };
+    const german = {
+      ...base,
+      speechifyPronunciations: "Lacan = lang: de-DE",
+    };
+    expect(hashAudioInputs("Another sentence.", french, "mp3")).toBe(
+      hashAudioInputs("Another sentence.", base, "mp3"),
+    );
+    expect(hashAudioInputs(text, french, "mp3")).not.toBe(
+      hashAudioInputs(text, base, "mp3"),
+    );
+    expect(hashAudioInputs(text, french, "mp3")).not.toBe(
+      hashAudioInputs(text, german, "mp3"),
+    );
+    expect(hashAudioInputs(text, french, "mp3")).toBe(
+      hashAudioInputs(
+        text,
+        { ...base, speechifyPronunciations: "Lacan = lang: fr-FR" },
+        "mp3",
+      ),
+    );
+  });
+
+  it("rejects invalid languages and incompatible per-chunk instructions", () => {
+    expect(() => parseSpeechifyPronunciations("word = lang: invalid")).toThrow(
+      "supported language code",
+    );
+    expect(() =>
+      speechifyRequestPlan(
+        text,
+        "simba-3.2",
+        "Lacan = lang: de-DE\njouissance = lang: fr-FR",
+      ),
+    ).toThrow("Conflicting language rules");
+    expect(() =>
+      speechifyRequestPlan(
+        text,
+        "simba-3.2",
+        "Lacan = ipa: /l ə k ˈɑː n/\njouissance = lang: fr-FR",
+      ),
+    ).toThrow("English IPA cannot be combined");
+  });
+});
