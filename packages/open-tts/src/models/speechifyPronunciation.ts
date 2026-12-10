@@ -54,10 +54,14 @@ export function parseSpeechifyPronunciations(
   return rules;
 }
 
-export function speechifySpokenText(text: string, source?: string): string {
+export function speechifySpokenText(
+  text: string,
+  source?: string,
+  substituteAliases = false,
+): string {
   if (!source?.trim()) return text;
   const rules = parseSpeechifyPronunciations(source).filter(
-    (rule) => !rule.kind,
+    (rule) => !rule.kind || (substituteAliases && rule.kind === "alias"),
   );
   if (!rules.length) return text;
   // Longest phrase first. Literal whole-word matching; no cascading replacements.
@@ -147,21 +151,27 @@ export type SpeechifyNativePronunciation =
   | { text: string; ipa: string }
   | { text: string; alias: string };
 
-/** Conservative matching: include any potential match, even if Speechify's
- * tokenizer subsequently excludes it. Never invalidate unrelated sentences. */
+/** Match complete words or phrases in normalized English input. */
 export function speechifyNativePronunciations(
   input: string,
   source?: string,
+  includeAliases = true,
 ): SpeechifyNativePronunciation[] {
   if (!source?.trim()) return [];
   const text = input.normalize("NFC");
   const matches = parseSpeechifyPronunciations(source)
     .filter((rule) => {
-      if (!rule.kind) return false;
+      if (!rule.kind || (!includeAliases && rule.kind === "alias"))
+        return false;
       const escaped = rule.word
         .normalize("NFC")
         .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-      return new RegExp(escaped, "iu").test(text);
+      return new RegExp(
+        "(^|[^\\p{L}\\p{M}\\p{N}_])" +
+          escaped +
+          "(?![\\p{L}\\p{M}\\p{N}_])",
+        "iu",
+      ).test(text);
     })
     .sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
   if (matches.length > 200)
@@ -169,4 +179,33 @@ export function speechifyNativePronunciations(
   return matches.map(({ word, spoken, kind }) =>
     kind === "ipa" ? { text: word, ipa: spoken } : { text: word, alias: spoken },
   );
+}
+
+/** One plan for synthesis, cache identity, billing estimates and recovery.
+ * Keep the configured English model for ordinary chunks. Promote only chunks
+ * with matching IPA instructions. On older models, aliases are ordinary text
+ * substitutions, never a reason to switch models.
+ */
+export function speechifyRequestPlan(
+  text: string,
+  model: string,
+  source?: string,
+): {
+  input: string;
+  model: string;
+  pronunciations: SpeechifyNativePronunciation[];
+} {
+  if (!source?.trim()) return { input: text, model, pronunciations: [] };
+  const nativeAliases = model === "simba-3.5";
+  const input = speechifySpokenText(text, source, !nativeAliases);
+  const pronunciations = speechifyNativePronunciations(
+    input,
+    source,
+    nativeAliases,
+  );
+  return {
+    input,
+    model: pronunciations.length ? "simba-3.5" : model,
+    pronunciations,
+  };
 }
