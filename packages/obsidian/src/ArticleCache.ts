@@ -438,19 +438,13 @@ export class ArticleCache {
     );
   }
 
-  private async verifiedInput(
-    job: ArticleJob,
-  ): Promise<{
-    text: string;
-    folder: string;
+  private async verifiedInput(job: ArticleJob): Promise<{
     voiceOptions: TTSModelOptions;
     chunks: ReturnType<typeof buildTrack>["chunks"];
-    keys: string[];
     count: number;
     read: (index: number) => Promise<AudioData | null>;
     decode: (data: ArrayBuffer) => Promise<DecodedAudioData>;
     verify: () => Promise<void>;
-    isCurrent: () => boolean;
   }> {
     const generation = this.verificationGeneration;
     const renderVoice = this.voice();
@@ -481,21 +475,13 @@ export class ArticleCache {
         "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
       );
     return {
-      text: opts.text,
-      folder,
       voiceOptions,
       chunks,
-      keys,
       count: chunks.length,
-      isCurrent: valid,
       read: (index) => {
         if (!valid()) throw new Error("Article cache identity changed.");
-        return this.vault.getAudio(
-          chunks[index].text,
-          voiceOptions,
-          "mp3",
-          false,
-        );
+        const chunk = chunks[index];
+        return this.vault.getAudio(chunk.text, voiceOptions, "mp3", false);
       },
       decode: (data) => this.system.audioSink.decodeAudioData(data),
       verify: async () => {
@@ -510,23 +496,10 @@ export class ArticleCache {
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
     if (job.state !== "complete")
       throw new Error("Finish caching all chunks before exporting.");
-    const options = await this.options(job);
-    const chunks = buildTrack(options, job.chunkType).chunks;
-    if (job.chunks.length !== chunks.length)
-      throw new Error("Article chunk structure has changed.");
-    const voiceOptions = this.system.ttsModel.convertToOptions(
-      this.system.settings,
-    );
+    const input = await this.verifiedInput(job);
     const parts: ArrayBuffer[] = [];
-    for (const [index, chunk] of chunks.entries()) {
-      if (
-        job.chunks[index].key !==
-        hashAudioInputs(chunk.text, voiceOptions, "mp3")
-      )
-        throw new Error(
-          "The cached voice or chunk identity changed. No export written.",
-        );
-      const cached = await this.vault.getAudio(chunk.text, voiceOptions, "mp3");
+    for (let index = 0; index < input.count; index++) {
+      const cached = await input.read(index);
       if (!cached)
         throw new Error(
           "One or more chunks are not fully available offline. No export written.",
@@ -535,6 +508,7 @@ export class ArticleCache {
     }
     // Preserve independently encoded MP3 files; do not concatenate MP3 bitstreams.
     const zipped = zippedMP3Chunks(parts);
+    await input.verify();
     const folder = cacheFolder(directory);
     const name = articleExportName(job.path);
     const target = `${folder}/${name}-${job.id}-cached-audio.zip`;
@@ -988,7 +962,6 @@ export class ArticleCache {
   }
 
   async clearPreparedCopies(): Promise<void> {
-    this.verificationGeneration++;
     await this.vault.clearPrepared();
   }
 
@@ -1013,14 +986,15 @@ export class ArticleCache {
       mobx.runInAction(() => {
         for (const item of this.jobs)
           for (const chunk of item.chunks)
-            if (job.chunks.some((target) => target.key === chunk.key)) {
+            if (keys.has(chunk.key)) {
               chunk.state = "missing";
               chunk.size = 0;
               chunk.duration = undefined;
               item.state = "paused";
             }
       });
-      for (const item of this.jobs) await this.save(item);
+      for (const item of this.jobs)
+        if (affected.has(item.id)) await this.save(item);
     } finally {
       this.deletingAudio = false;
     }
