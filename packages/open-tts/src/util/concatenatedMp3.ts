@@ -61,7 +61,7 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
       if (data[i] & 128) unsupported();
       size = size * 128 + data[i];
     }
-    offset = 10 + size + (data[3] === 4 && (data[5] & 16) ? 10 : 0);
+    offset = 10 + size + (data[3] === 4 && data[5] & 16 ? 10 : 0);
   }
   if (end >= 128 && marker(data, end - 128, "TAG")) end -= 128;
   if (offset >= end) unsupported();
@@ -95,7 +95,7 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
     const sampleRate = SAMPLE_RATES[rateIndex] / (version === 3 ? 1 : 2);
     const bitrate = (version === 3 ? MPEG1_RATES : MPEG2_RATES)[bitrateIndex];
     if (!sampleRate || !bitrate) unsupported();
-    const channels = (d >> 6) === 3 ? 1 : 2;
+    const channels = d >> 6 === 3 ? 1 : 2;
     const next: Format = {
       version,
       sampleRate,

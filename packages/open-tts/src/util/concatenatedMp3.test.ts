@@ -100,8 +100,9 @@ describe("compressed MP3 concatenation experiment", () => {
         1,
         async () => audio(new ArrayBuffer(4)),
         async () => {
-          const samples = Float32Array.from({ length: 24000 }, (_, i) =>
-            Math.sin((2 * Math.PI * frequency * i) / 24000) * 0.2,
+          const samples = Float32Array.from(
+            { length: 24000 },
+            (_, i) => Math.sin((2 * Math.PI * frequency * i) / 24000) * 0.2,
           );
           return {
             sampleRate: 24000,

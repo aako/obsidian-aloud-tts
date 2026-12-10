@@ -20,7 +20,10 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
-    private onPrepared?: (job: ArticleJob, format: "wav" | "mp3" | "concat") => void,
+    private onPrepared?: (
+      job: ArticleJob,
+      format: "wav" | "mp3" | "concat",
+    ) => void,
   ) {
     super(app);
   }
