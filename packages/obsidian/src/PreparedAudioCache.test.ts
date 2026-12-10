@@ -127,6 +127,30 @@ describe("prepared audio derivatives", () => {
     expect(new Set([key, ...alternatives]).size).toBe(7);
   });
 
+  it("preserves the prepared key across irrelevant dictionary edits", async () => {
+    const options = { model: "simba-3.2", voice: "reader" };
+    const rules = { ...options, speechifyPronunciations: "Lacan = lah kahn" };
+    const args = [
+      "abc",
+      "The article.",
+      0,
+      12,
+      "speechify:voice",
+      "sentence",
+    ] as const;
+    const original = await preparedAudioKey(...args, options, ["1", "2"]);
+    expect(await preparedAudioKey(...args, rules, ["1", "2"])).toBe(original);
+    expect(await preparedAudioKey(...args, rules, ["1", "3"])).not.toBe(
+      original,
+    );
+    expect(await preparedAudioKey(...args, rules, ["1", "2"], true)).not.toBe(
+      original,
+    );
+    expect(await preparedAudioKey(...args, options, ["1", "2"], true)).toBe(
+      original,
+    );
+  });
+
   it("round trips a committed copy with one binary read and preserves source ownership", async () => {
     const { adapter, metrics, readBinary, files } = fixture();
     const key = await keyFor();
