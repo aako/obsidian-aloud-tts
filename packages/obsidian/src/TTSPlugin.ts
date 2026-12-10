@@ -149,6 +149,9 @@ export default class TTSPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.addRibbonIcon("audio-lines", "Aloud Activity", () =>
+      this.bridge.openPlaybackDashboard?.(),
+    );
 
     // A cache key is independent of vault path, but reading checkpoints and
     // article job metadata aren't. Follow Obsidian's file AND folder renames.
@@ -710,6 +713,7 @@ export default class TTSPlugin extends Plugin {
       this.articleCache,
       this.manifest.version,
       audio,
+      () => this.openPronunciationDictionary(),
     );
     this.progress.start();
     this.articleCache?.startAutomaticCaching();
