@@ -1,4 +1,4 @@
-# MP3 frame-copy audition (not the production default)
+# Standalone MP3 Export
 
 Baseline: published ios.54. This experiment is deliberately separate from the
 persistent prepared-audio encoder and its existing cache identity.
@@ -20,25 +20,20 @@ Independent MP3 files can have encoder delay, decoder delay and end padding.
 One global gapless tag cannot describe all internal seams. Do not trim frames
 blindly: Layer III bit reservoirs may depend on earlier frames.
 
-## Implemented
+## Export From Verified Chunks
 
-The cache-only audition validates and copies a conservative CBR subset of
-MPEG-1/2 Layer III, checks consistent format and complete frame boundaries,
-rejects a first audio frame with an external reservoir dependency, strips
-recognized outer ID3 and initial Info/Xing metadata, and counts all retained
-coded samples in its sentence index. It does not decode, encode, remove
-internal padding or guarantee sample-accurate audible sentence boundaries.
-Frame structural checks are not a full bitstream decoder. Unsupported
-variants fail closed. Existing chunk integrity and identity checks remain
-in force, with cancellation checked during preparation.
+Choose **Export Standalone MP3** in Article Audio Cache. The exporter checks
+the saved source revision and synthesis identity, verifies each original
+chunk, and copies compatible MPEG-1/2 Layer III CBR frames. Recognized outer
+tags and initial Info/Xing metadata are omitted. Retained coded samples
+determine duration, including internal padding. Malformed or unavailable
+audio stops before a file is committed. For supported-but-incompatible
+inputs, the cache manager offers an explicit re-encoding action. ZIP export
+keeps the individual compressed chunks.
 
-Open Article Audio Cache in an isolated test vault, select and verify a
-fully cached article, then choose **Audition MP3 Frame Copy (Test Only)**.
-The existing finite native player checks reported duration against the
-frame-clock duration. Use an idle player and explicit Play. Copy diagnostics
-and audition seams and seeking. This path has no new provider requests and
-does not persist the derived resource or reuse the existing prepared key.
-Normal Stable and Experimental playback are unchanged.
+Ordinary playback loads the ordered original chunks into the existing native
+buffer. It leaves saved prepared copies available through the playback
+engine menu. Export uses a separate cache reader and does not switch playback.
 
 ## December 9 Evidence
 
@@ -49,28 +44,7 @@ control. Speechify used 128 kbps mono CBR in both articles. The representative
 output needed 56,429,952 bytes, so the test-only limit is now 56 MiB. The
 coded timeline includes any padding that the continuous decoder plays.
 
-The results support further testing of the fast path. The audition remains
-explicit and ephemeral pending real Speechify iPhone playback and untethered
-controls and energy checks.
-
-## Acceptance gates
-
-Before enabling this as a normal playback path, test real cached audio from
-each provider/format on the Mac and physical iPhone. Compare full-stream
-decoding, seam silence/clicks, first and last spoken samples, seek accuracy
-at sentence boundaries and late in long articles, native metadata duration,
-rate changes and lock-screen playback. Benchmark 484 chunks against current
-encoding; record preparation time, memory and sustained energy on device.
-Use offline fixtures or already verified chunks only. Reject unsupported
-formats and unacceptable seams; do not silently drop speech. If audible
-padding is acceptable to the user, explicitly record this policy rather
-than calling the result gapless. If it is not, investigate a container or
-playlist with per-segment trim metadata verified on WebKit.
-
-If accepted, integrate the method with a distinct derived-cache algorithm
-identity; preserve existing encoded copies and their timelines. A cache hit
-must remain cheap. Keep the verified single-encoder path available as a
-fallback; do not quietly launch expensive encoding after a failed audition.
-
-No release, automatic routing, or change to production cache is authorized
-by this experiment.
+The sample results above apply to export. The earlier finite-source
+audition was a test procedure. The user confirmed that ordinary playback
+stays on the playlist even after the entire article is cached. See
+[decision Q15](../DECISIONS.md#q15--playlist-first-playback--deviation).

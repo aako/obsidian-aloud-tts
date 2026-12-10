@@ -34,6 +34,10 @@ export class IncompatibleMp3Error extends Error {
   }
 }
 
+function malformed(): never {
+  throw new Error("Cached MP3 is malformed or truncated. Export stopped.");
+}
+
 function unsupported(): never {
   throw new IncompatibleMp3Error();
 }
@@ -64,18 +68,20 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
   const data = new Uint8Array(buffer);
   let offset = 0;
   let end = data.length;
-  if (!end || end > 1024 * 1024) unsupported();
+  if (!end) malformed();
+  if (end > 1024 * 1024) unsupported();
   if (marker(data, 0, "ID3")) {
-    if (end < 10 || ![3, 4].includes(data[3])) unsupported();
+    if (end < 10) malformed();
+    if (![3, 4].includes(data[3])) unsupported();
     let size = 0;
     for (let i = 6; i < 10; i++) {
-      if (data[i] & 128) unsupported();
+      if (data[i] & 128) malformed();
       size = size * 128 + data[i];
     }
     offset = 10 + size + (data[3] === 4 && data[5] & 16 ? 10 : 0);
   }
   if (end >= 128 && marker(data, end - 128, "TAG")) end -= 128;
-  if (offset >= end) unsupported();
+  if (offset >= end) malformed();
 
   let format: Format | undefined;
   let samples = 0;
@@ -84,28 +90,29 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
   let audioStart = offset;
   let hasTimingTag = false;
   while (offset < end) {
-    if (end - offset < 4) unsupported();
+    if (end - offset < 4) malformed();
     const a = data[offset];
     const b = data[offset + 1];
     const c = data[offset + 2];
     const d = data[offset + 3];
     const version = (b >> 3) & 3;
     const layer = (b >> 1) & 3;
-    // Limit the first experiment to MPEG-1/2, Layer III, no CRC.
     if (
       a !== 255 ||
       (b & 224) !== 224 ||
-      ![2, 3].includes(version) ||
-      layer !== 1 ||
-      !(b & 1) ||
+      version === 1 ||
+      layer === 0 ||
       (d & 3) === 2
     )
-      unsupported();
+      malformed();
+    // Frame copy supports MPEG-1/2, Layer III, without CRC.
+    if (![2, 3].includes(version) || layer !== 1 || !(b & 1)) unsupported();
     const rateIndex = (c >> 2) & 3;
     const bitrateIndex = c >> 4;
     const sampleRate = SAMPLE_RATES[rateIndex] / (version === 3 ? 1 : 2);
     const bitrate = (version === 3 ? MPEG1_RATES : MPEG2_RATES)[bitrateIndex];
-    if (!sampleRate || !bitrate) unsupported();
+    if (!sampleRate || bitrateIndex === 15) malformed();
+    if (!bitrate) unsupported();
     const channels = d >> 6 === 3 ? 1 : 2;
     const next: Format = {
       version,
@@ -119,7 +126,7 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
       ((c >> 1) & 1);
     const side =
       version === 3 ? (channels === 1 ? 17 : 32) : channels === 1 ? 9 : 17;
-    if (size < 4 + side || offset + size > end) unsupported();
+    if (size < 4 + side || offset + size > end) malformed();
     const reservoir =
       version === 3
         ? (data[offset + 4] << 1) | (data[offset + 5] >> 7)
@@ -136,13 +143,13 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
     if (offset + 40 <= frameEnd && marker(data, offset + 36, "VBRI"))
       unsupported();
     if (info) {
-      if (!first || reservoir !== 0) unsupported();
+      if (!first || reservoir !== 0) malformed();
       // Metadata frames can use a different bitrate than the actual audio.
       audioStart = frameEnd;
       hasTimingTag = true;
     } else {
       if (format && !same(format, next)) unsupported();
-      if (reservoir > payload) unsupported();
+      if (reservoir > payload) malformed();
       format ??= next;
       samples += next.samples;
       payload += size - 4 - side;

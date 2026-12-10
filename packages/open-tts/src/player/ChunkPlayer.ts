@@ -258,6 +258,8 @@ export class ChunkPlayer {
 
       if (transitionType === "position-changed") {
         const position = this.activeAudioText.position;
+        if (this.playlistSeek?.position !== position)
+          this.playlistSeek = undefined;
         if (start <= position && position <= end) {
           const targetChunk = this.activeAudioText.audio.chunks[position];
           const requested = this.playlistSeek;
@@ -361,6 +363,7 @@ export class ChunkPlayer {
           }
         }
       } else if (transitionType === "settings-changed") {
+        this.playlistSeek = undefined;
         // Discard the old provider/voice/pacing audio at the SAME sentence.
         // The next iteration cancels stale chunk loads and rebuilds the buffer
         // with fresh model options (including a distinct audio cache key).

@@ -156,12 +156,16 @@ describe("standalone MP3 export and saved prepared fallback", () => {
     const { manager, vault, call, adapter } = fixture();
     const job = await manager.prepare(article);
     const read = vi.spyOn(vault, "getAudio").mockResolvedValue({
-      data: new Uint8Array(23).buffer,
+      data: new Uint8Array([255, 242, 164, 192]).buffer,
       format: "mp3",
     });
     await expect(
       manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),
     ).rejects.toBeInstanceOf(IncompatibleMp3Error);
+    read.mockResolvedValue({ data: new ArrayBuffer(23), format: "mp3" });
+    await expect(
+      manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),
+    ).rejects.toThrow("malformed or truncated");
     read.mockResolvedValue(null);
     await expect(
       manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),

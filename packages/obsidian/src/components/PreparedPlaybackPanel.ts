@@ -86,11 +86,6 @@ export class PreparedPlaybackPanel {
     this.show({ phase: "starting", count: this.job.chunks.length });
     const status = this.add("p", "Checking cached audio…");
     status.setAttribute("role", "status");
-    const meter = this.add("progress");
-    meter.setAttribute("aria-label", "Preparing cached audio");
-    meter.hidden = true;
-    meter.max = 1;
-    meter.value = 0;
     const audio = document.createElement("audio");
     this.audio = audio;
     audio.style.width = "100%";
@@ -244,7 +239,6 @@ export class PreparedPlaybackPanel {
               "Prepared playback did not start in time. Returned to Stable.",
             );
           }, 15000);
-        meter.hidden = true;
         const rate = this.manager.system.settings.playbackSpeed;
         this.session.attach(rate, resolvePosition);
         if (integrated && !this.retired)
@@ -267,7 +261,6 @@ export class PreparedPlaybackPanel {
         this.session?.close();
         this.session = undefined;
         audio.hidden = true;
-        meter.hidden = true;
         status.textContent =
           error instanceof Error ? error.message : "Preparation failed.";
         this.show({
