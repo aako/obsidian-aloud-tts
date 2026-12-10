@@ -21,7 +21,6 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
-    private onPrepared?: (job: ArticleJob) => void,
   ) {
     super(app);
   }
@@ -35,14 +34,6 @@ export class ArticleCacheModal extends Modal {
         initial={this.selected}
         onListen={this.onListen}
         version={this.version}
-        onPrepared={
-          this.onPrepared
-            ? (job) => {
-                this.close();
-                this.onPrepared?.(job);
-              }
-            : undefined
-        }
       />,
     );
   }
@@ -58,14 +49,12 @@ export const ArticleCacheView = observer(
     initial,
     onListen,
     version,
-    onPrepared,
   }: {
     manager: ArticleCache;
     settings: TTSPluginSettingsStore;
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
-    onPrepared?: (job: ArticleJob) => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -299,15 +288,6 @@ export const ArticleCacheView = observer(
               {onListen && (
                 <button type="button" onClick={() => run(() => onListen(job))}>
                   Listen Now (play from start)
-                </button>
-              )}
-              {onPrepared && job.state === "complete" && (
-                <button
-                  type="button"
-                  disabled={exportingMp3 || isRendering}
-                  onClick={() => onPrepared(job)}
-                >
-                  Open Saved Prepared Player
                 </button>
               )}
               {(fullyVerified || job.state === "complete") && (
