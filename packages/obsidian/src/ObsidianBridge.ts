@@ -19,7 +19,6 @@ import {
   IncompatibleMp3Error,
   AudioTextOptions,
   azureRequestGate,
-  buildTrack,
   googleChirpRequestGate,
   speechifyRequestGate,
 } from "open-tts";
