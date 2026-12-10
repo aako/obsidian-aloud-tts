@@ -24,6 +24,7 @@ import {
   type PlaybackPresentation,
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
+import { PlaybackDashboard } from "./PlaybackDashboard";
 import { ListeningView, ListeningViewModal } from "./ListeningView";
 
 /** The active Markdown pane owns the controls. Playback does not depend on it. */
@@ -549,6 +550,36 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>
+            {settings.settings.modelProvider === "speechify" &&
+              bridge.openPronunciationDictionary && (
+                <Option
+                  onClick={() =>
+                    closeAndRun(() => bridge.openPronunciationDictionary?.())
+                  }
+                >
+                  Pronunciation dictionary
+                </Option>
+              )}
+            <Option onClick={() => closeAndRun(() => bridge.openSettings())}>
+              Aloud settings
+            </Option>
+            {!listening && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playClipboard())}
+              >
+                Play from clipboard (may use TTS)
+              </Option>
+            )}
+            {seekTime && playlistElapsed !== undefined && (
+              <>
+                <Option onClick={() => seekTime(playlistElapsed - 15)}>
+                  Back 15 seconds
+                </Option>
+                <Option onClick={() => seekTime(playlistElapsed + 15)}>
+                  Forward 15 seconds
+                </Option>
+              </>
+            )}
             {!listening && (
               <>
                 <Option
@@ -565,6 +596,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 >
                   Prepare selection
                 </Option>
+                {bridge.hasSavedReading() && (
+                  <Option
+                    onClick={() =>
+                      closeAndRun(() => void bridge.openArticleCache("saved"))
+                    }
+                  >
+                    Prepare saved reading
+                  </Option>
+                )}
                 <Option
                   onClick={() =>
                     closeAndRun(() => void bridge.openArticleCache("manage"))
@@ -579,9 +619,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       )}
       {disclosure.page === "diagnostics" && (
         <>
-          {bridge.version && (
-            <p className="tts-v3-detail">Aloud {bridge.version}</p>
-          )}
+          <PlaybackDashboard bridge={bridge} />
           {state.detail && (
             <p className="tts-v3-detail is-error">{state.detail}</p>
           )}
