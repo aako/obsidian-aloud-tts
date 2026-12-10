@@ -34,6 +34,22 @@ beforeEach(() => {
 });
 
 describe("Speechify streaming", () => {
+  it("sends the queued pronunciation substitution and counts its actual characters", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => "audio/mpeg" },
+      json: async () => ({ audio_format: "mp3", audio_data: "//uQAQ==" }),
+    } as unknown as Response);
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyPronunciations: "name = corrected",
+    });
+    await speechifySynthesize("The name.", queued, settings);
+    const config = fetchSpy.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(config.body)).input).toBe("The corrected.");
+    expect(speechifyRequestGate.used).toBe("The corrected.".length);
+  });
+
   it("routes both catalog and MP3 through an injected native transport, never browser fetch", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const calls: SpeechifyHttpRequest[] = [];
