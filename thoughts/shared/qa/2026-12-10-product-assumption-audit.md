@@ -1,5 +1,5 @@
 # Aloud product assumption audit — first pass
-Date: 2026-12-10. Status: elicitation, not approved architecture or implementation.
+Date: 2026-12-10. Status: first interview decisions recorded below; remaining product questions open. No implementation or release approval.
 
 Evidence: PR #24 (clock/stall safeguard, cause not proven), #43 (120-second runway / automatic article caching), architecture commit 9cd59e34da8d0b3adefc25bfb5b7a55a9670ff55 (logical playlist and progressive preparation, with experimental finite fallback), #49/#50 (prepared playback), #51 (persisted derived audio), #54 (playlist-first ordinary playback, export-only concatenation, explicit saved finite fallback). Exact earlier successful physical-phone gapless tests remain to be recovered. The #54 QA record explicitly describes its repeated-clip synthetic fixture; it cannot establish sentence identity/order by audible content. Distinct speech fixtures and actual audio capture are required.
 
@@ -18,3 +18,19 @@ Unresolved product assumptions for interview (not defaults):
 10. UI scope: compact persistent controls, listening view, library/queue, settings; avoid making internal architecture user-facing.
 
 Engineering policy proposal: require each change to name actual user requirement, measured technical constraint, alternatives, displaced mechanism, test proving audible behavior, and removal criterion for temporary code. Do not replace a proven mechanism until equivalent or stronger real-device evidence exists. Preserve baseline and original cache. Maintain decision record distinguishing user decisions, assumptions, experiments, measured constraints, approved permanent architecture. No paid synthesis, merge, release, or runtime edits in this audit.
+
+## User decisions — interview response, 2026-12-10
+
+These supersede the corresponding open questions above. Product direction is approved; implementation and release remain separately gated.
+
+- **Reliability versus resource cost:** favor elegant, efficient playback over workarounds that materially increase CPU/heat, generate redundant MP3s or cause avoidable iCloud uploads. Accept occasional lock-screen interruption attributable to host limits rather than impose those costs. No silent repeats/skips; resume conservatively.
+- **One playback engine:** user approves retiring Original/Experimental choice and legacy code after the replacement is proven. Interpret this as consolidating on playlist-first architecture, not selecting ios.57's finite-MP3 experimental implementation as the final design or deleting shared streaming primitives. Preserve rollback artifacts and existing audio. Identify actual dependencies before deletion. Distinct-sentence audible tests and physical acceptance before removing a working path.
+- **Automatic rendering:** optional setting to prepare entire article progressively on Play; enabled for this user. Default for new users and behavior on pause/navigation remain unconfirmed. Existing consent/budget safeguards remain.
+- **Retention:** configurable automatic expiry acceptable; duration, default, and access-time versus creation-time policy not decided. A dedicated cache manager lists articles and their storage usage, supports article deletion, all-cache deletion, MP3 export for selected article or all articles, and export-then-delete. Shared chunks must not be silently removed from other articles; report actual reclaimable bytes, confirm destructive operations, and delete only after requested export is verified. No new synthesis implicitly authorized by export. Preserve source notes, bookmarks and settings.
+- **Source edits:** same approval transaction as pronunciation changes: show affected chunks and cost before updating, allow queue/defer, reuse unchanged content.
+- **Voice changes:** configurable behavior and confirmation dialog. Exact retention policy for prior voices, per-article/global selection, and setting modes still open; don't infer default or delete originals on change.
+- **Provider support:** keep broad provider compatibility. Isolate provider-specific implementation behind common render-plan/cache interface rather than removing providers.
+- **Synchronization:** keep current iCloud-backed vault workflow; avoid redundant writes and derived uploads. Do not introduce another sync system or require manual download management as a product assumption. Existing device-local availability vs persistent verification distinctions remain; iCloud does not imply immediate local hydration.
+- **Product identity:** Obsidian integration and durable interoperable data are valued. Native iOS app remains a possible future direction, not an approved rewrite. Explore whether a native companion could use the same vault data and audio references without duplicating the library. Keep core data formats/logic separate from Obsidian UI and playback host where practical, without premature cross-platform abstraction. Resolve product boundaries before committing native development.
+
+No runtime changes, paid requests, merge, release or delegation. Remaining decisions to elicit: pause/navigation rendering; cache expiry defaults and policy; voice-change behavior; product boundary/native feasibility; timeline presentation. Earlier successful real-device gapless tests are still not recovered.
