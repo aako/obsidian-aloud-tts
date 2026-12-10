@@ -82,7 +82,9 @@ describe("existing persistent audio verification", () => {
     const write = vi.spyOn(storage, "write");
     const readBinary = vi.fn(async () => data.slice(0));
     storage.readBinary = readBinary;
-    const cache = new PersistentVaultCache(storage, () => "cache", () => 500);
+    const folder = () => "cache";
+    const limit = () => 500;
+    const cache = new PersistentVaultCache(storage, folder, limit);
     return { cache, text, settings, data, read, write, readBinary, file };
   }
 
@@ -104,5 +106,65 @@ describe("existing persistent audio verification", () => {
     await expect(saved).rejects.toThrow("missing, corrupt");
     expect(f.read).toHaveBeenCalledTimes(2);
     expect(f.write).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulk persistent cache removal", () => {
+  function fixture() {
+    const folder = "cache";
+    const digest = "a".repeat(64);
+    const first = `${folder}/123-${digest}.mp3`;
+    const second = `${folder}/456-${digest}.mp3`;
+    const files = [
+      first,
+      second,
+      "cache/123.a.json",
+      "cache/123.b.json",
+      "cache/456.a.json",
+      "cache/456.b.json",
+      "cache/article-123.a.json",
+      `${first}.temporary.tmp`,
+      `elsewhere/123-${digest}.mp3`,
+    ];
+    const list = vi.fn(async () => ({ files, folders: [] }));
+    const remove = vi.fn(async (_path: string) => undefined);
+    const storage = {
+      exists: async () => true,
+      list,
+      remove,
+    } as unknown as DataAdapter;
+    const getFolder = () => folder;
+    const limit = () => 500;
+    const cache = new PersistentVaultCache(storage, getFolder, limit);
+    return { cache, first, second, list, remove };
+  }
+
+  it("removes only selected chunk files in one listing", async () => {
+    const f = fixture();
+    await f.cache.removeChunks(["123", "456", "123"]);
+    expect(f.list).toHaveBeenCalledTimes(1);
+    expect(f.remove.mock.calls.map(([path]) => path)).toEqual([
+      f.first,
+      f.second,
+      "cache/123.a.json",
+      "cache/123.b.json",
+      "cache/456.a.json",
+      "cache/456.b.json",
+    ]);
+  });
+
+  it("validates all keys before any removal", async () => {
+    const f = fixture();
+    const result = f.cache.removeChunks(["123", "../outside"]);
+    await expect(result).rejects.toThrow("Invalid cache reference.");
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
+  });
+
+  it("does not list files when no keys are selected", async () => {
+    const f = fixture();
+    await f.cache.removeChunks([]);
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
   });
 });
