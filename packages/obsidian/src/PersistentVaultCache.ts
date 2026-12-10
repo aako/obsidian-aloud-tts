@@ -10,12 +10,7 @@ import {
 import {
   audioDigest as digest,
   preparedFileBelongsTo,
-  readPreparedAudio,
-  writePreparedAudio,
-  type PreparedCacheMetrics,
-  type PreparedChunkReadMetrics,
 } from "./PreparedAudioCache";
-import type { PreparedMp3 } from "open-tts";
 
 export function cacheFolder(value: string): string {
   const folder = value.trim().replace(/\/$/, "");
@@ -233,21 +228,18 @@ export class PersistentVaultCache implements AudioCache {
     settings: TTSModelOptions,
     format: MediaFormat,
     recoverOrphans = true,
-    metrics?: PreparedChunkReadMetrics,
   ): Promise<AudioData | null> {
     if (format !== "mp3") return null;
     const key = hashAudioInputs(text, settings, format);
     const folder = this.folder;
-    const at = metrics ? performance.now() : 0;
     const saved = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
       validReference,
     );
-    if (metrics) metrics.chunkLookupMs += performance.now() - at;
     if (!saved)
       return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
-    return this.readVerifiedAudio(folder, key, saved.value, format, metrics);
+    return this.readVerifiedAudio(folder, key, saved.value, format);
   }
 
   /** Verify the exact reference already resolved by the caller. */
@@ -256,20 +248,12 @@ export class PersistentVaultCache implements AudioCache {
     key: string,
     reference: ChunkReference,
     format: MediaFormat,
-    metrics?: PreparedChunkReadMetrics,
   ): Promise<AudioData> {
     try {
-      let at = metrics ? performance.now() : 0;
       const data = await this.adapter.readBinary(`${folder}/${reference.file}`);
-      if (metrics) {
-        metrics.chunkReads++;
-        metrics.chunkReadMs += performance.now() - at;
-        at = performance.now();
-      }
       const valid =
         data.byteLength === reference.size &&
         (await digest(data)) === reference.digest;
-      if (metrics) metrics.chunkVerifyMs += performance.now() - at;
       if (!valid) throw new Error("checksum mismatch");
       return { data, format, verifiedCacheKey: key };
     } catch {
@@ -294,35 +278,6 @@ export class PersistentVaultCache implements AudioCache {
       () => undefined,
     );
     return task;
-  }
-
-  getPrepared(
-    folder: string,
-    key: string,
-    count: number,
-    metrics: PreparedCacheMetrics,
-  ): Promise<PreparedMp3 | null> {
-    return readPreparedAudio(this.adapter, folder, key, count, metrics);
-  }
-
-  savePrepared(
-    folder: string,
-    key: string,
-    prepared: PreparedMp3,
-    isCurrent: () => boolean,
-  ): Promise<boolean> {
-    return this.enqueueWrite(() =>
-      writePreparedAudio(
-        this.adapter,
-        folder,
-        key,
-        prepared,
-        async (bytes) =>
-          (await this.getStorageSize(folder)) + bytes <=
-          this.limitMB() * 1048576,
-        isCurrent,
-      ),
-    );
   }
 
   clearPrepared(jobs?: ReadonlySet<string>): Promise<void> {
