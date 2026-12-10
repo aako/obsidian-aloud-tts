@@ -208,7 +208,7 @@ export async function speechifySynthesize(
     options.speechifyPronunciations,
   );
   text = plan.input;
-  const { model, pronunciations } = plan;
+  const { model, pronunciations, language } = plan;
   if (!text.trim()) throw new Error("Cannot synthesize empty text.");
   const characters = speechifyCharacters(text);
   if (characters > 20000 || new TextEncoder().encode(text).length > 32000)
@@ -235,6 +235,7 @@ export async function speechifySynthesize(
           input: text,
           voice_id: options.voice,
           model,
+          ...(language ? { language } : {}),
           ...(pronunciations.length ? { pronunciations } : {}),
           ...(characters <= 2000 ? { audio_format: "mp3" } : {}),
         }),
