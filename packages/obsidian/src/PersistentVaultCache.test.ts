@@ -71,9 +71,8 @@ describe("existing persistent audio verification", () => {
     const settings = { model: "fixture" };
     const data = new Uint8Array([1, 2, 3]).buffer;
     const key = hashAudioInputs(text, settings, "mp3");
-    const digest = createHash("sha256")
-      .update(new Uint8Array(data))
-      .digest("hex");
+    const bytes = new Uint8Array(data);
+    const digest = createHash("sha256").update(bytes).digest("hex");
     const file = `${key}-${digest}.mp3`;
     const reference = { file, size: data.byteLength, digest };
     const storage = adapter();
