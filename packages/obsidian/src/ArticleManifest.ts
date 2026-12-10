@@ -73,7 +73,9 @@ export function playlistSentenceAtTime(
   return undefined;
 }
 
-export function validDuration(duration: number | undefined): duration is number {
+export function validDuration(
+  duration: number | undefined,
+): duration is number {
   return (
     typeof duration === "number" && Number.isFinite(duration) && duration > 0
   );
