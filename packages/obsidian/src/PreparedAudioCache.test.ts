@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { audioDigest, preparedFileBelongsTo } from "./PreparedAudioCache";
 
 describe("legacy prepared file cleanup", () => {
+  beforeEach(() => vi.stubGlobal("crypto", webcrypto));
+  afterEach(() => vi.unstubAllGlobals());
+
   it("matches only exact prepared files belonging to selected jobs", () => {
     const digest = "a".repeat(64);
     const prefix = `prepared-v1-abc-${digest}`;
