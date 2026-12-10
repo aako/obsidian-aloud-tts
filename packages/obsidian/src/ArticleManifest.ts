@@ -28,7 +28,10 @@ export function voiceFamily(voice: string): string {
   return voice.replace(/^(speechify:[^:]+):pronunciation:[a-f0-9]+$/, "$1");
 }
 
-export function sameChunkKeys(job: ArticleJob, keys: readonly string[]): boolean {
+export function sameChunkKeys(
+  job: ArticleJob,
+  keys: readonly string[],
+): boolean {
   return (
     job.chunks.length === keys.length &&
     keys.every((key, index) => key === job.chunks[index].key)
