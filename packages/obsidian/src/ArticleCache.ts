@@ -52,6 +52,20 @@ export interface ArticleJob {
   generation: number;
 }
 
+/** The historical job voice may include a whole-dictionary fingerprint.
+ * It identifies a saved revision, not a reason to reject identical audio.
+ */
+function voiceFamily(voice: string): string {
+  return voice.replace(/^(speechify:[^:]+):pronunciation:[a-f0-9]+$/, "$1");
+}
+
+function sameChunkKeys(job: ArticleJob, keys: readonly string[]): boolean {
+  return (
+    job.chunks.length === keys.length &&
+    keys.every((key, index) => key === job.chunks[index].key)
+  );
+}
+
 interface PreparationStatus {
   recorded: number;
   total: number;
@@ -132,6 +146,12 @@ export class ArticleCache {
   private automaticTimer?: ReturnType<typeof setInterval>;
   private automaticChecking = false;
   private automaticAttempt?: string;
+  private liveKeys?: {
+    audioId: string;
+    voice: string;
+    texts: string[];
+    keys: string[];
+  };
 
   startAutomaticCaching(): void {
     if (this.automaticTimer !== undefined || this.stopped) return;
@@ -226,11 +246,39 @@ export class ArticleCache {
       active.audio.sourceEnd === job.end &&
       active.audio.sourceFingerprint === job.fingerprint &&
       active.audio.chunks.length === job.chunks.length &&
-      this.voice() === job.voice &&
-      this.system.settings.chunkType === job.chunkType
+      this.system.settings.chunkType === job.chunkType &&
+      this.matchesLiveVoice(job, active.audio)
     )
       return active.position;
     return -1;
+  }
+
+  private matchesLiveVoice(
+    job: ArticleJob,
+    audio: { id: string; chunks: { text: string }[] },
+  ): boolean {
+    const voice = this.voice();
+    if (job.voice === voice) return true;
+    if (voiceFamily(job.voice) !== voiceFamily(voice)) return false;
+    const previous = this.liveKeys;
+    if (
+      previous?.audioId !== audio.id ||
+      previous.voice !== voice ||
+      previous.texts.length !== audio.chunks.length ||
+      audio.chunks.some((chunk, i) => chunk.text !== previous.texts[i])
+    ) {
+      const options = this.system.ttsModel.convertToOptions(
+        this.system.settings,
+      );
+      const texts = audio.chunks.map((chunk) => chunk.text);
+      this.liveKeys = {
+        audioId: audio.id,
+        voice,
+        texts,
+        keys: texts.map((text) => hashAudioInputs(text, options, "mp3")),
+      };
+    }
+    return sameChunkKeys(job, this.liveKeys!.keys);
   }
 
   completedJobForActiveReading(): ArticleJob | undefined {
@@ -244,28 +292,22 @@ export class ArticleCache {
     const fingerprint = readingFingerprint(opts.text);
     const voice = this.voice();
     const chunkType = this.system.settings.chunkType;
-    const job = this.jobs.find(
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const candidates = this.jobs.filter(
       (item) =>
         item.state === "complete" &&
         item.path === opts.sourcePath &&
         item.start === opts.start &&
         item.end === opts.end &&
         item.fingerprint === fingerprint &&
-        item.voice === voice &&
+        voiceFamily(item.voice) === voiceFamily(voice) &&
         item.chunkType === chunkType,
     );
-    if (!job) return undefined;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
-    const chunks = buildTrack(opts, chunkType).chunks;
-    if (
-      chunks.length !== job.chunks.length ||
-      chunks.some(
-        (chunk, i) =>
-          hashAudioInputs(chunk.text, options, "mp3") !== job.chunks[i].key,
-      )
-    )
-      return undefined;
-    return job;
+    if (!candidates.length) return undefined;
+    const keys = buildTrack(opts, chunkType).chunks.map((chunk) =>
+      hashAudioInputs(chunk.text, options, "mp3"),
+    );
+    return candidates.find((job) => sameChunkKeys(job, keys));
   }
 
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
@@ -313,24 +355,47 @@ export class ArticleCache {
     }
   }
 
-  private async options(job: ArticleJob): Promise<AudioTextOptions> {
+  private async options(
+    job: ArticleJob,
+    expectedVoice?: string,
+  ): Promise<AudioTextOptions> {
     const text = (await this.readNote(job.path)).slice(job.start, job.end);
     if (readingFingerprint(text) !== job.fingerprint)
       throw new Error(
         "Article changed. Create a new estimate; this job was not regenerated.",
       );
     const voice = this.voice();
-    if (voice !== job.voice || this.system.settings.chunkType !== job.chunkType)
+    if (
+      voiceFamily(voice) !== voiceFamily(job.voice) ||
+      this.system.settings.chunkType !== job.chunkType ||
+      (expectedVoice !== undefined && voice !== expectedVoice)
+    )
       throw new Error(
         "Voice or chunk settings changed. Restore the original settings or create a new estimate.",
       );
-    return {
+    const opts = {
       filename: job.path,
       sourcePath: job.path,
       start: job.start,
       end: job.end,
       text,
     };
+    // A running render has already checked every key against its captured
+    // configuration. Subsequent iterations check that configuration instead
+    // of re-hashing the entire article for each sentence.
+    if (expectedVoice === undefined) {
+      const options = this.system.ttsModel.convertToOptions(
+        this.system.settings,
+      );
+      const keys = buildTrack(opts, job.chunkType).chunks.map((chunk) =>
+        hashAudioInputs(chunk.text, options, "mp3"),
+      );
+      if (!sameChunkKeys(job, keys))
+        throw new Error(
+          "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
+        );
+    }
+    return opts;
   }
 
   /** Validate the exact note and voice before starting playback or export. */
@@ -468,7 +533,7 @@ export class ArticleCache {
       );
     if (
       !valid() ||
-      this.voice() !== job.voice ||
+      voiceFamily(this.voice()) !== voiceFamily(job.voice) ||
       keys.length !== job.chunks.length ||
       keys.some((key, index) => key !== job.chunks[index].key)
     )
@@ -627,6 +692,26 @@ export class ArticleCache {
     if (!opts.text.trim()) throw new Error("This note has no readable text.");
     const fingerprint = readingFingerprint(opts.text);
     const voice = this.voice();
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const chunks = buildTrack(opts, this.system.settings.chunkType).chunks.map(
+      (chunk) => ({
+        key: hashAudioInputs(chunk.text, options, "mp3"),
+        size: 0,
+        state: "missing" as const,
+      }),
+    );
+    const keys = chunks.map((chunk) => chunk.key);
+    const existing = this.jobs.find(
+      (job) =>
+        job.path === opts.sourcePath &&
+        job.start === opts.start &&
+        job.end === opts.end &&
+        job.fingerprint === fingerprint &&
+        voiceFamily(job.voice) === voiceFamily(voice) &&
+        job.chunkType === this.system.settings.chunkType &&
+        sameChunkKeys(job, keys),
+    );
+    if (existing) return existing;
     const id = hashAudioInputs(
       JSON.stringify([
         opts.sourcePath,
@@ -639,25 +724,10 @@ export class ArticleCache {
       { model: "article-job-v1" },
       "mp3",
     );
-    const existing = this.jobs.find(
-      (job) =>
-        job.id === id ||
-        (job.path === opts.sourcePath &&
-          job.start === opts.start &&
-          job.end === opts.end &&
-          job.fingerprint === fingerprint &&
-          job.voice === voice &&
-          job.chunkType === this.system.settings.chunkType),
-    );
-    if (existing) return existing;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
-    const chunks = buildTrack(opts, this.system.settings.chunkType).chunks.map(
-      (chunk) => ({
-        key: hashAudioInputs(chunk.text, options, "mp3"),
-        size: 0,
-        state: "missing" as const,
-      }),
-    );
+    if (this.jobs.some((job) => job.id === id))
+      throw new Error(
+        "Article cache identity collision; no existing job was overwritten.",
+      );
     const job: ArticleJob = {
       id,
       path: opts.sourcePath,
@@ -790,10 +860,13 @@ export class ArticleCache {
         throw new Error(
           "This job exceeds the local monthly budget. Explicit approval is required.",
         );
+      const renderVoice = this.voice();
       const options = this.system.ttsModel.convertToOptions(
         this.system.settings,
       );
       const chunks = buildTrack(await this.options(job), job.chunkType).chunks;
+      if (this.voice() !== renderVoice)
+        throw new Error("Pronunciation or voice changed before rendering.");
       const google = this.system.settings.modelProvider === "google_chirp";
       const speechify = this.system.settings.modelProvider === "speechify";
       const gate = speechify
@@ -832,7 +905,7 @@ export class ArticleCache {
         const index = nextPreparationIndex(chunks.length, processed, position);
         if (index === undefined) break;
         const chunk = chunks[index];
-        await this.options(job);
+        await this.options(job, renderVoice);
         if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
@@ -1022,6 +1095,7 @@ export class ArticleCache {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.liveKeys = undefined;
     this.stopAutomaticCaching();
     this.requestController?.abort();
     this.loader.destroy();
@@ -1030,6 +1104,7 @@ export class ArticleCache {
 
   destroy(): void {
     this.stopped = true;
+    this.liveKeys = undefined;
     this.stopAutomaticCaching();
     this.requestController?.abort();
     this.loader.destroy();
