@@ -67,8 +67,9 @@ function fixture() {
     () => 500,
   );
   vi.spyOn(vault, "saveAudio").mockResolvedValue(undefined);
-  const manager = new ArticleCache(system, vault, async () => text);
-  return { manager, adapter, call, files, cached };
+  const readNote = vi.fn(async () => text);
+  const manager = new ArticleCache(system, vault, readNote);
+  return { manager, adapter, call, files, cached, readNote };
 }
 
 const managers: ArticleCache[] = [];
@@ -431,7 +432,7 @@ describe("article pre-caching", () => {
   });
 
   it("plans a complete article without calling the speech provider", async () => {
-    const { manager, call } = fixture();
+    const { manager, call, readNote } = fixture();
     managers.push(manager);
     const job = await manager.prepare({
       text,
@@ -446,6 +447,7 @@ describe("article pre-caching", () => {
     expect(estimate.characters).toBeGreaterThan(0);
     expect(estimate.persistentCached).toBe(0);
     expect(estimate.localOnlyCached).toBe(0);
+    expect(readNote).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
     expect(job.state).toBe("paused");
   });
