@@ -157,7 +157,7 @@ export function speechifyNativePronunciations(
       if (!rule.kind) return false;
       const escaped = rule.word
         .normalize("NFC")
-        .replace(/[.*+?^${}()|[\]\\]/g, "\\        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");");
+        .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
       return new RegExp(escaped, "iu").test(text);
     })
     .sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
