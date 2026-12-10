@@ -31,5 +31,6 @@ export * from "./player/onMultiTextChanged";
 export * from "./util/Minhash";
 export * from "./util/audioProcessing";
 export * from "./util/preparedMp3";
+export * from "./util/concatenatedMp3";
 export { default as cleanMarkup } from "./util/cleanMarkdown";
 export * from "./util/misc";
