@@ -29,12 +29,12 @@ import { TTSPluginSettingsStore } from "open-tts";
 import { TTSEditorBridge } from "@open-tts/ui";
 import { readingFingerprint } from "./ReadingProgress";
 import type { ReadingProgress } from "./ReadingProgress";
+import type { ArticleCache } from "./ArticleCache";
 import {
   playlistSentenceAtTime,
-  type ArticleCache,
   type ArticleJob,
   type ArticlePlaylistTimeline,
-} from "./ArticleCache";
+} from "./ArticleManifest";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
 import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
 import { PreparedPlaybackPanel } from "./components/PreparedPlaybackPanel";
