@@ -64,6 +64,11 @@ def credentials():
     return voice.strip(), token.strip()
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def synthesize(payload, token):
     request = urllib.request.Request(
         ENDPOINT,
@@ -76,7 +81,8 @@ def synthesize(payload, token):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        opener = urllib.request.build_opener(NoRedirect())
+        with opener.open(request, timeout=60) as response:
             raw = response.read(8 * 1024 * 1024 + 1)
             if len(raw) > 8 * 1024 * 1024:
                 raise RuntimeError("Unexpectedly large response; no retry.")
