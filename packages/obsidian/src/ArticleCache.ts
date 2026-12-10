@@ -782,6 +782,7 @@ export class ArticleCache {
           "This job exceeds the local monthly budget. Explicit approval is required.",
         );
       const renderVoice = this.voice();
+      const renderFolder = this.vault.folder;
       const options = this.system.ttsModel.convertToOptions(
         this.system.settings,
       );
@@ -827,6 +828,8 @@ export class ArticleCache {
         if (index === undefined) break;
         const chunk = chunks[index];
         await this.options(job, renderVoice);
+        if (this.vault.folder !== renderFolder)
+          throw new Error("Cache folder changed. Resume the article to verify it.");
         if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
@@ -835,6 +838,8 @@ export class ArticleCache {
             "mp3",
           );
           if (!stillRunning()) break;
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
           if (automatic && !cached) {
             // Providers without a local ledger require an explicit Render All
             // action for additional paid work. Never override a tracked budget.
@@ -886,7 +891,14 @@ export class ArticleCache {
                 },
               },
             }));
-          await this.vault.saveAudio(chunk.text, options, audio);
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
+          // A direct persistent hit already verified the exact bytes and key.
+          // Memory/legacy hits and synthesized results still require a save.
+          if (cached?.verifiedCacheKey !== job.chunks[index].key)
+            await this.vault.saveAudio(chunk.text, options, audio);
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
           mobx.runInAction(() => {
             job.chunks[index] = {
               ...job.chunks[index],
