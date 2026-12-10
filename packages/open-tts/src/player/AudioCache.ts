@@ -1,5 +1,6 @@
 import { hashString } from "../util/Minhash";
 import { AudioData, MediaFormat, TTSModelOptions } from "../models/tts-model";
+import { speechifySpokenText } from "../models/speechifyPronunciation";
 import { voiceHash } from "./TTSPluginSettings";
 
 export interface AudioCache {
@@ -35,7 +36,8 @@ export function hashAudioInputs(
   settings: TTSModelOptions,
   format: MediaFormat,
 ): string {
-  return hashString(`${voiceHash(settings)}|${format}|${text}`, 64).toString(
+  const spoken = speechifySpokenText(text, settings.speechifyPronunciations);
+  return hashString(`${voiceHash(settings)}|${format}|${spoken}`, 64).toString(
     16,
   );
 }

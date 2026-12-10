@@ -3,6 +3,8 @@ import { createPlayerSynchronizer } from "@open-tts/ui";
 
 import {
   MarkdownView,
+  Modal,
+  Setting,
   Plugin,
   Notice,
   TFile,
@@ -24,6 +26,7 @@ import {
   googleChirpRequestGate,
   speechifyRequestGate,
   configureSpeechifyTransport,
+  parseSpeechifyPronunciations,
 } from "open-tts";
 import { AloudMediaSession } from "./MediaSessionController";
 import { createObsidianSpeechifyTransport } from "./SpeechifyNativeTransport";
@@ -75,6 +78,73 @@ export default class TTSPlugin extends Plugin {
 
   get audio(): AudioSink {
     return this.system.audioSink;
+  }
+
+  private openPronunciationDictionary(): void {
+    const original = this.settings.settings.speechifyPronunciations ?? "";
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("Speechify Pronunciation Dictionary");
+    modal.contentEl.createEl("p", {
+      text: "Enter one word or phrase = spoken text per line. Matches ignore case. Your note is not changed.",
+    });
+    const input = modal.contentEl.createEl("textarea");
+    input.value = original;
+    input.rows = 8;
+    input.style.width = "100%";
+    input.setAttribute("aria-label", "Pronunciation rules");
+    modal.contentEl.createEl("p", {
+      text: "Saving stops playback. Resume your reading to hear the correction. Only changed spoken text needs new audio, which may use your Speechify allowance.",
+    });
+    new Setting(modal.contentEl).addButton((button) =>
+      button
+        .setButtonText("Save")
+        .setCta()
+        .onClick(async () => {
+          if (this.settings.settings.modelProvider !== "speechify") {
+            new Notice("Select Speechify before saving.");
+            return;
+          }
+          if (this.articleCache?.isBusy || this.player.exportProgress) {
+            new Notice("Finish or pause article caching and export first.");
+            return;
+          }
+          if (
+            (this.settings.settings.speechifyPronunciations ?? "") !== original
+          ) {
+            new Notice("Dictionary changed. Reopen it before saving.");
+            return;
+          }
+          const value = input.value.trim();
+          try {
+            parseSpeechifyPronunciations(value);
+          } catch (error) {
+            new Notice(
+              error instanceof Error
+                ? error.message
+                : "Invalid pronunciation rules.",
+            );
+            return;
+          }
+          if (value === original) {
+            modal.close();
+            return;
+          }
+          button.setDisabled(true);
+          this.bridge.closePreparedPlayback?.();
+          this.player.closePlayer();
+          try {
+            await this.settings.updateSettings({
+              speechifyPronunciations: value,
+            });
+            modal.close();
+            new Notice("Pronunciations saved. Resume your reading.");
+          } catch {
+            new Notice("Could not save pronunciation settings. Try again.");
+            button.setDisabled(false);
+          }
+        }),
+    );
+    modal.open();
   }
 
   async onload() {
@@ -195,6 +265,16 @@ export default class TTSPlugin extends Plugin {
       id: "manage-article-cache",
       name: "Manage article audio cache",
       callback: () => void this.bridge.openArticleCache("manage"),
+    });
+
+    this.addCommand({
+      id: "speechify-pronunciation-dictionary",
+      name: "Speechify: Edit pronunciation dictionary",
+      checkCallback: (checking) => {
+        if (this.settings.settings.modelProvider !== "speechify") return false;
+        if (!checking) this.openPronunciationDictionary();
+        return true;
+      },
     });
 
     // Editor action button - always present, behavior differs by platform
