@@ -370,6 +370,63 @@ describe("global phone dock", () => {
     }
   });
 
+  it("shows live activity and exposes existing actions in Listening Options", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ modelProvider: "speechify" });
+    const bridge = {
+      ...phoneBridge(),
+      openPronunciationDictionary: vi.fn(),
+      readPlaybackDashboard: vi.fn(() => ({
+        pluginVersion: "test",
+        actualEngine: "playlist" as const,
+        reading: "Live: sentence group 74 of 85",
+        rendering: "Recorded vault chunks: 80/85 · running",
+        native: { playing: true, stalled: false, time: 10, ahead: 30 },
+        synthesis: {
+          provider: "speechify",
+          budget: 500000,
+          gate: {
+            initialized: true,
+            active: true,
+            queued: 2,
+            charactersUsed: 1000,
+            startsInLastMinute: 1,
+            waitMs: 0,
+          },
+        },
+      })),
+    };
+    render(
+      <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+    );
+    const more = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "More Aloud controls" }),
+      );
+    more();
+    fireEvent.click(screen.getByText("Playback diagnostics"));
+    expect(
+      screen.getByText("Buffered ahead: 30.0 s of media audio."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Recorded vault chunks: 80/85 · running"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("progressbar", { name: "Local character budget used" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    more();
+    fireEvent.click(screen.getByText("Pronunciation dictionary"));
+    expect(bridge.openPronunciationDictionary).toHaveBeenCalledOnce();
+    more();
+    fireEvent.click(screen.getByText("Play from clipboard (may use TTS)"));
+    expect(bridge.playClipboard).toHaveBeenCalledOnce();
+    more();
+    fireEvent.click(screen.getByText("Aloud settings"));
+    expect(bridge.openSettings).toHaveBeenCalledOnce();
+  });
+
   it("jumps to the playing line without altering audio position", async () => {
     const player = samplePlayer(true);
     const bridge = phoneBridge();
