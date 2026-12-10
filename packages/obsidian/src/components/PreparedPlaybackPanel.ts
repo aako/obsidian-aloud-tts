@@ -42,7 +42,6 @@ export class PreparedPlaybackPanel {
     private readonly manager: ArticleCache,
     private readonly job: ArticleJob,
     private readonly released: () => void,
-    private readonly format: "wav" | "mp3" | "concat" = "wav",
     private readonly startPosition = 0,
     private readonly saveCheckpoint?: (position: number) => Promise<void>,
     private readonly followActivePosition = !!saveCheckpoint,
@@ -156,24 +155,8 @@ export class PreparedPlaybackPanel {
       if (this.retired || store.activeText !== original)
         throw new Error("Prepared playback was cancelled.");
     };
-    const progress = (completed: number, total: number): void => {
-      check();
-      meter.hidden = false;
-      meter.max = total;
-      meter.value = completed;
-      status.textContent = `Preparing cached audio: ${completed}/${total}.`;
-      this.show({ ...this.presentation, progress: completed / total });
-    };
-    const preparation =
-      this.format === "concat"
-        ? this.manager.prepareCachedConcat(this.job, progress)
-        : this.format === "mp3"
-          ? this.manager.prepareCachedMp3(this.job, progress, () => {
-              check();
-              status.textContent = "Saving prepared audio…";
-            })
-          : this.manager.prepareCachedWav(this.job, progress);
-    void preparation
+    void this.manager
+      .prepareCachedMp3(this.job)
       .then((prepared) => {
         check();
         const resolvePosition = (): number => {

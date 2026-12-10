@@ -11,7 +11,6 @@ export class PreparedPlaybackModal extends Modal {
     private readonly manager: ArticleCache,
     private readonly job: ArticleJob,
     private readonly released: () => void,
-    private readonly format: "wav" | "mp3" | "concat" = "wav",
     private readonly startPosition = 0,
     private readonly saveCheckpoint?: (position: number) => Promise<void>,
     private readonly followActivePosition = !!saveCheckpoint,
@@ -21,13 +20,7 @@ export class PreparedPlaybackModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText(
-      this.format === "concat"
-        ? "MP3 Frame-Copy Audition"
-        : this.format === "mp3"
-          ? "Experimental Compressed Playback"
-          : "Experimental Prepared Playback",
-    );
+    this.titleEl.setText("Saved Prepared Playback");
     const panel = new PreparedPlaybackPanel(
       this.manager,
       this.job,
@@ -37,7 +30,6 @@ export class PreparedPlaybackModal extends Modal {
         this.released();
         if (wasOpen) this.close();
       },
-      this.format,
       this.startPosition,
       this.saveCheckpoint,
       this.followActivePosition,

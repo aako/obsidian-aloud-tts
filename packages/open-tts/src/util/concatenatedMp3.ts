@@ -24,10 +24,18 @@ interface Parsed {
   format: Format;
   frames: Uint8Array;
   samples: number;
+  hasTimingTag: boolean;
+}
+
+export class IncompatibleMp3Error extends Error {
+  constructor(message = "Unsupported or incompatible MP3 frame-copy input.") {
+    super(message);
+    this.name = "IncompatibleMp3Error";
+  }
 }
 
 function unsupported(): never {
-  throw new Error("Unsupported or incompatible MP3 concatenation input.");
+  throw new IncompatibleMp3Error();
 }
 
 function marker(data: Uint8Array, at: number, value: string): boolean {
@@ -74,6 +82,7 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
   let payload = 0;
   let first = true;
   let audioStart = offset;
+  let hasTimingTag = false;
   while (offset < end) {
     if (end - offset < 4) unsupported();
     const a = data[offset];
@@ -130,6 +139,7 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
       if (!first || reservoir !== 0) unsupported();
       // Metadata frames can use a different bitrate than the actual audio.
       audioStart = frameEnd;
+      hasTimingTag = true;
     } else {
       if (format && !same(format, next)) unsupported();
       if (reservoir > payload) unsupported();
@@ -141,7 +151,12 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
     offset = frameEnd;
   }
   if (!format) unsupported();
-  return { format, frames: data.subarray(audioStart, end), samples };
+  return {
+    format,
+    frames: data.subarray(audioStart, end),
+    samples,
+    hasTimingTag,
+  };
 }
 
 /**
@@ -163,7 +178,9 @@ export async function assembleConcatenatedMp3(
   progress(0, count);
   for (let index = 0; index < count; index++) {
     const audio = await read(index);
-    if (!audio || audio.format !== "mp3") unsupported();
+    if (!audio)
+      throw new Error("A verified cached audio chunk is unavailable.");
+    if (audio.format !== "mp3") unsupported();
     const parsed = parseConcatMp3(audio.data);
     if (format && !same(format, parsed.format)) unsupported();
     format ??= parsed.format;
@@ -171,9 +188,9 @@ export async function assembleConcatenatedMp3(
     samples += parsed.samples;
     bytes += parsed.frames.length;
     if (samples / format.sampleRate > MAX_DURATION_SECONDS)
-      throw new Error("MP3 frame-copy audition exceeds 60 media minutes.");
+      throw new Error("MP3 export exceeds 60 media minutes.");
     if (bytes > MAX_OUTPUT_BYTES)
-      throw new Error("MP3 frame-copy audition exceeds 56 MiB.");
+      throw new IncompatibleMp3Error("Frame-copy MP3 export exceeds 56 MiB.");
     parts.push(parsed.frames);
     progress(index + 1, count);
   }

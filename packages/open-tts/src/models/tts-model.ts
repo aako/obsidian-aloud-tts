@@ -14,6 +14,8 @@ export interface AudioData {
   format: MediaFormat;
   /** PCM metadata - required when format is "pcm" */
   pcmMetadata?: PcmMetadata;
+  /** Current persistent cache key, set only after its audio passed integrity checks. */
+  verifiedCacheKey?: string;
 }
 
 export interface PcmMetadata {

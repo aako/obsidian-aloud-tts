@@ -1,6 +1,6 @@
 import * as mobx from "mobx";
 import { ActiveAudioText } from "./ActiveAudioText";
-import { AudioSink, measureAudioStage } from "./AudioSink";
+import { AudioSink, MediaAppendRange, measureAudioStage } from "./AudioSink";
 import { AudioSystem } from "./AudioSystem";
 import { AudioTextChunk } from "./AudioTextChunk";
 import { ChunkLoader } from "./ChunkLoader";
@@ -30,6 +30,46 @@ export class ChunkPlayer {
   private playbackTimelineEpoch = 0;
   private playbackTimelineCursorSeconds = 0;
   private _seekedAtTime: number | undefined;
+  private playlistSeek?: { position: number; offset: number };
+
+  playlistOffset(position: number): number | undefined {
+    return this.playlistSeek?.position === position
+      ? this.playlistSeek.offset
+      : undefined;
+  }
+
+  /** Preserves the requested intra-sentence offset across a native buffer rebuild. */
+  seekPlaylist(position: number, offset: number): void {
+    const chunk = this.activeAudioText.audio.chunks[position];
+    const samePosition = this.activeAudioText.position === position;
+    this.playlistSeek = { position, offset };
+    this.activeAudioText.setPosition(position);
+    if (
+      samePosition &&
+      chunk &&
+      this._chunkHasCurrentEpochTimeline(chunk) &&
+      chunk.audio
+    ) {
+      this.applyPlaylistSeek(position);
+    }
+  }
+
+  private applyPlaylistSeek(position: number): void {
+    const seek = this.playlistSeek;
+    const chunk = this.activeAudioText.audio.chunks[position];
+    if (
+      !seek ||
+      seek.position !== position ||
+      this.activeAudioText.position !== position ||
+      chunk.timelineStartSeconds === undefined ||
+      chunk.duration === undefined
+    )
+      return;
+    this.playlistSeek = undefined;
+    this.system.audioSink.currentTime =
+      chunk.timelineStartSeconds +
+      Math.min(seek.offset, Math.max(0, chunk.duration - 0.01));
+  }
 
   private cancelDemand: { cancel: () => void } | undefined = undefined;
   private cancelMonitorText: { cancel: () => void } | undefined = undefined;
@@ -77,7 +117,15 @@ export class ChunkPlayer {
     activeText: ActiveAudioText,
     position: number,
     duration: number,
+    native?: MediaAppendRange,
   ): { timelineStartSeconds: number; timelineEpoch: number } {
+    if (native) {
+      this.playbackTimelineCursorSeconds = native.end;
+      return {
+        timelineStartSeconds: native.start,
+        timelineEpoch: this.playbackTimelineEpoch,
+      };
+    }
     const chunk = activeText.audio.chunks[position];
     if (chunk && this._chunkHasCurrentEpochTimeline(chunk)) {
       this.playbackTimelineCursorSeconds = Math.max(
@@ -192,8 +240,15 @@ export class ChunkPlayer {
             this.chunkLoader,
             BUFFER_AHEAD,
             CHUNK_CONTEXT_SIZE,
-            (activeText, position, duration) =>
-              this._assignTimelineForChunk(activeText, position, duration),
+            (activeText, position, duration, native) =>
+              this._assignTimelineForChunk(
+                activeText,
+                position,
+                duration,
+                native,
+              ),
+            (position) => this.applyPlaylistSeek(position),
+            () => this.playlistSeek?.position,
           )
         : undefined;
       this.cancelMonitorText = loopMonitorTextForChanges();
@@ -205,7 +260,17 @@ export class ChunkPlayer {
         const position = this.activeAudioText.position;
         if (start <= position && position <= end) {
           const targetChunk = this.activeAudioText.audio.chunks[position];
-          const timelineStart = targetChunk?.timelineStartSeconds;
+          const requested = this.playlistSeek;
+          const timelineStart =
+            targetChunk?.timelineStartSeconds === undefined
+              ? undefined
+              : targetChunk.timelineStartSeconds +
+                (requested?.position === position
+                  ? Math.min(
+                      requested.offset,
+                      Math.max(0, (targetChunk.duration ?? 0) - 0.01),
+                    )
+                  : 0);
           if (
             targetChunk &&
             this._chunkHasCurrentEpochTimeline(targetChunk) &&
@@ -215,6 +280,8 @@ export class ChunkPlayer {
             // synchronous, delayed, or absent for a no-op seek.
             try {
               await seekChunkWithDeadline(this.system.audioSink, timelineStart);
+              if (this.playlistSeek === requested)
+                this.playlistSeek = undefined;
             } catch {
               // A rejected seek must not leave playback reporting success.
               this.system.audioSink.pause();
@@ -723,6 +790,7 @@ const loadCheck = async (
   maxBufferAhead: number,
   isCancelled: () => boolean,
   audioContextChunks: number,
+  cachedSeekPosition?: number,
 ): Promise<[AudioTextChunk, AudioData] | undefined> => {
   const activeText = system.audioStore.activeText!;
 
@@ -748,20 +816,29 @@ const loadCheck = async (
 
   let audio: AudioData;
   try {
-    // Start the audible chunk at foreground priority before queuing preloads.
-    const pending = chunkLoader.load(text, modelOpts, context);
-    for (const index of indexes.slice(1)) {
-      const upcoming = chunks[index];
-      if (upcoming?.text.trim()) {
-        chunkLoader.preload(
-          upcoming.text,
-          modelOpts,
-          index,
-          getContext(chunks, index, audioContextChunks),
+    if (position === cachedSeekPosition) {
+      const cached = await system.storage.getAudio(text, modelOpts, "mp3");
+      if (!cached)
+        throw new Error(
+          "The selected cached audio is unavailable. No synthesis was requested.",
         );
+      audio = cached;
+    } else {
+      // Start the audible chunk at foreground priority before queuing preloads.
+      const pending = chunkLoader.load(text, modelOpts, context);
+      for (const index of indexes.slice(1)) {
+        const upcoming = chunks[index];
+        if (upcoming?.text.trim()) {
+          chunkLoader.preload(
+            upcoming.text,
+            modelOpts,
+            index,
+            getContext(chunks, index, audioContextChunks),
+          );
+        }
       }
+      audio = await pending;
     }
-    audio = await pending;
   } catch (e) {
     if (!isCancelled()) chunk.setFailed(e);
     throw e;
@@ -784,7 +861,10 @@ const loadCheckLoop = (
     activeText: ActiveAudioText,
     position: number,
     duration: number,
+    native?: MediaAppendRange,
   ) => { timelineStartSeconds: number; timelineEpoch: number },
+  onTimeline: (position: number) => void,
+  cachedSeekPosition: () => number | undefined,
 ): CancellablePromise<void> => {
   let cancelled = false;
   const owner = system.audioStore.activeText;
@@ -815,6 +895,7 @@ const loadCheckLoop = (
       maxBufferAhead,
       () => cancelled,
       audioContextChunks,
+      cachedSeekPosition(),
     ).then((maybe) => {
       const activeText = system.audioStore.activeText;
       if (maybe && activeText && position !== null && !cancelled) {
@@ -825,29 +906,57 @@ const loadCheckLoop = (
         return measureAudioStage(system.audioSink, "append", () =>
           system.audioSink.appendMedia(bufferForAppend),
         )
-          .then(() =>
-            measureAudioStage(system.audioSink, "decode", () =>
-              system.audioSink.decodeAudioData(result.data),
-            ),
-          )
-          .then((buff) => {
-            const chunk = activeText.audio.chunks[position];
-            if (chunk.audio) {
-              const timeline = assignTimeline(
-                activeText,
-                position,
-                buff.duration,
-              );
-              activeText.audio.chunks[position].setDecodedAudioData(
-                buff,
+          .then(async (range) => {
+            if (
+              system.audioStore.activeText !== activeText ||
+              activeText.audio.chunks[position] !== chunk ||
+              chunk.audio !== result
+            )
+              return;
+            const native =
+              (system.config.useNativeAppendTiming && range) || undefined;
+            const decoded = native
+              ? undefined
+              : await measureAudioStage(system.audioSink, "decode", () =>
+                  system.audioSink.decodeAudioData(result.data),
+                );
+            if (
+              system.audioStore.activeText !== activeText ||
+              chunk.audio !== result
+            )
+              return;
+            const duration = native
+              ? native.end - native.start
+              : decoded!.duration;
+            const timeline = assignTimeline(
+              activeText,
+              position,
+              duration,
+              native,
+            );
+            if (decoded) {
+              chunk.setDecodedAudioData(
+                decoded,
                 timeline.timelineStartSeconds,
                 timeline.timelineEpoch,
               );
-              pruneEvictedChunkState(activeText, system.audioSink, chunkLoader);
-              releaseDecodedAudioBehindPosition(activeText);
             } else {
-              chunk.reset(); // something interrupted, so reset
+              chunk.setTimeline(
+                duration,
+                timeline.timelineStartSeconds,
+                timeline.timelineEpoch,
+              );
             }
+            if (result.verifiedCacheKey)
+              system.config.onVerifiedAppend?.(
+                activeText,
+                position,
+                result.verifiedCacheKey,
+                duration,
+              );
+            onTimeline(position);
+            pruneEvictedChunkState(activeText, system.audioSink, chunkLoader);
+            releaseDecodedAudioBehindPosition(activeText);
           })
           .then(() => inner());
       } else {

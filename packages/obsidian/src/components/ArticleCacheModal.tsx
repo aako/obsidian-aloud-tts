@@ -4,6 +4,7 @@ import { observer } from "mobx-react-lite";
 import { App, Modal } from "obsidian";
 import {
   TTSPluginSettingsStore,
+  IncompatibleMp3Error,
   azureRequestGate,
   googleChirpRequestGate,
   speechifyRequestGate,
@@ -20,10 +21,7 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
-    private onPrepared?: (
-      job: ArticleJob,
-      format: "wav" | "mp3" | "concat",
-    ) => void,
+    private onPrepared?: (job: ArticleJob) => void,
   ) {
     super(app);
   }
@@ -39,9 +37,9 @@ export class ArticleCacheModal extends Modal {
         version={this.version}
         onPrepared={
           this.onPrepared
-            ? (job, format) => {
+            ? (job) => {
                 this.close();
-                this.onPrepared?.(job, format);
+                this.onPrepared?.(job);
               }
             : undefined
         }
@@ -67,7 +65,7 @@ export const ArticleCacheView = observer(
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
-    onPrepared?: (job: ArticleJob, format: "wav" | "mp3" | "concat") => void;
+    onPrepared?: (job: ArticleJob) => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -80,6 +78,50 @@ export const ArticleCacheView = observer(
     const [error, setError] = React.useState("");
     const [exportMessage, setExportMessage] = React.useState("");
     const [preparingWav, setPreparingWav] = React.useState(false);
+    const [exportingMp3, setExportingMp3] = React.useState(false);
+    const [offerReencode, setOfferReencode] = React.useState(false);
+    const exportController = React.useRef<AbortController>();
+    const exportMp3 = async (
+      job: ArticleJob,
+      reencode: boolean,
+    ): Promise<void> => {
+      if (exportController.current) return;
+      const controller = new AbortController();
+      exportController.current = controller;
+      setExportingMp3(true);
+      setOfferReencode(false);
+      try {
+        const path = await manager.exportStandaloneMp3(
+          job,
+          settings.settings.audioFolder,
+          reencode,
+          (done, total) =>
+            setExportMessage(
+              done === total
+                ? "Saving MP3…"
+                : `${reencode ? "Re-encoding" : "Checking and copying"}: ${done}/${total} chunks.`,
+            ),
+          controller.signal,
+        );
+        if (exportController.current === controller)
+          setExportMessage(`MP3 saved to ${path}.`);
+      } catch (reason) {
+        if (exportController.current !== controller) return;
+        if (controller.signal.aborted) {
+          setExportMessage("MP3 export cancelled.");
+        } else {
+          setExportMessage("");
+          if (!reencode && reason instanceof IncompatibleMp3Error)
+            setOfferReencode(true);
+          throw reason;
+        }
+      } finally {
+        if (exportController.current === controller) {
+          exportController.current = undefined;
+          setExportingMp3(false);
+        }
+      }
+    };
     const [bytes, setBytes] = React.useState(0);
     const [folder, setFolder] = React.useState(
       settings.settings.persistentCacheFolder,
@@ -253,36 +295,52 @@ export const ArticleCacheView = observer(
               </label>
             )}
             <div className="tts-cache-actions">
+              {exportMessage && <p role="status">{exportMessage}</p>}
               {onListen && (
                 <button type="button" onClick={() => run(() => onListen(job))}>
                   Listen Now (play from start)
                 </button>
               )}
-              {fullyVerified && onPrepared && (
+              {onPrepared && job.state === "complete" && (
                 <button
                   type="button"
-                  disabled={preparingWav || checking || isRendering}
-                  onClick={() => onPrepared(job, "mp3")}
+                  disabled={exportingMp3 || isRendering}
+                  onClick={() => onPrepared(job)}
                 >
-                  Open Prepared Player (Compressed, Experimental)
+                  Open Saved Prepared Player
                 </button>
               )}
-              {fullyVerified && onPrepared && (
+              {(fullyVerified || job.state === "complete") && (
                 <button
                   type="button"
-                  disabled={preparingWav || checking || isRendering}
-                  onClick={() => onPrepared(job, "concat")}
+                  disabled={exportingMp3 || preparingWav || isRendering}
+                  onClick={() => run(() => exportMp3(job, false))}
                 >
-                  Audition MP3 Frame Copy (Test Only)
+                  Export Standalone MP3
                 </button>
               )}
-              {fullyVerified && onPrepared && (
+              {offerReencode && (
+                <>
+                  <p>
+                    Frame copying is unavailable for this article. Re-encoding
+                    uses more CPU and changes the compressed audio. It uses
+                    cached audio only.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={exportingMp3 || preparingWav || isRendering}
+                    onClick={() => run(() => exportMp3(job, true))}
+                  >
+                    Re-encode and Export MP3
+                  </button>
+                </>
+              )}
+              {exportingMp3 && (
                 <button
                   type="button"
-                  disabled={preparingWav || checking || isRendering}
-                  onClick={() => onPrepared(job, "wav")}
+                  onClick={() => exportController.current?.abort()}
                 >
-                  Open Prepared Player (Short WAV Test)
+                  Cancel MP3 Export
                 </button>
               )}
               {fullyVerified && (
@@ -485,7 +543,6 @@ export const ArticleCacheView = observer(
           Save Cache Settings
         </button>
         {error && <p role="alert">{error}</p>}
-        {exportMessage && <p role="status">{exportMessage}</p>}
       </div>
     );
   },

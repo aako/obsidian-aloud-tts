@@ -139,3 +139,24 @@
 **Justification:** The verified Speechify corpus preserves the decoded speech in macOS tests, and both finite sources played and sought on the physical phone with a synthetic long article. Frame copy preserved 22.365 seconds of additional LAME padding across that fixture, and the 128 kbps Speechify output temporarily holds both inputs and output before attaching a Blob. The actual Speechify article has not been exercised on the iPhone, and mirrored playback cannot establish untethered suspension, AirPods or energy behavior. The saved encoder derivative already eliminates preparation on a valid hit.
 **Outcome:** applied
 **Ref:** PR #54 and thoughts/shared/qa/2026-12-09-mp3-frame-copy.md.
+
+## Q15 — Playlist-First Playback — Deviation
+
+**Question:** When should Aloud assemble a standalone audio file?
+**Options considered:** Assemble after article completion / assemble on first Play / assemble on explicit export and use the cached chunk playlist for ordinary playback.
+**Chosen:** Keep the original chunks canonical and assemble standalone audio only on explicit export. Ordinary Play uses the chunk playlist regardless of completion. Keep saved finite copies available through an explicit fallback.
+**Decided-by:** human
+**Justification:** The user clarified that a complete article is a complete playlist. Automatic assembly duplicates audio and can consume time, CPU and memory before listening.
+**Outcome:** applied
+**Ref:** PR #54 and the playlist-first requirements.
+**Supersedes:** Q14 — production eligibility applies to standalone export. Ordinary playback stays playlist-first even after device acceptance.
+
+## Q16 — Playlist Timing — Tradeoff
+
+**Question:** Where should article timing and the playback clock live?
+**Options considered:** Store a second audio index database / use one native element for each sentence / extend existing article records and keep one native rolling SourceBuffer.
+**Chosen:** Store verified chunk durations alongside the existing article identities and derive offsets over the contiguous known prefix. Observe native append ranges for timing and retain the existing decode fallback for sinks without usable ranges. Read and verify bytes on demand.
+**Decided-by:** agent
+**Justification:** The existing sequence buffer already plays across appended boundaries and preserves the media session. Native range timing avoids a second decode at playback. A missing duration cannot establish later cumulative offsets, even though a later cached sentence can still be opened directly. A synced article record is not proof that every binary is resident on the current device.
+**Outcome:** applied
+**Ref:** PR #54, WebAudioSink, ArticleCache and the ios.52 preparation QA.

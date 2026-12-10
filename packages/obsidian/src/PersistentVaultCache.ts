@@ -207,7 +207,7 @@ export class PersistentVaultCache implements AudioCache {
         throw new Error(
           "Synced audio metadata refers to unavailable audio. No automatic paid regeneration.",
         );
-      return { data: saved, format };
+      return { data: saved, format, verifiedCacheKey: key };
     }
     const restored = {
       file: reference.file,
@@ -216,7 +216,7 @@ export class PersistentVaultCache implements AudioCache {
     };
     await writeSnapshot(this.adapter, base, 1, restored);
     await writeSnapshot(this.adapter, base, 2, restored);
-    return { data, format };
+    return { data, format, verifiedCacheKey: key };
   }
 
   constructor(
@@ -262,7 +262,7 @@ export class PersistentVaultCache implements AudioCache {
         (await digest(data)) === saved.value.digest;
       if (metrics) metrics.chunkVerifyMs += performance.now() - at;
       if (!valid) throw new Error("checksum mismatch");
-      return { data, format };
+      return { data, format, verifiedCacheKey: key };
     } catch {
       throw new Error(
         "Cached audio is missing, corrupt, or awaiting iCloud download. Download the cache folder and retry. No automatic paid regeneration.",
