@@ -73,6 +73,81 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("reuses a complete Speechify article when only unrelated rules change", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 0,
+    });
+    let rules = "";
+    vi.spyOn(manager.system.ttsModel, "convertToOptions").mockImplementation(
+      () => ({
+        model: "simba-3.2",
+        voice: "reader",
+        ...(rules ? { speechifyPronunciations: rules } : {}),
+      }),
+    );
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    for (const chunk of audio.chunks)
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+      });
+    const original = await manager.prepare(opts);
+    await manager.start(original, false, () => true);
+    expect(original.state).toBe("complete");
+
+    rules = "Lacan = ipa: /l ə k ˈɑː n/";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(await manager.playbackOptions(original)).toEqual(opts);
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, isPlaying: true, position: 1 },
+    });
+    expect(manager.completedJobForActiveReading()).toBe(original);
+
+    // The word "reading" occurs in the first sentence only.
+    rules += "\nreading = reed ing";
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    expect(manager.completedJobForActiveReading()).toBeUndefined();
+    await expect(manager.playbackOptions(original)).rejects.toThrow(
+      "pronunciation changed",
+    );
+    const revised = await manager.prepare(opts);
+    expect(revised.id).not.toBe(original.id);
+    expect(revised.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(revised.chunks[1].key).toBe(original.chunks[1].key);
+    rules += "\nanotherunusedword = unused";
+    expect(await manager.prepare(opts)).toBe(revised);
+
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(2);
+
+    // ios.57 language overrides must obey the same revision semantics.
+    rules = "Lacan = lang: fr-FR";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    rules += "\nreading = lang: fr-FR";
+    const localized = await manager.prepare(opts);
+    expect(localized.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(localized.chunks[1].key).toBe(original.chunks[1].key);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(3);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("routes only matching complete saved readings to prepared playback", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
