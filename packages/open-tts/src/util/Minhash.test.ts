@@ -53,3 +53,32 @@ describe("Minhash", () => {
 
   // Additional tests can be added to cover more scenarios and edge cases
 });
+
+describe("legacy hash identity", () => {
+  function legacyHash(text: string, bits: 32 | 64): bigint {
+    let value = BigInt(0);
+    for (let i = 0; i < text.length; i++) {
+      value = value * BigInt(31) + BigInt(text.charCodeAt(i));
+    }
+    const mask = (BigInt(1) << BigInt(bits)) - BigInt(1);
+    const offset = bits === 32 ? BigInt(INTERNAL.MAX_HASH) : BigInt(0);
+    return (value & mask) + offset;
+  }
+
+  it("preserves exact historical hashes for both widths", () => {
+    const inputs = [
+      "",
+      "a",
+      "test string",
+      "Lacan, élan, 東京, 😀.",
+      "e\u0301",
+      "\u0000\ud800\uffff",
+      "A synthetic article sentence. ".repeat(1000),
+    ];
+    for (const bits of [32, 64] as const) {
+      expect(hashStrings(inputs, bits)).toEqual(
+        inputs.map((text) => legacyHash(text, bits)),
+      );
+    }
+  });
+});
