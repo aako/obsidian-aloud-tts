@@ -243,8 +243,7 @@ export class ReadingViewHighlight {
   ) {
     this.disposeReaction = mobx.reaction(
       () => {
-        const active =
-          this.bridge?.preparedReadingPosition ?? this.player.activeText;
+        const active = this.player.activeText;
         return [
           active?.audio.sourcePath,
           active?.currentChunk?.text,
@@ -303,8 +302,7 @@ export class ReadingViewHighlight {
       this.followedView = null;
       return;
     }
-    const active =
-      this.bridge?.preparedReadingPosition ?? this.player.activeText;
+    const active = this.player.activeText;
     if (
       !active ||
       active.audio.sourcePath !== view.file.path ||
@@ -319,7 +317,6 @@ export class ReadingViewHighlight {
     this.setReaderPreview(preview);
     const chunk = active.currentChunk;
     const line = sourceLineForPlayingChunk(view.getViewData(), chunk);
-    if (this.bridge?.preparedPlayback && line === undefined) return;
     const range = findReadingHighlightRange(preview, chunk.text);
 
     const registry = this.registry();
