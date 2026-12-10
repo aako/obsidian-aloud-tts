@@ -454,12 +454,40 @@ export class ArticleCache {
       plan.voiceOptions,
       plan.keys,
     );
-    const cached = await this.vault.getPrepared(
+    let cached = await this.vault.getPrepared(
       plan.folder,
       key,
       plan.count,
       preparation,
     );
+    // Prior dictionary-enabled releases included the entire dictionary in the
+    // derivative key. Read the exact historical key when its settings still
+    // match. Never guess a derivative identity from a filename alone.
+    if (
+      !cached &&
+      plan.voiceOptions.speechifyPronunciations &&
+      job.voice === this.voice() &&
+      plan.isCurrent()
+    ) {
+      const historicalKey = await preparedAudioKey(
+        job.id,
+        plan.text,
+        job.start,
+        job.end,
+        job.voice,
+        job.chunkType,
+        plan.voiceOptions,
+        plan.keys,
+        true,
+      );
+      if (historicalKey !== key && plan.isCurrent())
+        cached = await this.vault.getPrepared(
+          plan.folder,
+          historicalKey,
+          plan.count,
+          preparation,
+        );
+    }
     if (cached) {
       await plan.verify();
       return { ...cached, preparation };
