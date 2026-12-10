@@ -2,7 +2,23 @@
 export interface PronunciationRule {
   word: string;
   spoken: string;
-  kind?: "ipa" | "alias";
+  kind?: "ipa" | "alias" | "lang";
+}
+
+// Speechify's documented Simba 3.5 language inventory.
+const languageCodes = new Set(
+  "ar be bn bs my ca zh hr cs da nl en fi fr ka de el gu he hi hu id it ja kk ko la ms mr no fa pl pt ro ru sr sk sl es sv tl ta te th tr uk ur vi".split(
+    " ",
+  ),
+);
+
+function normalizeLanguage(value: string): string {
+  const match = /^([a-z]{2})(?:-([a-z]{2}))?$/i.exec(value);
+  if (!match || !languageCodes.has(match[1].toLowerCase()))
+    throw new Error("Use a supported language code, such as fr-FR or de-DE.");
+  return (
+    match[1].toLowerCase() + (match[2] ? "-" + match[2].toUpperCase() : "")
+  );
 }
 
 export function parseSpeechifyPronunciations(
@@ -16,8 +32,8 @@ export function parseSpeechifyPronunciations(
     const separator = line.indexOf("=");
     const word = line.slice(0, separator).trim();
     const value = line.slice(separator + 1).trim();
-    const native = /^(ipa|alias):\s*/i.exec(value);
-    const kind = native?.[1].toLowerCase() as "ipa" | "alias" | undefined;
+    const native = /^(ipa|alias|lang):\s*/i.exec(value);
+    const kind = native?.[1].toLowerCase() as PronunciationRule["kind"];
     const spoken = native ? value.slice(native[0].length).trim() : value;
     if (
       separator < 1 ||
@@ -44,7 +60,12 @@ export function parseSpeechifyPronunciations(
         throw new Error(`Invalid native pronunciation on line ${index + 1}.`);
       rules.push({
         word,
-        spoken: kind === "ipa" ? normalizeEnglishIpa(spoken) : spoken,
+        spoken:
+          kind === "ipa"
+            ? normalizeEnglishIpa(spoken)
+            : kind === "lang"
+              ? normalizeLanguage(spoken)
+              : spoken,
         kind,
       });
     } else {
@@ -147,26 +168,29 @@ export type SpeechifyNativePronunciation =
   | { text: string; ipa: string }
   | { text: string; alias: string };
 
-/** Match complete words or phrases in normalized English input. */
+function matchesRule(input: string, word: string): boolean {
+  const escaped = word
+    .normalize("NFC")
+    .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+  return new RegExp(
+    "(^|[^\\p{L}\\p{M}\\p{N}_])" + escaped + "(?![\\p{L}\\p{M}\\p{N}_])",
+    "iu",
+  ).test(input.normalize("NFC"));
+}
+
+/** Match complete words or phrases in normalized input. */
 export function speechifyNativePronunciations(
   input: string,
   source?: string,
   includeAliases = true,
 ): SpeechifyNativePronunciation[] {
   if (!source?.trim()) return [];
-  const text = input.normalize("NFC");
   const matches = parseSpeechifyPronunciations(source)
-    .filter((rule) => {
-      if (!rule.kind || (!includeAliases && rule.kind === "alias"))
-        return false;
-      const escaped = rule.word
-        .normalize("NFC")
-        .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-      return new RegExp(
-        "(^|[^\\p{L}\\p{M}\\p{N}_])" + escaped + "(?![\\p{L}\\p{M}\\p{N}_])",
-        "iu",
-      ).test(text);
-    })
+    .filter(
+      (rule) =>
+        (rule.kind === "ipa" || (includeAliases && rule.kind === "alias")) &&
+        matchesRule(input, rule.word),
+    )
     .sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
   if (matches.length > 200)
     throw new Error("Speechify accepts at most 200 native rules per request.");
@@ -179,7 +203,7 @@ export function speechifyNativePronunciations(
 
 /** One plan for synthesis, cache identity, billing estimates and recovery.
  * Keep the configured English model for ordinary chunks. Promote only chunks
- * with matching IPA instructions. On older models, aliases are ordinary text
+ * with matching IPA or language instructions. On older models, aliases are ordinary text
  * substitutions, never a reason to switch models.
  */
 export function speechifyRequestPlan(
@@ -190,6 +214,7 @@ export function speechifyRequestPlan(
   input: string;
   model: string;
   pronunciations: SpeechifyNativePronunciation[];
+  language?: string;
 } {
   if (!source?.trim()) return { input: text, model, pronunciations: [] };
   const nativeAliases = model === "simba-3.5";
@@ -199,9 +224,26 @@ export function speechifyRequestPlan(
     source,
     nativeAliases,
   );
+  const languages = new Set(
+    parseSpeechifyPronunciations(source)
+      .filter((rule) => rule.kind === "lang" && matchesRule(input, rule.word))
+      .map((rule) => rule.spoken),
+  );
+  if (languages.size > 1)
+    throw new Error("Conflicting language rules in one audio chunk.");
+  const language = languages.values().next().value;
+  if (
+    language &&
+    language.split("-")[0] !== "en" &&
+    pronunciations.some((rule) => "ipa" in rule)
+  )
+    throw new Error(
+      "English IPA cannot be combined with a non-English language override in the same chunk. Use language rules for both words.",
+    );
   return {
     input,
-    model: pronunciations.length ? "simba-3.5" : model,
+    model: pronunciations.length || language ? "simba-3.5" : model,
     pronunciations,
+    ...(language ? { language } : {}),
   };
 }
