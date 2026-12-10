@@ -18,3 +18,10 @@ Draft #59 removes triple parsing of the same pronunciation dictionary within a s
 ## Review rules
 
 Every change must explain the user requirement, measured constraint, existing mechanism it replaces, what can be deleted, and evidence. Prefer fewer state owners and less repeated work over fewer files or arbitrary line counts. Preserve all provider support and paid audio. Characterize old working behavior before replacing it. Real audible order, distinct fixture content, local CPU/energy/IO and iPhone tests matter more than successful timing logs alone. No release or destructive migration without explicit approval.
+
+
+## Second cleanup: vault reference verification
+
+PR #59 completed full CI successfully (run 48618653209). PR #60 removes repeat cache key / two-slot metadata resolution from duplicate saves while retaining byte verification. Both playback and duplicate-save verification use one helper. Tests cover exactly two metadata reads rather than four and refusal to overwrite corrupt audio. Folder is captured consistently. CI required. Neither candidate merged or released.
+
+Identified next larger storage concern: PersistentVaultCache.writeAudio scans/stats the entire cache directory to enforce quota for each new chunk. Across a growing article this can become quadratic work and unnecessary iCloud metadata traffic. Do not bypass quota or use an unbounded stale total. Measure operations and design an incremental/reconciled quota inventory with explicit cross-device limitations, only if benefit warrants complexity. Existing integrity, orphan recovery, and billing barriers remain essential. Also defer ArticleCache/ChunkPlayer refactoring until playlist and current local playback changes are reconciled.
