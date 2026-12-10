@@ -208,16 +208,6 @@ export class ChunkPlayer {
 
     let resetRequired = false;
 
-    const loopMonitorTextForChanges = (): CancellablePromise<void> => {
-      return monitorTextForChanges(
-        this.activeAudioText,
-        BUFFER_AHEAD,
-      ).thenCancellable(() => {
-        resetRequired = true;
-        return loopMonitorTextForChanges();
-      });
-    };
-
     while (!this.isDestroyed) {
       this.cancelDemand?.cancel();
       this.cancelDemand = undefined;
@@ -257,7 +247,12 @@ export class ChunkPlayer {
             () => this.playbackTimelineEpoch,
           )
         : undefined;
-      this.cancelMonitorText = loopMonitorTextForChanges();
+      this.cancelMonitorText = monitorTextForChanges(
+        this.activeAudioText,
+        BUFFER_AHEAD,
+      ).thenCancellable(() => {
+        resetRequired = true;
+      });
       const [start, end] = getLoadedRange(this.activeAudioText);
       const transitionType = await this._onAudioAudioChanged(foreground);
       if (this.isDestroyed) return;
@@ -859,28 +854,18 @@ export const loadCheckLoop = (
 function monitorTextForChanges(
   active: ActiveAudioText,
   maxBufferAhead: number,
-): CancellablePromise<number> {
+): CancellablePromise<void> {
   const [low, high] = getLoadedRange(active);
   const toLoad = indexesToLoad(active, maxBufferAhead);
   const toMonitor = active.audio.chunks.slice(low, high + toLoad.length);
-
-  function getState() {
-    return toMonitor.map((x) => x.rawText);
-  }
-  function diffIndex(a: string[], b: string[]) {
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) {
-        return i;
-      }
-    }
-    return -1;
-  }
-  const before = getState();
+  const before = toMonitor.map((chunk) => chunk.rawText);
+  // Any edit requires the same reset. No need to track subsequent changes
+  // or allocate a new snapshot until the next playback transition.
   return CancellablePromise.from(
-    mobx.when(() => diffIndex(getState(), before) !== -1),
-  ).thenCancellable((x) => {
-    return diffIndex(getState(), before);
-  });
+    mobx.when(() =>
+      toMonitor.some((chunk, index) => chunk.rawText !== before[index]),
+    ),
+  );
 }
 
 type TransitionType =
