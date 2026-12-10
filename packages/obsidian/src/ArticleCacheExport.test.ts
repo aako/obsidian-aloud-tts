@@ -115,7 +115,7 @@ describe("native multipart MP3 ZIP export from verified cache", () => {
   });
 });
 
-describe("standalone MP3 export and saved prepared fallback", () => {
+describe("standalone MP3 export", () => {
   const article = {
     text,
     filename: "Article.md",
@@ -132,10 +132,6 @@ describe("standalone MP3 export and saved prepared fallback", () => {
     const read = vi
       .spyOn(vault, "getAudio")
       .mockResolvedValue({ data: frame.buffer, format: "mp3" });
-    const prepared = vi.spyOn(vault, "getPrepared").mockResolvedValue(null);
-    await expect(manager.prepareCachedMp3(job)).rejects.toThrow(
-      "No saved prepared copy",
-    );
     expect(read).not.toHaveBeenCalled();
     expect(binary.size).toBe(0);
     const path = await manager.exportStandaloneMp3(
@@ -148,7 +144,8 @@ describe("standalone MP3 export and saved prepared fallback", () => {
     expect(new Uint8Array(binary.get(path)!)).toEqual(
       new Uint8Array([...frame, ...frame]),
     );
-    expect(prepared).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(job.chunks.length);
+    expect(read.mock.calls.every((args) => args[3] === false)).toBe(true);
     expect(call).not.toHaveBeenCalled();
   });
 
