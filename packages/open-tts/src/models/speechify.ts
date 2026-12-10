@@ -1,3 +1,4 @@
+import { speechifySpokenText } from "./speechifyPronunciation";
 import type { TTSPluginSettings } from "../player/TTSPluginSettings";
 import { AzureRequestGate } from "./AzureRequestGate";
 import {
@@ -82,8 +83,12 @@ export interface SpeechifyVoice {
 }
 
 /** Plain-text requests; do not send SSML for this initial provider release. */
-export function speechifyCharacters(text: string): number {
-  return Array.from(text).length;
+export function speechifyCharacters(
+  text: string,
+  options?: TTSModelOptions,
+): number {
+  return Array.from(speechifySpokenText(text, options?.speechifyPronunciations))
+    .length;
 }
 
 async function speechifyError(response: SpeechifyHttpResponse): Promise<never> {
@@ -192,6 +197,7 @@ export async function speechifySynthesize(
   if (!options.voice?.trim()) throw new Error("Select a Speechify voice.");
   if (!["simba-3.0", "simba-3.2", "simba-3.5"].includes(options.model))
     throw new Error("Unsupported Speechify synthesis model.");
+  text = speechifySpokenText(text, options.speechifyPronunciations);
   if (!text.trim()) throw new Error("Cannot synthesize empty text.");
   const characters = speechifyCharacters(text);
   if (characters > 20000 || new TextEncoder().encode(text).length > 32000)
@@ -288,6 +294,9 @@ export const speechifyTextToSpeech: TTSModel = {
     apiUri: ENDPOINT,
     model: settings.speechifyModel,
     voice: settings.speechifyVoice,
+    ...(settings.speechifyPronunciations?.trim()
+      ? { speechifyPronunciations: settings.speechifyPronunciations }
+      : {}),
   }),
   validateConnection: async (settings) => {
     if (!settings.speechifyApiKey?.trim()) return REQUIRE_API_KEY;
