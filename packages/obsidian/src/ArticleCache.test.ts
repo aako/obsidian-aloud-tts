@@ -200,6 +200,12 @@ describe("article pre-caching", () => {
       AudioSystem["audioStore"]["activeText"]
     >;
     manager.system.audioStore.activeText = active;
+    const key = job.chunks[0].key;
+    job.chunks[0].key = "bad";
+    expect(manager.activePlaylist(active)).toBeUndefined();
+    manager.recordVerifiedAppend(active, 0, "bad", 10);
+    expect(job.chunks[0].duration).toBeUndefined();
+    job.chunks[0].key = key;
     manager.recordVerifiedAppend(active, 1, job.chunks[1].key, 2.5);
     expect(manager.activePlaylist(active)?.duration).toBe(0);
     manager.recordVerifiedAppend(active, 0, "wrong-key", 5);
