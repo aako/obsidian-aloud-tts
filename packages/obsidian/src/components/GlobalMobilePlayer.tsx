@@ -8,7 +8,7 @@ import {
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
-import { playlistSentenceAtTime } from "../ArticleCache";
+import { playlistSentenceAtTime } from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
