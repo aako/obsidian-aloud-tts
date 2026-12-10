@@ -225,3 +225,36 @@ describe("Explicit Speechify language overrides", () => {
     ).toThrow("English IPA cannot be combined");
   });
 });
+
+describe("Single dictionary render plan", () => {
+  it("matches the public substitution and native helpers for mixed rules", () => {
+    const dictionary =
+      "SQL = alias: sequel\nname = ipa: /wɪn/\nLacan = lang: fr-FR\nreport = summary";
+    for (const model of ["simba-3.2", "simba-3.5"]) {
+      for (const text of [
+        "SQL report.",
+        "Name's report.",
+        "Lacan's report.",
+        "Unrelated.",
+      ]) {
+        const input = speechifySpokenText(
+          text,
+          dictionary,
+          model !== "simba-3.5",
+        );
+        const pronunciations = speechifyNativePronunciations(
+          input,
+          dictionary,
+          model === "simba-3.5",
+        );
+        const language = text.startsWith("Lacan") ? "fr-FR" : undefined;
+        expect(speechifyRequestPlan(text, model, dictionary)).toEqual({
+          input,
+          model: pronunciations.length || language ? "simba-3.5" : model,
+          pronunciations,
+          ...(language ? { language } : {}),
+        });
+      }
+    }
+  });
+});
