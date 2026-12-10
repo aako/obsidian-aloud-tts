@@ -6,6 +6,7 @@ import {
   normalizeEnglishIpa,
   parseSpeechifyPronunciations,
   speechifyNativePronunciations,
+  speechifyRequestPlan,
   speechifySpokenText,
 } from "./speechifyPronunciation";
 
@@ -109,5 +110,49 @@ describe("Native Speechify pronunciation rules", () => {
         "mp3",
       ),
     ).toBe(hashAudioInputs("The name.", corrected, "mp3"));
+  });
+});
+
+describe("Per-chunk Speechify model routing", () => {
+  const source = "name = ipa: /wɪn/\nSQL = alias: sequel";
+
+  it("promotes a matching word, including possessives, not a substring", () => {
+    expect(
+      speechifyRequestPlan("The Name's report.", "simba-3.2", source),
+    ).toEqual({
+      input: "The Name's report.",
+      model: "simba-3.5",
+      pronunciations: [{ text: "name", ipa: "w ɪ n" }],
+    });
+    expect(speechifyRequestPlan("The names.", "simba-3.2", source)).toEqual({
+      input: "The names.",
+      model: "simba-3.2",
+      pronunciations: [],
+    });
+    expect(speechifyRequestPlan("SQL.", "simba-3.2", source)).toEqual({
+      input: "sequel.",
+      model: "simba-3.2",
+      pronunciations: [],
+    });
+  });
+
+  it("retains old 3.2 chunks and keys promoted chunks by the actual model", () => {
+    const base = speechifyTextToSpeech.convertToOptions({
+      ...DEFAULT_SETTINGS,
+      speechifyModel: "simba-3.2",
+    });
+    const hybrid = { ...base, speechifyPronunciations: source };
+    expect(hashAudioInputs("The names.", hybrid, "mp3")).toBe(
+      hashAudioInputs("The names.", base, "mp3"),
+    );
+    expect(hashAudioInputs("SQL.", hybrid, "mp3")).toBe(
+      hashAudioInputs("sequel.", base, "mp3"),
+    );
+    expect(hashAudioInputs("The name.", hybrid, "mp3")).not.toBe(
+      hashAudioInputs("The name.", base, "mp3"),
+    );
+    expect(hashAudioInputs("The name.", hybrid, "mp3")).toBe(
+      hashAudioInputs("The name.", { ...hybrid, model: "simba-3.5" }, "mp3"),
+    );
   });
 });
