@@ -829,7 +829,7 @@ export class ArticleCache {
         const chunk = chunks[index];
         await this.options(job, renderVoice);
         if (this.vault.folder !== renderFolder)
-          throw new Error("Cache folder changed. Resume the article to verify it.");
+          throw new Error("Cache folder changed. Resume to verify audio.");
         if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
