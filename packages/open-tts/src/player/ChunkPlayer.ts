@@ -194,24 +194,19 @@ export class ChunkPlayer {
     const BUFFER_AHEAD = this.system.config.playbackBuffer?.maxChunks ?? 8;
     const CHUNK_CONTEXT_SIZE = 3; // maybe make this configurable
 
-    let toReset: { indexes: number[] } | { all: true } | undefined = undefined;
+    let resetRequired = false;
 
     const loopMonitorTextForChanges = (): CancellablePromise<void> => {
       return monitorTextForChanges(
         this.activeAudioText,
         BUFFER_AHEAD,
-      ).thenCancellable((x) => {
-        if (!toReset) {
-          toReset = { indexes: [x] };
-        } else if (!("all" in toReset)) {
-          toReset.indexes.push(x);
-        }
+      ).thenCancellable(() => {
+        resetRequired = true;
         return loopMonitorTextForChanges();
       });
     };
 
     while (!this.isDestroyed) {
-      const foreground = this._shouldBeActive();
       this.cancelDemand?.cancel();
       this.cancelDemand = undefined;
       this.cancelMonitorText?.cancel();
@@ -223,18 +218,13 @@ export class ChunkPlayer {
       ) {
         this.system.audioSink.pause();
       }
-      if (toReset) {
-        if ("all" in toReset) {
-          await this._clearAudio();
-        } else if ("indexes" in toReset) {
-          // TODO - make this incremental, rather than a hard reset
-          await this._clearAudio();
-        } else {
-          throw new Error("Invalid reset state " + JSON.stringify(toReset));
-        }
-        toReset = undefined;
+      if (resetRequired) {
+        resetRequired = false;
+        await this._clearAudio();
       }
+      if (this.isDestroyed) return;
 
+      const foreground = this._shouldBeActive();
       this.cancelDemand = foreground
         ? loadCheckLoop(
             this.system,
@@ -264,7 +254,7 @@ export class ChunkPlayer {
         const position = this.activeAudioText.position;
         if (this.playlistSeek?.position !== position)
           this.playlistSeek = undefined;
-        if (start <= position && position <= end) {
+        if (start <= position && position < end) {
           const targetChunk = this.activeAudioText.audio.chunks[position];
           const requested = this.playlistSeek;
           const timelineStart =
@@ -291,19 +281,18 @@ export class ChunkPlayer {
             } catch {
               // A rejected seek must not leave playback reporting success.
               this.system.audioSink.pause();
-              toReset = { all: true };
+              resetRequired = true;
             }
           } else {
-            toReset = { all: true };
+            resetRequired = false;
             await this._clearAudio();
             continue;
           }
           if (this.isDestroyed) return;
         } else {
-          toReset = { all: true };
-          // hard immediate reset if the position is outside the bounds of the loaded audio
+          // Clear once; the following iteration loads the new position.
+          resetRequired = false;
           await this._clearAudio();
-          this.cancelDemand?.cancel();
 
           while (true) {
             // debounce the updates to the position
@@ -355,7 +344,7 @@ export class ChunkPlayer {
             seekedAtTime,
           );
           this.activeAudioText.setPosition(resolved);
-          toReset = { all: true };
+          resetRequired = true;
         } else {
           const position = getPositionAccordingToPlayback(
             this.activeAudioText,
@@ -363,7 +352,7 @@ export class ChunkPlayer {
           );
           this.activeAudioText.setPosition(position.position);
           if (position.type !== "Position") {
-            toReset = { all: true };
+            resetRequired = true;
           }
         }
       } else if (transitionType === "settings-changed") {
@@ -371,7 +360,7 @@ export class ChunkPlayer {
         // Discard the old provider/voice/pacing audio at the SAME sentence.
         // The next iteration cancels stale chunk loads and rebuilds the buffer
         // with fresh model options (including a distinct audio cache key).
-        toReset = { all: true };
+        resetRequired = true;
       } else if (transitionType === "play-paused") {
         // just reset the loop to re-watch the state
       }
