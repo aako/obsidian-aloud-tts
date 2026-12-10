@@ -21,10 +21,9 @@ export function configurableAudioCache(
       : new IndexedDBAudioStorage();
 
   let active: AudioCache = createCache();
-  // iCloud writes must never hold up playback. Serialize and deduplicate them;
-  // the article pre-cache worker can still explicitly await its own verified write.
-  let sharedSaveTail: Promise<void> = Promise.resolve();
-  const pendingSharedKeys = new Set<string>();
+  // The persistent store owns serialization. Track outstanding promises
+  // here only to settle recovery markers and drain on normal unload.
+  const pendingShared = new Map<string, Promise<void>>();
   // Retry only vault writes that failed for audio synthesized in this session.
   // Never silently promote unrelated old .tts/IndexedDB entries whose provider
   // provenance cannot be established from the legacy cache key.
@@ -39,9 +38,17 @@ export function configurableAudioCache(
     const sharedCache = persistent;
     if (!sharedCache || audio.format !== "mp3") return;
     const key = hashAudioInputs(text, options, audio.format);
-    if (pendingSharedKeys.has(key)) return;
-    pendingSharedKeys.add(key);
-    const queued = sharedSaveTail
+    // Queue immediately, so article rendering can join the same vault write.
+    // The microtask also handles synchronous throws from storage adapters.
+    let folder: string | undefined;
+    try {
+      folder = sharedCache.folder;
+    } catch {
+      // The save reports invalid folder settings through the usual error path.
+    }
+    const identity = JSON.stringify([folder, key]);
+    if (pendingShared.has(identity)) return;
+    const queued = Promise.resolve()
       .then(() => sharedCache.saveAudio(text, options, audio))
       .then(async () => {
         // Only a completed persistent-vault write may retire the journal.
@@ -61,8 +68,8 @@ export function configurableAudioCache(
           );
         }
       })
-      .finally(() => pendingSharedKeys.delete(key));
-    sharedSaveTail = queued.then(() => undefined);
+      .finally(() => pendingShared.delete(identity));
+    pendingShared.set(identity, queued);
   }
 
   function retryFailedSharedSave(
@@ -173,7 +180,7 @@ export function configurableAudioCache(
     async destroy() {
       cancelReaction();
       // Drain queued writes on normal plugin unload rather than abandon them.
-      await sharedSaveTail;
+      await Promise.all(pendingShared.values());
     },
   };
 }
