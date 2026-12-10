@@ -249,7 +249,7 @@ export function PlaybackTimeline({
           aria-label="Seek audio"
           aria-valuetext={
             duration
-              ? `${formatPlaybackTime(pending ?? current)} of ${formatPlaybackTime(duration)}`
+              ? `${formatPlaybackTime(pending ?? current)} of ${formatPlaybackTime(duration)}${state.durationIsPartial ? " cached" : ""}`
               : "Audio timing unavailable"
           }
           aria-description={
@@ -286,7 +286,10 @@ export function PlaybackTimeline({
           {status === "Available offline" && <span aria-hidden="true">✓ </span>}
           {status}
         </span>
-        <span>{formatPlaybackTime(duration || undefined)}</span>
+        <span>
+          {formatPlaybackTime(duration || undefined)}
+          {state.durationIsPartial && " cached"}
+        </span>
       </div>
       <span className="tts-v3-sr" role="status">
         {state.phase === "starting" ? "Preparing audio" : playbackStatus(state)}

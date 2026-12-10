@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
-import { ArticleCache, nextPreparationIndex } from "./ArticleCache";
+import {
+  ArticleCache,
+  nextPreparationIndex,
+  playlistSentenceAtTime,
+} from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 
 const text =
@@ -102,6 +106,51 @@ describe("article pre-caching", () => {
       manager.completedJobForReading({ ...opts, end: text.length - 1 }),
     ).toBeUndefined();
     expect(call).toHaveBeenCalledTimes(requests);
+  });
+
+  it("persists verified timing in article jobs and derives offsets without audio reads on reopen", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const vault = manager.vault;
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const track = buildTrack(opts);
+    const active = { audio: track, position: 0 } as NonNullable<
+      AudioSystem["audioStore"]["activeText"]
+    >;
+    manager.system.audioStore.activeText = active;
+    manager.recordVerifiedAppend(active, 1, job.chunks[1].key, 2.5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, "wrong-key", 5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, job.chunks[0].key, 1.25);
+    await manager.stop();
+
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    const reads = vi.spyOn(vault, "getAudio");
+    await reopened.load();
+    const timeline = reopened.activePlaylist(active)!;
+    expect(timeline).toMatchObject({
+      starts: [0, 1.25],
+      duration: 3.75,
+      complete: true,
+      verifiedOffline: false,
+    });
+    expect(playlistSentenceAtTime(timeline, 1.25)).toBe(1);
+    expect(playlistSentenceAtTime(timeline, 3.8)).toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("prioritizes the current listening path and fills earlier gaps", () => {

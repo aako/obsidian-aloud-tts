@@ -4,6 +4,18 @@
 
 This is the durable project handover, not a substitute for reading the current code or physical-device verification. Start with [AGENTS.md](../AGENTS.md) and [release instructions](../.github/ALOUD_RELEASE.md). Check `main`, `manifest.json`, PRs, and GitHub Actions before relying on this dated baseline.
 
+## Playlist-First Playback and Export — 2026-12-09
+
+[Draft PR #54](https://github.com/aako/obsidian-aloud-tts/pull/54) keeps
+original cached chunks as the ordinary playback source. The article job
+holds verified timing, and the rolling native buffer supplies the active
+media clock. A saved finite source remains an explicit fallback. Standalone
+MP3 assembly runs only on export. [Export behavior and earlier evidence](MP3_CONCAT_AUDITION.md)
+
+Published [ios.54](https://github.com/aako/obsidian-aloud-tts/releases/tag/0.15.1-ios.54)
+remains the rollback target. Acceptance still requires an untethered phone
+test for long locked pauses, AirPods, offline iCloud audio and thermal behavior.
+
 ## ios.51 Prerelease — 2026-12-09
 
 - `0.15.1-ios.51` is the Prepared Audio First prerelease authorized for physical iPhone acceptance through BRAT. Stable is the device-local default. Experimental is selected from the Aloud playback controls. [BRAT installation, exact-version rollback and iPhone checklist](../thoughts/shared/qa/2026-12-08-prepared-audio-transitions.md#install-ios51-through-brat)

@@ -189,7 +189,9 @@ export default class TTSPlugin extends Plugin {
         });
         menu.addItem((item) => {
           item
-            .setTitle(`${MARKETING_NAME}: Paste text to audio`)
+            .setTitle(
+              `${MARKETING_NAME}: Generate Audio from Clipboard (Uses TTS)`,
+            )
             .setIcon("clipboard")
             .onClick(async () => {
               const text = await navigator.clipboard.readText();
@@ -198,11 +200,10 @@ export default class TTSPlugin extends Plugin {
         });
         menu.addItem((item) => {
           item
-            .setTitle(`${MARKETING_NAME}: Export selection to audio`)
+            .setTitle(`${MARKETING_NAME}: Export Cached Selection Audio`)
             .setIcon("file-audio")
             .onClick(async () => {
-              const text = editor.getSelection();
-              this.bridge.exportAudio(text, false);
+              await this.bridge.openArticleCache("selection");
             });
         });
       }),
@@ -695,6 +696,14 @@ export default class TTSPlugin extends Plugin {
       config: () => ({
         backgroundLoaderIntervalMillis: 1000,
         playbackBuffer: { listeningSeconds: 120, maxChunks: 64 },
+        useNativeAppendTiming: true,
+        onVerifiedAppend: (active, position, key, duration) =>
+          this.articleCache?.recordVerifiedAppend(
+            active,
+            position,
+            key,
+            duration,
+          ),
       }),
     });
     this.articleCache = new ArticleCache(

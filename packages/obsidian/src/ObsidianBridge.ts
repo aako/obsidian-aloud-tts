@@ -16,6 +16,7 @@ import { createRoot, Root } from "react-dom/client";
 import { IsPlaying } from "./components/ObsidianIsPlaying";
 import {
   AudioStore,
+  IncompatibleMp3Error,
   AudioTextOptions,
   azureRequestGate,
   buildTrack,
@@ -28,7 +29,12 @@ import { TTSPluginSettingsStore } from "open-tts";
 import { TTSEditorBridge } from "@open-tts/ui";
 import { readingFingerprint } from "./ReadingProgress";
 import type { ReadingProgress } from "./ReadingProgress";
-import type { ArticleCache, ArticleJob } from "./ArticleCache";
+import {
+  playlistSentenceAtTime,
+  type ArticleCache,
+  type ArticleJob,
+  type ArticlePlaylistTimeline,
+} from "./ArticleCache";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
 import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
 import { PreparedPlaybackPanel } from "./components/PreparedPlaybackPanel";
@@ -112,6 +118,10 @@ export interface ObsidianBridge
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
   readonly stablePlaybackStalled?: boolean;
+  readonly playlistTimeline?: ArticlePlaylistTimeline;
+  playlistTime?(): number | undefined;
+  observePlaylistTime?(listener: () => void): () => void;
+  seekPlaylistTime?(seconds: number): void;
   readonly savedPositionInNote?: number;
 }
 
@@ -238,58 +248,53 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   saveDocumentAudio: () => Promise<void> = async () => {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (!view) {
-      new Notice("Open a note first to save its audio.");
+    if (!view?.file) {
+      new Notice("Open a saved note first to export its cached audio.");
       return;
     }
     const text = view.editor.getValue();
-    if (!text.trim()) {
-      new Notice("No text in the current note to convert.");
+    const cache = this.articleCache;
+    const job = cache?.completedJobForReading({
+      filename: view.file.path,
+      sourcePath: view.file.path,
+      text,
+      start: 0,
+      end: text.length,
+    });
+    if (!cache || !job) {
+      await this.openArticleCache("document");
       return;
     }
-    const baseName =
-      view.file?.basename?.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 60) ||
-      "aloud-document";
-    const hash = hashString(text, 32).toString(16).slice(0, 8);
-    const filename = `${baseName}-${hash}.mp3`;
 
     const destination = this.settings.settings.audioExportDestination;
-    let mode: "vault" | "download" =
-      destination === "vault" ? "vault" : "download";
-    if (destination === "prompt") {
-      const choice = await openExportDestinationModal(this.app);
-      if (!choice) return;
-      mode = choice;
-    }
+    const mode =
+      destination === "prompt"
+        ? await openExportDestinationModal(this.app)
+        : destination;
+    if (!mode) return;
 
-    new Notice("Generating audio, this may take some time…");
-    let bytes: ArrayBuffer;
+    const notice = new Notice("Checking cached audio…", 0);
     try {
-      bytes = await this.audio.exportAudio(text);
-    } catch (ex) {
-      if (ex instanceof DOMException && ex.name === "AbortError") {
-        new Notice("Audio export cancelled");
-        return;
-      }
-      console.error("Couldn't generate audio for document!", ex);
-      new Notice("Failed to generate audio");
-      return;
-    }
-
-    try {
-      if (mode === "vault") {
-        const folder = this.settings.settings.audioFolder;
-        const vaultPath = `${folder}/${filename}`;
-        await this.app.vault.adapter.mkdir(folder);
-        await this.app.vault.adapter.writeBinary(vaultPath, bytes);
-        new Notice(`Saved ${vaultPath}`);
-      } else {
-        triggerBrowserDownload(bytes, filename);
-        new Notice(`Downloaded ${filename}`);
-      }
-    } catch (ex) {
-      console.error("Couldn't save audio!", ex);
-      new Notice("Failed to save audio file");
+      const path = await cache.exportStandaloneMp3(
+        job,
+        this.settings.settings.audioFolder,
+        false,
+        (done, total) =>
+          notice.setMessage(
+            done === total
+              ? "Saving MP3…"
+              : `Checking and copying: ${done}/${total} chunks.`,
+          ),
+        undefined,
+        mode === "vault" ? undefined : triggerBrowserDownload,
+      );
+      new Notice(mode === "vault" ? `Saved ${path}` : `Downloaded ${path}`);
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : "MP3 export failed.");
+      if (error instanceof IncompatibleMp3Error)
+        await this.openArticleCache("document");
+    } finally {
+      notice.hide();
     }
   };
 
@@ -631,7 +636,6 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           }
         });
       },
-      "mp3",
       position,
       save,
       followActivePosition,
@@ -785,35 +789,58 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     if (this.isInnermazeContext) return;
     this.closePreparedPlayback();
     const cache = this.articleCache;
-    const progress = this.progress;
-    if (
-      this.preferredPlaybackEngine === "experimental" &&
-      cache &&
-      progress &&
-      !cache.isBusy &&
-      !this.audio.exportProgress
-    ) {
-      const job = cache.completedJobForReading(opts);
-      if (job) {
-        const position = opts.resumeChunkIndex ?? 0;
-        if (!Number.isSafeInteger(position) || !job.chunks[position])
-          throw new Error("Invalid prepared reading position.");
-        const save = async (index: number): Promise<void> => {
-          if (job.path !== opts.sourcePath)
-            throw new Error("Article moved during prepared playback.");
-          await progress.savePreparedPosition(opts, index, job.chunkType);
-        };
-        // This is a new explicit Play, not a handoff of the previous article.
-        this.audio.activeText?.pause();
-        this.openPreparedPanel(cache, job, opts, position, save, false);
-        return;
-      }
+    const completed = cache?.completedJobForReading(opts);
+    if (cache && opts.sourcePath && !completed) {
+      void cache.prepare(opts).catch((error: unknown) => {
+        console.warn("Aloud could not save the article playlist.", error);
+      });
     }
-    await this.audio.startPlayer(opts);
+    if (completed) await this.audio.startPlayer(opts, { cacheOnly: true });
+    else await this.audio.startPlayer(opts);
   }
 
   hasSavedReading(): boolean {
     return !!this.progress?.latest;
+  }
+
+  get playlistTimeline(): ArticlePlaylistTimeline | undefined {
+    const active = this.audio.activeText;
+    return active ? this.articleCache?.activePlaylist(active) : undefined;
+  }
+
+  playlistTime(): number | undefined {
+    const active = this.audio.activeText;
+    const timeline = this.playlistTimeline;
+    if (!active || !timeline) return undefined;
+    if (active.position < 0)
+      return timeline.complete ? timeline.duration : undefined;
+    const start = timeline.starts[active.position];
+    if (start === undefined) return undefined;
+    const localStart = active.currentChunk?.timelineStartSeconds;
+    const elapsed =
+      active.queue?.playlistOffset(active.position) ??
+      (localStart === undefined || !this.playbackSink
+        ? 0
+        : Math.max(0, this.playbackSink.currentTime - localStart));
+    const end = timeline.starts[active.position + 1] ?? timeline.duration;
+    return Math.min(end, start + elapsed);
+  }
+
+  observePlaylistTime(listener: () => void): () => void {
+    return (
+      this.playbackSink?.observePlaybackTime?.(listener) ?? (() => undefined)
+    );
+  }
+
+  seekPlaylistTime(seconds: number): void {
+    const active = this.audio.activeText;
+    const timeline = this.playlistTimeline;
+    if (!active?.queue || !timeline?.starts.length || !Number.isFinite(seconds))
+      return;
+    const time = Math.max(0, Math.min(seconds, timeline.duration));
+    const position = playlistSentenceAtTime(timeline, time);
+    if (position !== undefined)
+      active.queue.seekPlaylist(position, time - timeline.starts[position]);
   }
 
   get stablePlaybackStalled(): boolean {
@@ -1394,7 +1421,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           );
         },
         this.version,
-        (selected, format) => {
+        (selected) => {
           if (!this.articleCache) return;
           this.closePreparedPlayback();
           const modal = new PreparedPlaybackModal(
@@ -1404,7 +1431,6 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
             () => {
               if (this.preparedModal === modal) this.preparedModal = undefined;
             },
-            format,
           );
           this.preparedModal = modal;
           modal.open();

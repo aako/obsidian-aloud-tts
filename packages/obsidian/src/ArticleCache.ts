@@ -11,9 +11,12 @@ import {
   AudioSystem,
   AudioTextOptions,
   AudioData,
+  type ActiveAudioText,
   DecodedAudioData,
   type TTSModelOptions,
   assemblePreparedMp3,
+  assembleConcatenatedMp3,
+  parseConcatMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -45,11 +48,70 @@ export interface ArticleJob {
   chunks: {
     key: string;
     size: number;
+    start?: number;
+    end?: number;
+    duration?: number;
     state: "missing" | "cached" | "failed";
   }[];
   state: "paused" | "running" | "waiting" | "cancelled" | "complete" | "failed";
   message: string;
   generation: number;
+}
+
+/** Cumulative starts for the contiguous, timed prefix of an article. */
+export interface ArticlePlaylistTimeline {
+  starts: readonly number[];
+  duration: number;
+  complete: boolean;
+  verifiedOffline: boolean;
+}
+
+export function playlistTimeline(
+  chunks: ArticleJob["chunks"],
+  verifiedOffline: boolean,
+): ArticlePlaylistTimeline {
+  const starts: number[] = [];
+  let duration = 0;
+  for (const chunk of chunks) {
+    if (chunk.state !== "cached" || !validDuration(chunk.duration)) break;
+    starts.push(duration);
+    duration += chunk.duration;
+  }
+  return {
+    starts,
+    duration,
+    complete: starts.length === chunks.length,
+    verifiedOffline,
+  };
+}
+
+export function playlistSentenceAtTime(
+  timeline: ArticlePlaylistTimeline,
+  seconds: number,
+): number | undefined {
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > timeline.duration)
+    return undefined;
+  for (let index = timeline.starts.length - 1; index >= 0; index--)
+    if (timeline.starts[index] <= seconds) return index;
+  return undefined;
+}
+
+function validDuration(duration: number | undefined): duration is number {
+  return (
+    typeof duration === "number" && Number.isFinite(duration) && duration > 0
+  );
+}
+
+/** Timing for independently decodable CBR chunks without a gapless tag.
+ * Tagged and other inputs learn their actual native duration during playback. */
+function codedDuration(audio: AudioData): number | undefined {
+  if (audio.format !== "mp3") return undefined;
+  try {
+    const mp3 = parseConcatMp3(audio.data);
+    return mp3.hasTimingTag ? undefined : mp3.samples / mp3.format.sampleRate;
+  } catch {
+    return undefined;
+  }
 }
 
 interface PreparationStatus {
@@ -127,6 +189,13 @@ export class ArticleCache {
   private preparedGeneration = 0;
   private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
+  private readonly timingSaves = new Map<
+    ArticleJob,
+    {
+      timer: ReturnType<typeof setTimeout>;
+      folder: string;
+    }
+  >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
   private automaticTimer?: ReturnType<typeof setInterval>;
@@ -217,10 +286,8 @@ export class ArticleCache {
     return this.busy;
   }
 
-  private liveJobPosition(job: ArticleJob): number {
-    const active = this.system.audioStore.activeText;
-    if (
-      active &&
+  private matchesReading(job: ArticleJob, active: ActiveAudioText): boolean {
+    return (
       active.audio.sourcePath === job.path &&
       active.audio.sourceStart === job.start &&
       active.audio.sourceEnd === job.end &&
@@ -228,9 +295,88 @@ export class ArticleCache {
       active.audio.chunks.length === job.chunks.length &&
       this.voice() === job.voice &&
       this.system.settings.chunkType === job.chunkType
+    );
+  }
+
+  private liveJobPosition(job: ArticleJob): number {
+    const active = this.system.audioStore.activeText;
+    return active && this.matchesReading(job, active) ? active.position : -1;
+  }
+
+  // Local verification is deliberately separate from synced job state.
+  private readonly offlineJobs = mobx.observable.set<ArticleJob>();
+  private readonly activeTimelines = new WeakMap<
+    ActiveAudioText,
+    mobx.IComputedValue<ArticlePlaylistTimeline | undefined>
+  >();
+
+  activePlaylist(active: ActiveAudioText): ArticlePlaylistTimeline | undefined {
+    let timeline = this.activeTimelines.get(active);
+    if (!timeline) {
+      timeline = mobx.computed(
+        () => {
+          const job = this.jobs.find((candidate) =>
+            this.matchesReading(candidate, active),
+          );
+          if (!job) return undefined;
+          const options = this.system.ttsModel.convertToOptions(
+            this.system.settings,
+          );
+          if (
+            active.audio.chunks.some(
+              (chunk, index) =>
+                hashAudioInputs(chunk.text, options, "mp3") !==
+                job.chunks[index].key,
+            )
+          )
+            return undefined;
+          return playlistTimeline(job.chunks, this.offlineJobs.has(job));
+        },
+        { keepAlive: false },
+      );
+      this.activeTimelines.set(active, timeline);
+    }
+    return timeline.get();
+  }
+
+  recordVerifiedAppend(
+    active: ActiveAudioText,
+    index: number,
+    key: string,
+    duration: number,
+  ): void {
+    if (this.stopped || this.deletingAudio || !validDuration(duration)) return;
+    const job = this.jobs.find((candidate) =>
+      this.matchesReading(candidate, active),
+    );
+    const chunk = job?.chunks[index];
+    if (
+      !job ||
+      !chunk ||
+      chunk.key !== key ||
+      this.system.audioStore.activeText !== active
     )
-      return active.position;
-    return -1;
+      return;
+    if (
+      chunk.state === "cached" &&
+      chunk.duration !== undefined &&
+      Math.abs(chunk.duration - duration) < 0.001
+    )
+      return;
+    mobx.runInAction(() => {
+      job.chunks[index] = {
+        ...chunk,
+        state: "cached",
+        size: active.audio.chunks[index].audio?.data.byteLength ?? chunk.size,
+        start: active.audio.chunks[index].start,
+        end: active.audio.chunks[index].end,
+        duration,
+      };
+    });
+    if (this.timingSaves.has(job)) return;
+    const folder = this.vault.folder;
+    const timer = setTimeout(() => this.flushTiming(job), 750);
+    this.timingSaves.set(job, { timer, folder });
   }
 
   completedJobForActiveReading(): ArticleJob | undefined {
@@ -292,6 +438,7 @@ export class ArticleCache {
     this.stopped = false;
     mobx.runInAction(() => {
       this.jobs = [];
+      this.offlineJobs.clear();
     });
     if (!(await this.vault.adapter.exists(this.vault.folder))) return;
     const files = (await this.vault.adapter.list(this.vault.folder)).files;
@@ -355,11 +502,7 @@ export class ArticleCache {
     return result;
   }
 
-  async prepareCachedMp3(
-    job: ArticleJob,
-    progress: (done: number, total: number) => void = () => undefined,
-    saving: () => void = () => undefined,
-  ): Promise<CachedPreparedMp3> {
+  async prepareCachedMp3(job: ArticleJob): Promise<CachedPreparedMp3> {
     const preparation: PreparedCacheMetrics = {
       cache: "miss",
       bytes: 0,
@@ -395,39 +538,58 @@ export class ArticleCache {
       plan.count,
       preparation,
     );
-    if (cached) {
-      await plan.verify();
-      return { ...cached, preparation };
+    await plan.verify();
+    if (!cached) {
+      throw new Error(
+        "No saved prepared copy for this article. Use playlist playback or export an MP3 to play separately.",
+      );
     }
-    const result = await assemblePreparedMp3(
-      plan.count,
-      plan.read,
-      plan.decode,
-      progress,
-      preparation,
+    return { ...cached, preparation };
+  }
+
+  /** Export verified persistent audio without changing the active player. */
+  async exportStandaloneMp3(
+    job: ArticleJob,
+    directory: string,
+    reencode: boolean,
+    progress: (done: number, total: number) => void,
+    signal?: AbortSignal,
+    download?: (bytes: ArrayBuffer, filename: string) => void,
+  ): Promise<string> {
+    const plan = await this.preparedInput(job);
+    const read = async (index: number): Promise<AudioData> => {
+      signal?.throwIfAborted();
+      const audio = await plan.read(index);
+      if (!audio)
+        throw new Error(
+          "A verified cached audio chunk is unavailable. No synthesis was requested.",
+        );
+      return audio;
+    };
+    const report = (done: number, total: number): void => {
+      signal?.throwIfAborted();
+      progress(done, total);
+    };
+    const prepared = reencode
+      ? await assemblePreparedMp3(plan.count, read, plan.decode, report)
+      : await assembleConcatenatedMp3(plan.count, read, report);
+    await plan.verify();
+    signal?.throwIfAborted();
+    const folder = cacheFolder(directory);
+    const name =
+      (job.path.split("/").pop() ?? "Article")
+        .replace(/\.md$/i, "")
+        .replace(/[^a-zA-Z0-9_-]/g, "-")
+        .slice(0, 70) || "Article";
+    const filename = `${name}-${crypto.randomUUID()}.mp3`;
+    if (download) {
+      download(prepared.mp3, filename);
+      return filename;
+    }
+    const target = `${folder}/${filename}`;
+    return this.writeExport(target, prepared.mp3, () =>
+      signal?.throwIfAborted(),
     );
-    await plan.verify();
-    saving();
-    const at = performance.now();
-    try {
-      if (
-        !(await this.vault.savePrepared(
-          plan.folder,
-          key,
-          result,
-          plan.isCurrent,
-        ))
-      )
-        preparation.cache = "unsaved";
-    } catch {
-      // A disposable copy should never block verified playback on a full or
-      // temporarily read-only vault. The in-memory source is already complete.
-      preparation.cache = "unsaved";
-    }
-    preparation.saveMs = performance.now() - at;
-    preparation.bytes = result.mp3.byteLength;
-    await plan.verify();
-    return { ...result, preparation };
   }
 
   private async preparedInput(
@@ -507,26 +669,7 @@ export class ArticleCache {
     const prepared = await this.prepareCachedWav(job, progress);
     const folder = cacheFolder(directory);
     const target = `${folder}/Prepared-test-${crypto.randomUUID()}.wav`;
-    const temporary = `${target}.tmp`;
-    await ensureFolder(this.vault.adapter, folder);
-    if (await this.vault.adapter.exists(target))
-      throw new Error("Prepared test output already exists.");
-    try {
-      await this.vault.adapter.writeBinary(temporary, prepared.wav);
-      if (
-        (await this.vault.adapter.stat(temporary))?.size !==
-        prepared.wav.byteLength
-      )
-        throw new Error("Prepared test output write verification failed.");
-      if (await this.vault.adapter.exists(target))
-        throw new Error("Prepared test output already exists.");
-      await this.vault.adapter.rename(temporary, target);
-    } catch (error) {
-      if (await this.vault.adapter.exists(temporary))
-        await this.vault.adapter.remove(temporary);
-      throw error;
-    }
-    return target;
+    return this.writeExport(target, prepared.wav);
   }
 
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
@@ -564,21 +707,30 @@ export class ArticleCache {
         .replace(/[^a-zA-Z0-9_-]/g, "-")
         .slice(0, 70) || "Article";
     const target = `${folder}/${name}-${job.id}-cached-audio.zip`;
-    if (await this.vault.adapter.exists(target))
-      throw new Error(
-        "A cached export with this name already exists; nothing was overwritten.",
-      );
-    await ensureFolder(this.vault.adapter, folder);
+    return this.writeExport(target, zipped);
+  }
+
+  private async writeExport(
+    target: string,
+    bytes: ArrayBuffer,
+    check: () => void = () => undefined,
+  ): Promise<string> {
+    const { adapter } = this.vault;
+    await ensureFolder(adapter, target.slice(0, target.lastIndexOf("/")));
+    if (await adapter.exists(target))
+      throw new Error("An export with this name already exists.");
     const temp = `${target}.${crypto.randomUUID()}.tmp`;
     try {
-      await this.vault.adapter.writeBinary(temp, zipped);
-      const stat = await this.vault.adapter.stat(temp);
-      if (stat?.size !== zipped.byteLength)
-        throw new Error("Cached MP3 export write verification failed.");
-      await this.vault.adapter.rename(temp, target);
+      check();
+      await adapter.writeBinary(temp, bytes);
+      if ((await adapter.stat(temp))?.size !== bytes.byteLength)
+        throw new Error("Audio export write verification failed.");
+      if (await adapter.exists(target))
+        throw new Error("An export with this name already exists.");
+      check();
+      await adapter.rename(temp, target);
     } catch (error) {
-      if (await this.vault.adapter.exists(temp))
-        await this.vault.adapter.remove(temp);
+      if (await adapter.exists(temp)) await adapter.remove(temp);
       throw error;
     }
     return target;
@@ -678,7 +830,10 @@ export class ArticleCache {
   }
 
   async estimate(job: ArticleJob): Promise<CacheEstimate> {
+    const input = await this.preparedInput(job);
     const opts = await this.options(job);
+    let indexChanged = false;
+    const indexed = new Map<number, ArticleJob["chunks"][number]>();
     const chunks = buildTrack(opts, job.chunkType).chunks;
     const options = this.system.ttsModel.convertToOptions(this.system.settings);
     let cached = 0,
@@ -707,8 +862,27 @@ export class ArticleCache {
         // The normal playback lookup can hit IndexedDB or legacy .tts.
         // Verify persistent iCloud-capable storage separately, without TTS.
         try {
-          if (await this.vault.getAudio(chunk.text, options, "mp3")) {
+          const persistent =
+            audio.verifiedCacheKey === job.chunks[index].key
+              ? audio
+              : await this.vault.getAudio(chunk.text, options, "mp3", false);
+          if (persistent) {
             persistentCached++;
+            const current = job.chunks[index];
+            if (
+              current.state !== "cached" ||
+              !current.duration ||
+              current.start === undefined
+            ) {
+              indexed.set(index, {
+                ...current,
+                state: "cached",
+                size: persistent.data.byteLength,
+                start: chunk.start,
+                end: chunk.end,
+                duration: current.duration ?? codedDuration(persistent),
+              });
+            }
           }
         } catch {
           // Preserve a useful, non-destructive count when the audio exists
@@ -720,6 +894,31 @@ export class ArticleCache {
         missingKeys.add(job.chunks[index].key);
       }
     }
+    await input.verify();
+    mobx.runInAction(() => {
+      if (persistentCached === chunks.length) {
+        this.offlineJobs.add(job);
+        if (!this.busy && job.state === "paused") {
+          job.state = "complete";
+          job.message = "All original chunks verified on this device.";
+          indexChanged = true;
+        }
+      } else this.offlineJobs.delete(job);
+      for (const [index, next] of indexed) {
+        const current = job.chunks[index];
+        const duration = current.duration ?? next.duration;
+        if (
+          current.key === next.key &&
+          (current.state !== next.state ||
+            duration !== current.duration ||
+            current.start !== next.start)
+        ) {
+          job.chunks[index] = { ...next, duration };
+          indexChanged = true;
+        }
+      }
+    });
+    if (indexChanged) await this.save(job);
     const google = this.system.settings.modelProvider === "google_chirp";
     const azure = this.system.settings.modelProvider === "azure";
     const speechify = this.system.settings.modelProvider === "speechify";
@@ -895,9 +1094,10 @@ export class ArticleCache {
           await this.vault.saveAudio(chunk.text, options, audio);
           mobx.runInAction(() => {
             job.chunks[index] = {
-              key: job.chunks[index].key,
+              ...job.chunks[index],
               state: "cached",
               size: audio.data.byteLength,
+              duration: job.chunks[index].duration ?? codedDuration(audio),
             };
             if (job.state === "waiting") job.state = "running";
           });
@@ -936,6 +1136,7 @@ export class ArticleCache {
       )
         mobx.runInAction(() => {
           job.state = "complete";
+          this.offlineJobs.add(job);
           job.message =
             "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
         });
@@ -976,6 +1177,7 @@ export class ArticleCache {
         "Wait for the current chunk to finish before deleting audio.",
       );
     this.deletingAudio = true;
+    this.offlineJobs.clear();
     this.preparedGeneration++;
     try {
       const keys = new Set(job.chunks.map((chunk) => chunk.key));
@@ -993,6 +1195,7 @@ export class ArticleCache {
             if (job.chunks.some((target) => target.key === chunk.key)) {
               chunk.state = "missing";
               chunk.size = 0;
+              chunk.duration = undefined;
               item.state = "paused";
             }
       });
@@ -1002,7 +1205,21 @@ export class ArticleCache {
     }
   }
 
+  private flushTiming(job: ArticleJob): void {
+    const pending = this.timingSaves.get(job);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.timingSaves.delete(job);
+    if (pending.folder !== this.vault.folder || !this.jobs.includes(job))
+      return;
+    void this.save(job).catch((error: unknown) => {
+      console.warn("Aloud could not save the cached playlist timing.", error);
+    });
+  }
+
   private save(job: ArticleJob): Promise<void> {
+    clearTimeout(this.timingSaves.get(job)?.timer);
+    this.timingSaves.delete(job);
     mobx.runInAction(() => job.generation++);
     const data: ArticleJob = JSON.parse(JSON.stringify(job));
     const folder = this.vault.folder;
@@ -1021,6 +1238,7 @@ export class ArticleCache {
   }
 
   async stop(): Promise<void> {
+    for (const job of this.timingSaves.keys()) this.flushTiming(job);
     this.stopped = true;
     this.stopAutomaticCaching();
     this.requestController?.abort();
@@ -1029,9 +1247,11 @@ export class ArticleCache {
   }
 
   destroy(): void {
-    this.stopped = true;
-    this.stopAutomaticCaching();
-    this.requestController?.abort();
-    this.loader.destroy();
+    void this.stop().catch((error: unknown) => {
+      console.warn(
+        "Aloud could not flush article snapshots on shutdown.",
+        error,
+      );
+    });
   }
 }

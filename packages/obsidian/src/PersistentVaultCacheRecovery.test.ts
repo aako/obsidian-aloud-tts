@@ -65,7 +65,7 @@ describe("restart recovery of already-written vault audio", () => {
     const key = addFinal(binaries, "Sentence with paid audio", audio);
     expect(
       await cache.getAudio("Sentence with paid audio", options, "mp3"),
-    ).toEqual({ format: "mp3", data: audio });
+    ).toEqual({ format: "mp3", data: audio, verifiedCacheKey: key });
     const reference = JSON.parse(
       textFiles.get(`${folder}/${key}.a.json`) ?? "",
     );
@@ -82,7 +82,7 @@ describe("restart recovery of already-written vault audio", () => {
     );
     expect(
       await fresh.getAudio("Sentence with paid audio", options, "mp3"),
-    ).toEqual({ format: "mp3", data: audio });
+    ).toEqual({ format: "mp3", data: audio, verifiedCacheKey: key });
   });
 
   it("refuses ambiguous orphan MP3 candidates, without modifying either", async () => {
