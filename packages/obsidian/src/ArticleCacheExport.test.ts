@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
-import type { AudioData, AudioSystem, TTSModelOptions } from "open-tts";
+import {
+  IncompatibleMp3Error,
+  type AudioData,
+  type AudioSystem,
+  type TTSModelOptions,
+} from "open-tts";
 import { ArticleCache } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 
@@ -107,5 +112,65 @@ describe("native multipart MP3 ZIP export from verified cache", () => {
     );
     expect(adapter.writeBinary).not.toHaveBeenCalled();
     expect(binary.size).toBe(0);
+  });
+});
+
+describe("standalone MP3 export and saved prepared fallback", () => {
+  const article = {
+    text,
+    filename: "Article.md",
+    sourcePath: "Article.md",
+    start: 0,
+    end: text.length,
+  };
+
+  it("writes frame copies only on explicit export", async () => {
+    const { manager, vault, call, binary } = fixture();
+    const job = await manager.prepare(article);
+    const frame = new Uint8Array(288);
+    frame.set([255, 243, 164, 192]);
+    const read = vi
+      .spyOn(vault, "getAudio")
+      .mockResolvedValue({ data: frame.buffer, format: "mp3" });
+    const prepared = vi.spyOn(vault, "getPrepared").mockResolvedValue(null);
+    await expect(manager.prepareCachedMp3(job)).rejects.toThrow(
+      "No saved prepared copy",
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(binary.size).toBe(0);
+    const path = await manager.exportStandaloneMp3(
+      job,
+      "aloud",
+      false,
+      vi.fn(),
+    );
+    expect(path).toMatch(/^aloud\/Article-.*\.mp3$/);
+    expect(new Uint8Array(binary.get(path)!)).toEqual(
+      new Uint8Array([...frame, ...frame]),
+    );
+    expect(prepared).toHaveBeenCalledOnce();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes incompatible frames from missing audio and writes neither", async () => {
+    const { manager, vault, call, adapter } = fixture();
+    const job = await manager.prepare(article);
+    const read = vi.spyOn(vault, "getAudio").mockResolvedValue({
+      data: new Uint8Array([255, 242, 164, 192]).buffer,
+      format: "mp3",
+    });
+    await expect(
+      manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),
+    ).rejects.toBeInstanceOf(IncompatibleMp3Error);
+    read.mockResolvedValue({ data: new ArrayBuffer(23), format: "mp3" });
+    await expect(
+      manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),
+    ).rejects.toThrow("malformed or truncated");
+    read.mockResolvedValue(null);
+    await expect(
+      manager.exportStandaloneMp3(job, "aloud", false, vi.fn()),
+    ).rejects.toThrow("unavailable");
+    expect(adapter.writeBinary).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 });
