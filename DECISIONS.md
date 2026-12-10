@@ -160,3 +160,13 @@
 **Justification:** The existing sequence buffer already plays across appended boundaries and preserves the media session. Native range timing avoids a second decode at playback. A missing duration cannot establish later cumulative offsets, even though a later cached sentence can still be opened directly. A synced article record is not proof that every binary is resident on the current device.
 **Outcome:** applied
 **Ref:** PR #54, WebAudioSink, ArticleCache and the ios.52 preparation QA.
+
+## Q17 — Playlist Snapshot Writes — Tradeoff
+
+**Question:** How often should bursts of native lookahead timing reach the synced job file?
+**Options considered:** Write one complete snapshot per append / combine each short burst / postpone timing writes until playback ends.
+**Chosen:** Update the in-memory index on each verified append. Coalesce disk writes per article and flush pending timing on normal plugin unload.
+**Decided-by:** agent
+**Justification:** Mango appended 17 chunks during first-play startup for the 484-chunk fixture. Alternating full job snapshot writes at each append would create unnecessary iCloud activity during initial playback. A brief suspension can defer timing writes, while the original cache, billing journal and independently saved bookmarks remain durable.
+**Outcome:** applied
+**Ref:** PR #54 and the Mango playlist QA report.

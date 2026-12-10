@@ -189,6 +189,13 @@ export class ArticleCache {
   private preparedGeneration = 0;
   private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
+  private readonly timingSaves = new Map<
+    ArticleJob,
+    {
+      timer: ReturnType<typeof setTimeout>;
+      folder: string;
+    }
+  >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
   private automaticTimer?: ReturnType<typeof setInterval>;
@@ -366,9 +373,10 @@ export class ArticleCache {
         duration,
       };
     });
-    void this.save(job).catch((error: unknown) => {
-      console.warn("Aloud could not save the cached playlist timing.", error);
-    });
+    if (this.timingSaves.has(job)) return;
+    const folder = this.vault.folder;
+    const timer = setTimeout(() => this.flushTiming(job), 750);
+    this.timingSaves.set(job, { timer, folder });
   }
 
   completedJobForActiveReading(): ArticleJob | undefined {
@@ -1188,7 +1196,21 @@ export class ArticleCache {
     }
   }
 
+  private flushTiming(job: ArticleJob): void {
+    const pending = this.timingSaves.get(job);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.timingSaves.delete(job);
+    if (pending.folder !== this.vault.folder || !this.jobs.includes(job))
+      return;
+    void this.save(job).catch((error: unknown) => {
+      console.warn("Aloud could not save the cached playlist timing.", error);
+    });
+  }
+
   private save(job: ArticleJob): Promise<void> {
+    clearTimeout(this.timingSaves.get(job)?.timer);
+    this.timingSaves.delete(job);
     mobx.runInAction(() => job.generation++);
     const data: ArticleJob = JSON.parse(JSON.stringify(job));
     const folder = this.vault.folder;
@@ -1207,6 +1229,7 @@ export class ArticleCache {
   }
 
   async stop(): Promise<void> {
+    for (const job of this.timingSaves.keys()) this.flushTiming(job);
     this.stopped = true;
     this.stopAutomaticCaching();
     this.requestController?.abort();
@@ -1215,9 +1238,11 @@ export class ArticleCache {
   }
 
   destroy(): void {
-    this.stopped = true;
-    this.stopAutomaticCaching();
-    this.requestController?.abort();
-    this.loader.destroy();
+    void this.stop().catch((error: unknown) => {
+      console.warn(
+        "Aloud could not flush article snapshots on shutdown.",
+        error,
+      );
+    });
   }
 }
