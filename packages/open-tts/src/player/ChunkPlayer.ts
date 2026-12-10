@@ -400,6 +400,7 @@ export class ChunkPlayer {
   async _clearAudio() {
     this.cancelDemand?.cancel();
     this._rotateTimelineEpoch();
+    this.appendState.failure = undefined;
     this._clearChunks();
     this.chunkLoader.expireBefore();
     await this.system.audioSink.clearMedia();
@@ -865,6 +866,7 @@ interface LoadedChunk {
 /** One in-flight native append and timeline commit per player. */
 interface AppendState {
   pending?: Promise<void>;
+  failure?: { epoch: number; cause: unknown };
 }
 
 export const loadCheckLoop = (
@@ -897,6 +899,8 @@ export const loadCheckLoop = (
     // native buffer. Wait for that append's mapping before choosing a chunk.
     if (appendState.pending) await appendState.pending.catch(() => undefined);
     if (obsolete() || !owner) return;
+    const failure = appendState.failure;
+    if (failure?.epoch === epoch) throw failure.cause;
     const target = system.config.playbackBuffer;
     if (
       target &&
@@ -973,6 +977,11 @@ export const loadCheckLoop = (
     appendState.pending = pending;
     try {
       await pending;
+    } catch (cause) {
+      // Native bytes may already exist even when mapping fails. Refuse to
+      // append again in this epoch; a buffer reset permits a fresh attempt.
+      if (ownsTimeline()) appendState.failure = { epoch, cause };
+      throw cause;
     } finally {
       if (appendState.pending === pending) appendState.pending = undefined;
     }
