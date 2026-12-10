@@ -135,6 +135,27 @@ describe("restart recovery of already-written vault audio", () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects a valid binary referenced by the wrong chunk identity", async () => {
+    const { binaries, textFiles, cache, adapter } = fixture();
+    const other = addFinal(binaries, "Different sentence", otherAudio);
+    const key = hashAudioInputs("Expected sentence", options, "mp3");
+    const digest = checksum(otherAudio);
+    const value = {
+      file: `${other}-${digest}.mp3`,
+      digest,
+      size: otherAudio.byteLength,
+    };
+    textFiles.set(
+      `${folder}/${key}.a.json`,
+      JSON.stringify({ generation: 1, value }),
+    );
+    await expect(
+      cache.getAudio("Expected sentence", options, "mp3"),
+    ).rejects.toThrow("metadata is unavailable or corrupt");
+    expect(adapter.readBinary).not.toHaveBeenCalled();
+    expect(adapter.write).not.toHaveBeenCalled();
+  });
+
   it("preserves a corrupt metadata fail-closed barrier rather than overriding it", async () => {
     const { binaries, textFiles, cache } = fixture();
     const key = addFinal(binaries, "Metadata unavailable", audio);
