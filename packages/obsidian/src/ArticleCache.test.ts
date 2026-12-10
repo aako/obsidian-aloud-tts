@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
-import { ArticleCache, nextPreparationIndex } from "./ArticleCache";
+import {
+  ArticleCache,
+  nextPreparationIndex,
+  playlistSentenceAtTime,
+} from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 
 const text =
@@ -63,8 +67,9 @@ function fixture() {
     () => 500,
   );
   vi.spyOn(vault, "saveAudio").mockResolvedValue(undefined);
-  const manager = new ArticleCache(system, vault, async () => text);
-  return { manager, adapter, call, files, cached };
+  const readNote = vi.fn(async () => text);
+  const manager = new ArticleCache(system, vault, readNote);
+  return { manager, adapter, call, files, cached, readNote };
 }
 
 const managers: ArticleCache[] = [];
@@ -73,6 +78,81 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("reuses a complete Speechify article when only unrelated rules change", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 0,
+    });
+    let rules = "";
+    vi.spyOn(manager.system.ttsModel, "convertToOptions").mockImplementation(
+      () => ({
+        model: "simba-3.2",
+        voice: "reader",
+        ...(rules ? { speechifyPronunciations: rules } : {}),
+      }),
+    );
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    for (const chunk of audio.chunks)
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+      });
+    const original = await manager.prepare(opts);
+    await manager.start(original, false, () => true);
+    expect(original.state).toBe("complete");
+
+    rules = "Lacan = ipa: /l ə k ˈɑː n/";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(await manager.playbackOptions(original)).toEqual(opts);
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, isPlaying: true, position: 1 },
+    });
+    expect(manager.completedJobForActiveReading()).toBe(original);
+
+    // The word "reading" occurs in the first sentence only.
+    rules += "\nreading = reed ing";
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    expect(manager.completedJobForActiveReading()).toBeUndefined();
+    await expect(manager.playbackOptions(original)).rejects.toThrow(
+      "pronunciation changed",
+    );
+    const revised = await manager.prepare(opts);
+    expect(revised.id).not.toBe(original.id);
+    expect(revised.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(revised.chunks[1].key).toBe(original.chunks[1].key);
+    rules += "\nanotherunusedword = unused";
+    expect(await manager.prepare(opts)).toBe(revised);
+
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(2);
+
+    // ios.57 language overrides must obey the same revision semantics.
+    rules = "Lacan = lang: fr-FR";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    rules += "\nreading = lang: fr-FR";
+    const localized = await manager.prepare(opts);
+    expect(localized.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(localized.chunks[1].key).toBe(original.chunks[1].key);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(3);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("routes only matching complete saved readings to prepared playback", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
@@ -102,6 +182,57 @@ describe("article pre-caching", () => {
       manager.completedJobForReading({ ...opts, end: text.length - 1 }),
     ).toBeUndefined();
     expect(call).toHaveBeenCalledTimes(requests);
+  });
+
+  it("persists verified timing in article jobs and derives offsets without audio reads on reopen", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const vault = manager.vault;
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const track = buildTrack(opts);
+    const active = { audio: track, position: 0 } as NonNullable<
+      AudioSystem["audioStore"]["activeText"]
+    >;
+    manager.system.audioStore.activeText = active;
+    const key = job.chunks[0].key;
+    job.chunks[0].key = "bad";
+    expect(manager.activePlaylist(active)).toBeUndefined();
+    manager.recordVerifiedAppend(active, 0, "bad", 10);
+    expect(job.chunks[0].duration).toBeUndefined();
+    job.chunks[0].key = key;
+    manager.recordVerifiedAppend(active, 1, job.chunks[1].key, 2.5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, "wrong-key", 5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, job.chunks[0].key, 1.25);
+    await manager.stop();
+
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    const reads = vi.spyOn(vault, "getAudio");
+    await reopened.load();
+    const timeline = reopened.activePlaylist(active)!;
+    expect(timeline).toMatchObject({
+      starts: [0, 1.25],
+      duration: 3.75,
+      complete: true,
+      verifiedOffline: false,
+    });
+    expect(playlistSentenceAtTime(timeline, 1.25)).toBe(1);
+    expect(playlistSentenceAtTime(timeline, 3.8)).toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("prioritizes the current listening path and fills earlier gaps", () => {
@@ -301,7 +432,7 @@ describe("article pre-caching", () => {
   });
 
   it("plans a complete article without calling the speech provider", async () => {
-    const { manager, call } = fixture();
+    const { manager, call, readNote } = fixture();
     managers.push(manager);
     const job = await manager.prepare({
       text,
@@ -316,6 +447,7 @@ describe("article pre-caching", () => {
     expect(estimate.characters).toBeGreaterThan(0);
     expect(estimate.persistentCached).toBe(0);
     expect(estimate.localOnlyCached).toBe(0);
+    expect(readNote).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
     expect(job.state).toBe("paused");
   });

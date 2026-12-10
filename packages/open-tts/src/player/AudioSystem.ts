@@ -1,3 +1,4 @@
+import type { ActiveAudioText } from "./ActiveAudioText";
 import { AudioCache } from "./AudioCache";
 import { AudioSink } from "./AudioSink";
 import { AudioStore } from "./AudioStore";
@@ -10,6 +11,13 @@ export interface AudioSystemConfig {
   backgroundLoaderIntervalMillis: number;
   /** Optional bounded native playback runway; other clients retain eight chunks. */
   playbackBuffer?: { listeningSeconds: number; maxChunks: number };
+  useNativeAppendTiming?: boolean;
+  onVerifiedAppend?: (
+    active: ActiveAudioText,
+    index: number,
+    cacheKey: string,
+    duration: number,
+  ) => void;
 }
 
 export interface AudioSystem {

@@ -231,6 +231,29 @@ describe("AudioStore", () => {
       expect(active.isPlaying).toEqual(false);
     });
 
+    test("clears native media only once when jumping beyond the loaded range", async () => {
+      vi.useFakeTimers();
+      const sink = new FakeAudioSink({
+        decodeAudioData: async () => ({ duration: 5 }) as DecodedAudioData,
+      });
+      const clear = vi.spyOn(sink, "clearMedia");
+      const text = Array.from(
+        { length: 20 },
+        (_, index) => `This is distinct sentence number ${index}.`,
+      ).join(" ");
+      const active = await createActiveTrack({ text }, { audioSink: sink });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(active.audio.chunks).toHaveLength(20);
+      expect(active.audio.chunks[0].duration).toBe(5);
+      expect(active.audio.chunks[15].duration).toBeUndefined();
+      clear.mockClear();
+      active.setPosition(15);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(active.position).toBe(15);
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(active.audio.chunks[15].duration).toBe(5);
+    });
+
     test("should switch out the queue when the settings change", async () => {
       const tts = vi.mockObject(createTestModel());
       tts.call.mockReturnValue(

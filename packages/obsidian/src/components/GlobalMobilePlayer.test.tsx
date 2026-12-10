@@ -406,6 +406,8 @@ describe("global phone dock", () => {
         screen.getByRole("dialog", { name: "Listening Options" }),
       ).toBeTruthy();
       expect(screen.getByText("Manage article cache")).toBeTruthy();
+      expect(screen.queryByText("Playback engine")).toBeNull();
+      expect(screen.queryByText("Open Saved Prepared Player")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {

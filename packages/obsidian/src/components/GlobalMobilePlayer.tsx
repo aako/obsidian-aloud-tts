@@ -8,6 +8,7 @@ import {
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
+import { playlistSentenceAtTime } from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
@@ -194,10 +195,30 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
   );
+  const playlist = active && !prepared ? bridge.playlistTimeline : undefined;
+  const [, updateClock] = React.useState<number>();
+  React.useEffect(() => {
+    if (!visible || !playlist?.duration) return;
+    return bridge.observePlaylistTime?.(() => {
+      if (document.hidden) return;
+      const time = bridge.playlistTime?.();
+      updateClock(time === undefined ? undefined : Math.floor(time));
+    });
+  }, [bridge, visible, playlist?.duration]);
+  const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
   const timeForSentence = React.useCallback(
-    (index: number) => prepared?.timeForSentence(index),
-    [prepared],
+    (index: number) =>
+      prepared?.timeForSentence(index) ?? playlist?.starts[index],
+    [prepared, playlist],
   );
+  const seekTime = prepared
+    ? (seconds: number) => prepared.seek(seconds)
+    : playlist?.duration
+      ? (seconds: number) => {
+          bridge.seekPlaylistTime?.(seconds);
+          updateClock(Math.floor(seconds));
+        }
+      : undefined;
   const rate = settings.settings.playbackSpeed;
 
   React.useLayoutEffect(() => {
@@ -268,6 +289,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             ? active.audio.chunks.length - 1
             : active.position,
         count: active.audio.chunks.length,
+        elapsed: playlistElapsed,
+        duration: playlist?.duration || undefined,
+        durationIsPartial: playlist ? !playlist.complete : undefined,
+        preparedRanges: playlist?.duration
+          ? [[0, playlist.duration]]
+          : undefined,
+        availableOffline: playlist?.verifiedOffline,
       }
     : idlePlayback;
   const state = prepared?.presentation ?? stableState;
@@ -329,7 +357,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "engine" ||
         disclosure.page === "diagnostics" ||
         (disclosure.page === "speed" &&
           disclosure.anchor.dataset.disclosure === "more")
@@ -365,7 +392,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             </label>
             <button type="submit">Go to sentence</button>
           </form>
-          {prepared && state.duration && (
+          {seekTime && state.duration && (
             <form
               className="tts-v3-sentence-form tts-v3-time-form"
               onSubmit={(event) => {
@@ -383,7 +410,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                   field.reportValidity();
                   return;
                 }
-                closeAndRun(() => prepared.seek(seconds));
+                closeAndRun(() => seekTime(seconds));
               }}
             >
               <label>
@@ -537,16 +564,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
           </div>
           <div className="tts-v3-group">
-            <Option
-              onClick={() => show("engine")}
-              end={
-                bridge.preferredPlaybackEngine === "experimental"
-                  ? "Experimental ›"
-                  : "Stable ›"
-              }
-            >
-              Playback engine
-            </Option>
+            {prepared && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.setPlaybackEngine?.("stable"))
+                }
+              >
+                Return to Playlist
+              </Option>
+            )}
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>
@@ -577,37 +603,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
           </div>
         </>
-      )}
-      {disclosure.page === "engine" && (
-        <div className="tts-v3-group">
-          {(["stable", "experimental"] as const).map((engine) => (
-            <label className="tts-v3-option" key={engine}>
-              <span>{engine === "stable" ? "Stable" : "Experimental"}</span>
-              <input
-                type="radio"
-                name="aloud-engine"
-                value={engine}
-                checked={
-                  (bridge.preferredPlaybackEngine ?? "stable") === engine
-                }
-                onChange={() =>
-                  closeAndRun(() => void bridge.setPlaybackEngine?.(engine))
-                }
-              />
-            </label>
-          ))}
-          {!prepared &&
-            active &&
-            bridge.preferredPlaybackEngine === "experimental" && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.switchToPreparedPlayback?.())
-                }
-              >
-                Try prepared playback
-              </Option>
-            )}
-        </div>
       )}
       {disclosure.page === "diagnostics" && (
         <>
@@ -657,14 +652,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         sentenceAtTime={
           prepared && state.duration
             ? (seconds) => prepared.sentenceAtTime(seconds)
-            : undefined
+            : playlist?.duration
+              ? (seconds) => playlistSentenceAtTime(playlist, seconds)
+              : undefined
         }
         onScrub={listening ? setScrubbing : undefined}
-        seek={
-          prepared && state.duration
-            ? (seconds) => prepared.seek(seconds)
-            : undefined
-        }
+        seek={seekTime}
       />
       <div className="tts-v3-transport">
         <button

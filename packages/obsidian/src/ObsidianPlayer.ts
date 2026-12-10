@@ -14,9 +14,10 @@ export function configurableAudioCache(
   persistent?: PersistentVaultCache,
   synthesisJournal?: SpeechifySynthesisJournal,
 ): AudioCache & { destroy(): Promise<void> } {
+  const legacyVault = obsidianFileVault(app);
   const createCache = (): AudioCache =>
     settings.settings.cacheType === "vault"
-      ? obsidianFileVault(app)
+      ? legacyVault
       : new IndexedDBAudioStorage();
 
   let active: AudioCache = createCache();
@@ -133,16 +134,16 @@ export function configurableAudioCache(
         persistentError = error;
       }
       // An intact older/local copy remains playable if iCloud hasn't downloaded yet.
-      const legacy = await obsidianFileVault(app).getAudio(
-        text,
-        settings,
-        format,
-      );
+      const legacy = await legacyVault.getAudio(text, settings, format);
       if (legacy) {
         retryFailedSharedSave(text, settings, legacy, persistentError);
         return legacy;
       }
-      const local = await active.getAudio(text, settings, format);
+      // In vault mode the selected store is the legacy store just checked.
+      const local =
+        active === legacyVault
+          ? null
+          : await active.getAudio(text, settings, format);
       if (local) {
         retryFailedSharedSave(text, settings, local, persistentError);
         return local;

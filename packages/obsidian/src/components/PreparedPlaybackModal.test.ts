@@ -2,12 +2,12 @@ import * as mobx from "mobx";
 import type { App } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArticleCache, ArticleJob } from "../ArticleCache";
-import type { PreparedWav } from "../PreparedWav";
+import type { PreparedMp3 } from "open-tts";
 import { PreparedPlaybackModal } from "./PreparedPlaybackModal";
 import { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
 
-const prepared: PreparedWav = {
-  wav: new ArrayBuffer(44),
+const prepared: PreparedMp3 = {
+  mp3: new ArrayBuffer(44),
   sampleRate: 8000,
   channels: 1,
   duration: 2,
@@ -37,9 +37,9 @@ function fixture(transactional = false) {
     },
     { activeText: mobx.observable.ref, closePlayer: false },
   );
-  let finish: (value: PreparedWav) => void = () => undefined;
+  let finish: (value: PreparedMp3) => void = () => undefined;
   let fail: (reason: Error) => void = () => undefined;
-  const pending = new Promise<PreparedWav>((resolve, reject) => {
+  const pending = new Promise<PreparedMp3>((resolve, reject) => {
     finish = resolve;
     fail = reject;
   });
@@ -47,7 +47,7 @@ function fixture(transactional = false) {
     isBusy: false,
     system: { audioStore: store, settings: { playbackSpeed: 1 } },
     completedJobForActiveReading: () => job,
-    prepareCachedWav: vi.fn(() => pending),
+    prepareCachedMp3: vi.fn(() => pending),
   } as unknown as ArticleCache;
   const save = vi.fn(async (_position: number) => undefined);
   const released = vi.fn();
@@ -56,7 +56,6 @@ function fixture(transactional = false) {
     manager,
     job,
     released,
-    "wav",
     0,
     save,
   );
@@ -90,7 +89,6 @@ function fixture(transactional = false) {
         manager,
         job,
         released,
-        "wav",
         0,
         save,
         true,

@@ -48,10 +48,14 @@ export async function preparedAudioKey(
   chunkType: string,
   options: TTSModelOptions,
   keys: string[],
+  legacyDictionary = false,
 ): Promise<string> {
   if (!/^[a-f0-9]+$/.test(jobId)) throw new Error("Invalid prepared cache ID.");
   const rendering = { ...options };
   delete rendering.apiKey;
+  // Ordered verified keys already include the effective per-chunk speech.
+  // An unrelated dictionary rule must not change the prepared identity.
+  if (!legacyDictionary) delete rendering.speechifyPronunciations;
   const identity = JSON.stringify([
     SCHEMA,
     text,

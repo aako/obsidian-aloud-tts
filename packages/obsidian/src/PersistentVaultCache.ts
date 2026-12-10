@@ -207,7 +207,7 @@ export class PersistentVaultCache implements AudioCache {
         throw new Error(
           "Synced audio metadata refers to unavailable audio. No automatic paid regeneration.",
         );
-      return { data: saved, format };
+      return { data: saved, format, verifiedCacheKey: key };
     }
     const restored = {
       file: reference.file,
@@ -216,7 +216,7 @@ export class PersistentVaultCache implements AudioCache {
     };
     await writeSnapshot(this.adapter, base, 1, restored);
     await writeSnapshot(this.adapter, base, 2, restored);
-    return { data, format };
+    return { data, format, verifiedCacheKey: key };
   }
 
   constructor(
@@ -238,7 +238,7 @@ export class PersistentVaultCache implements AudioCache {
     if (format !== "mp3") return null;
     const key = hashAudioInputs(text, settings, format);
     const folder = this.folder;
-    let at = metrics ? performance.now() : 0;
+    const at = metrics ? performance.now() : 0;
     const saved = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
@@ -247,22 +247,31 @@ export class PersistentVaultCache implements AudioCache {
     if (metrics) metrics.chunkLookupMs += performance.now() - at;
     if (!saved)
       return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
+    return this.readVerifiedAudio(folder, key, saved.value, format, metrics);
+  }
+
+  /** Verify the exact reference already resolved by the caller. */
+  private async readVerifiedAudio(
+    folder: string,
+    key: string,
+    reference: ChunkReference,
+    format: MediaFormat,
+    metrics?: PreparedChunkReadMetrics,
+  ): Promise<AudioData> {
     try {
-      at = metrics ? performance.now() : 0;
-      const data = await this.adapter.readBinary(
-        `${folder}/${saved.value.file}`,
-      );
+      let at = metrics ? performance.now() : 0;
+      const data = await this.adapter.readBinary(`${folder}/${reference.file}`);
       if (metrics) {
         metrics.chunkReads++;
         metrics.chunkReadMs += performance.now() - at;
         at = performance.now();
       }
       const valid =
-        data.byteLength === saved.value.size &&
-        (await digest(data)) === saved.value.digest;
+        data.byteLength === reference.size &&
+        (await digest(data)) === reference.digest;
       if (metrics) metrics.chunkVerifyMs += performance.now() - at;
       if (!valid) throw new Error("checksum mismatch");
-      return { data, format };
+      return { data, format, verifiedCacheKey: key };
     } catch {
       throw new Error(
         "Cached audio is missing, corrupt, or awaiting iCloud download. Download the cache folder and retry. No automatic paid regeneration.",
@@ -346,11 +355,11 @@ export class PersistentVaultCache implements AudioCache {
       validReference,
     );
     if (existing) {
-      await this.getAudio(text, settings, audio.format);
+      await this.readVerifiedAudio(folder, key, existing.value, audio.format);
       return;
     }
     if (
-      (await this.getStorageSize()) + audio.data.byteLength >
+      (await this.getStorageSize(folder)) + audio.data.byteLength >
       this.limitMB() * 1024 * 1024
     )
       throw new Error(
@@ -386,20 +395,21 @@ export class PersistentVaultCache implements AudioCache {
   }
 
   async removeChunks(keys: string[]): Promise<void> {
-    if (!(await this.adapter.exists(this.folder))) return;
-    const files = (await this.adapter.list(this.folder)).files;
-    for (const key of keys) {
+    const selected = new Set(keys);
+    for (const key of selected) {
       if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
-      for (const path of files) {
-        const name = path.slice(this.folder.length + 1);
-        if (
-          path.startsWith(`${this.folder}/`) &&
-          (name === `${key}.a.json` ||
-            name === `${key}.b.json` ||
-            new RegExp(`^${key}-[a-f0-9]{64}\\.mp3$`).test(name))
-        )
-          await this.adapter.remove(path);
-      }
+    }
+    if (!selected.size) return;
+    const folder = this.folder;
+    if (!(await this.adapter.exists(folder))) return;
+    const files = (await this.adapter.list(folder)).files;
+    for (const path of files) {
+      if (!path.startsWith(`${folder}/`)) continue;
+      const name = path.slice(folder.length + 1);
+      const match = /^([a-f0-9]+)(?:\.[ab]\.json|-[a-f0-9]{64}\.mp3)$/.exec(
+        name,
+      );
+      if (match && selected.has(match[1])) await this.adapter.remove(path);
     }
   }
 }

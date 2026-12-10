@@ -14,6 +14,7 @@ export interface PlaybackPresentation {
   count: number;
   elapsed?: number;
   duration?: number;
+  durationIsPartial?: boolean;
   pendingTime?: number;
   preparedRanges?: readonly (readonly [number, number])[];
   availableOffline?: boolean;
