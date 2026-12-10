@@ -17,6 +17,7 @@ export type TTSPluginSettings = {
   azureMonthlyBudget: number;
   googleChirpMonthlyBudget: number;
   speechifyMonthlyBudget: number;
+  speechifyPronunciations?: string;
   /** Experimental extra end-of-sentence pause, in milliseconds. 0 preserves existing audio. */
   googleChirpSentencePauseMs: number;
   showPlayerView: PlayerViewMode;
@@ -264,6 +265,7 @@ export const DEFAULT_SETTINGS: TTSPluginSettings = {
   persistentCacheMaxMB: 1024,
   azureMonthlyBudget: 450000,
   googleChirpMonthlyBudget: 900000,
+  speechifyPronunciations: "",
   speechifyMonthlyBudget: 0, // Explicit opt-in; Speechify starter credits are not monthly.
   googleChirpSentencePauseMs: 0,
   googleChirpApiKey: "",
