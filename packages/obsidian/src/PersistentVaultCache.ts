@@ -238,7 +238,7 @@ export class PersistentVaultCache implements AudioCache {
     if (format !== "mp3") return null;
     const key = hashAudioInputs(text, settings, format);
     const folder = this.folder;
-    let at = metrics ? performance.now() : 0;
+    const at = metrics ? performance.now() : 0;
     const saved = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
