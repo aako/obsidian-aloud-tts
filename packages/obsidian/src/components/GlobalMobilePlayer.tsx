@@ -540,9 +540,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               </Option>
             )}
             {phase !== "idle" && (
-              <Option
-                onClick={() => closeAndRun(() => actions.stop())}
-              >
+              <Option onClick={() => closeAndRun(() => actions.stop())}>
                 Stop playback
               </Option>
             )}
