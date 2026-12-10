@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { createHash, webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hashAudioInputs } from "open-tts";
 import type { DataAdapter } from "obsidian";
 import {
   cacheFolder,
+  PersistentVaultCache,
   readSnapshot,
   writeSnapshot,
 } from "./PersistentVaultCache";
@@ -56,5 +59,52 @@ describe("persistent cache snapshots", () => {
       "",
     ])
       expect(() => cacheFolder(path)).toThrow();
+  });
+});
+
+describe("existing persistent audio verification", () => {
+  beforeEach(() => vi.stubGlobal("crypto", webcrypto));
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function fixture() {
+    const text = "A cached sentence.";
+    const settings = { model: "fixture" };
+    const data = new Uint8Array([1, 2, 3]).buffer;
+    const key = hashAudioInputs(text, settings, "mp3");
+    const digest = createHash("sha256")
+      .update(new Uint8Array(data))
+      .digest("hex");
+    const file = `${key}-${digest}.mp3`;
+    const reference = { file, size: data.byteLength, digest };
+    const storage = adapter();
+    await writeSnapshot(storage, `cache/${key}`, 1, reference);
+    await writeSnapshot(storage, `cache/${key}`, 2, reference);
+    const read = vi.spyOn(storage, "read");
+    const write = vi.spyOn(storage, "write");
+    const readBinary = vi.fn(async () => data.slice(0));
+    storage.readBinary = readBinary;
+    const cache = new PersistentVaultCache(storage, () => "cache", () => 500);
+    return { cache, text, settings, data, read, write, readBinary, file };
+  }
+
+  it("verifies an existing chunk without looking up its metadata twice", async () => {
+    const { cache, text, settings, data, read, write, readBinary, file } =
+      await fixture();
+    await cache.saveAudio(text, settings, { data, format: "mp3" });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(readBinary).toHaveBeenCalledTimes(1);
+    expect(readBinary).toHaveBeenCalledWith(`cache/${file}`);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("rejects corrupt existing bytes without overwriting the reference", async () => {
+    const { cache, text, settings, data, read, write, readBinary } =
+      await fixture();
+    readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    await expect(
+      cache.saveAudio(text, settings, { data, format: "mp3" }),
+    ).rejects.toThrow("missing, corrupt");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(write).not.toHaveBeenCalled();
   });
 });
