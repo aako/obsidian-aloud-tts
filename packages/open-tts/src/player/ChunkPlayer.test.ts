@@ -381,6 +381,19 @@ describe("native append ownership", () => {
     ]);
   });
 
+  it("does not retry an ambiguous failed append in the same epoch", async () => {
+    const f = fixture();
+    const previous = f.start();
+    await vi.waitFor(() => expect(f.append).toHaveBeenCalledTimes(1));
+    previous.cancel();
+    const next = f.start();
+    f.first.reject(new Error("Native append failed"));
+    await Promise.all([previous, next]);
+    await f.start();
+    expect(f.appended).toEqual([1]);
+    expect(f.chunks[0].timelineStartSeconds).toBeUndefined();
+  });
+
   it("does not publish timing from an invalidated native epoch", async () => {
     const f = fixture();
     const previous = f.start();
