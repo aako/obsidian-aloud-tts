@@ -1,7 +1,4 @@
-import {
-  speechifyNativePronunciations,
-  speechifySpokenText,
-} from "./speechifyPronunciation";
+import { speechifyRequestPlan } from "./speechifyPronunciation";
 import type { TTSPluginSettings } from "../player/TTSPluginSettings";
 import { AzureRequestGate } from "./AzureRequestGate";
 import {
@@ -90,8 +87,13 @@ export function speechifyCharacters(
   text: string,
   options?: TTSModelOptions,
 ): number {
-  return Array.from(speechifySpokenText(text, options?.speechifyPronunciations))
-    .length;
+  return Array.from(
+    speechifyRequestPlan(
+      text,
+      options?.model ?? "simba-3.2",
+      options?.speechifyPronunciations,
+    ).input,
+  ).length;
 }
 
 async function speechifyError(response: SpeechifyHttpResponse): Promise<never> {
@@ -200,15 +202,13 @@ export async function speechifySynthesize(
   if (!options.voice?.trim()) throw new Error("Select a Speechify voice.");
   if (!["simba-3.0", "simba-3.2", "simba-3.5"].includes(options.model))
     throw new Error("Unsupported Speechify synthesis model.");
-  text = speechifySpokenText(text, options.speechifyPronunciations);
-  const pronunciations = speechifyNativePronunciations(
+  const plan = speechifyRequestPlan(
     text,
+    options.model,
     options.speechifyPronunciations,
   );
-  if (pronunciations.length && options.model !== "simba-3.5")
-    throw new TTSErrorInfo(
-      "Native Speechify pronunciations require Simba 3.5. Select it or use spelling substitutions.",
-    );
+  text = plan.input;
+  const { model, pronunciations } = plan;
   if (!text.trim()) throw new Error("Cannot synthesize empty text.");
   const characters = speechifyCharacters(text);
   if (characters > 20000 || new TextEncoder().encode(text).length > 32000)
@@ -234,7 +234,7 @@ export async function speechifySynthesize(
         body: JSON.stringify({
           input: text,
           voice_id: options.voice,
-          model: options.model,
+          model,
           ...(pronunciations.length ? { pronunciations } : {}),
           ...(characters <= 2000 ? { audio_format: "mp3" } : {}),
         }),
