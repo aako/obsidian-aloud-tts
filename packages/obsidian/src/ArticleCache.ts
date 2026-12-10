@@ -686,8 +686,6 @@ export class ArticleCache {
   }
 
   private async preparedInput(
-
-  private async preparedInput(
     job: ArticleJob,
     metrics?: PreparedCacheMetrics,
   ): Promise<{
