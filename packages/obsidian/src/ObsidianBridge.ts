@@ -23,7 +23,7 @@ import {
   googleChirpRequestGate,
   speechifyRequestGate,
 } from "open-tts";
-import type { AudioSink, AudioText, AudioTextChunk } from "open-tts";
+import type { AudioSink } from "open-tts";
 import { hashString } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
 import { TTSEditorBridge } from "@open-tts/ui";
@@ -36,13 +36,6 @@ import {
   type ArticlePlaylistTimeline,
 } from "./ArticleManifest";
 import { ArticleCacheModal } from "./components/ArticleCacheModal";
-import { PreparedPlaybackModal } from "./components/PreparedPlaybackModal";
-import { PreparedPlaybackPanel } from "./components/PreparedPlaybackPanel";
-import {
-  localPlaybackEnginePreference,
-  type PlaybackEngine,
-  type PlaybackEnginePreference,
-} from "./PlaybackEnginePreference";
 import { selectCurrentArticleCacheJob } from "./components/ArticleCacheSelection";
 import { scrollToSpokenRange } from "./ReadingViewHighlight";
 import {
@@ -57,13 +50,6 @@ import {
 export interface ReadingSelectionAnchor {
   sourcePath: string;
   renderedText: string;
-}
-
-export interface PreparedReadingPosition {
-  audio: AudioText;
-  currentChunk: AudioTextChunk;
-  position: number;
-  isPlaying: boolean;
 }
 
 export interface ObsidianBridgeSpecifics {
@@ -93,8 +79,6 @@ export interface ObsidianBridge
   playFromHere(anchor?: ReadingSelectionAnchor): Promise<void>;
   playDocument(): Promise<void>;
   playCurrentNote?(): Promise<void>;
-  togglePreparedPlayback?(): boolean;
-  stepPreparedSentence?(direction: 1 | -1): boolean;
   openArticleCache(
     scope?: "document" | "selection" | "saved" | "manage",
   ): Promise<void>;
@@ -106,15 +90,9 @@ export interface ObsidianBridge
   jumpToPlayingLine(): boolean;
   retryCurrentSentence(): boolean;
   copyPlaybackDiagnostics(): Promise<boolean>;
-  closePreparedPlayback?(): void;
-  switchToPreparedPlayback?(): Promise<void>;
-  preparedPlayback?: PreparedPlaybackPanel;
-  readonly preparedReadingPosition?: PreparedReadingPosition;
-  readonly preparedArticle?: AudioText;
+  cancelPendingReading?(): void;
   readonly isListeningViewOpen?: boolean;
   setListeningViewOpen?(open: boolean): void;
-  preferredPlaybackEngine?: PlaybackEngine;
-  setPlaybackEngine?(engine: PlaybackEngine): Promise<void>;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
   readonly stablePlaybackStalled?: boolean;
@@ -162,13 +140,8 @@ type PdfFileView = {
 /** observable class for obsidian related implementation to activate audio */
 export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
-  private engineRequest = 0;
-  private preparedTrack?: AudioText;
+  private readingRequest = 0;
   isListeningViewOpen = false;
-  private preparedModal?: PreparedPlaybackModal;
-  preparedPlayback: PreparedPlaybackPanel | undefined = undefined;
-  preferredPlaybackEngine: PlaybackEngine = "stable";
-  private readonly enginePreference: PlaybackEnginePreference;
   // the editor that was last interacted with for playing audio.
   active: MarkdownFileInfo | null = null;
   activeEditorView: MarkdownView | null;
@@ -210,13 +183,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     readonly version?: string,
     private readonly playbackSink?: AudioSink,
   ) {
-    this.enginePreference = localPlaybackEnginePreference(
-      this.app.vault?.getName?.() ?? "",
-    );
-    this.preferredPlaybackEngine = this.enginePreference.read();
     mobx.makeObservable(this, {
-      preferredPlaybackEngine: mobx.observable,
-      preparedPlayback: mobx.observable.ref,
       active: mobx.observable.ref,
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
@@ -470,7 +437,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       (this.activeViewType === "markdown" &&
         frontmatter?.voice_archive === true);
     if (this.isInnermazeContext && !wasInnermaze) {
-      this.closePreparedPlayback();
+      this.cancelPendingReading();
       // Closing the track synchronously queues its final stable checkpoint and
       // invalidates automatic preparation and any in-flight player startup.
       this.audio.closePlayer();
@@ -478,264 +445,16 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
   };
 
-  private rememberEngine(engine: PlaybackEngine): void {
-    const saved = this.enginePreference.write(engine);
-    mobx.runInAction(() => {
-      this.preferredPlaybackEngine = engine;
-    });
-    if (!saved)
-      new Notice("Engine preference could not be saved for this device.");
-  }
-
-  async setPlaybackEngine(engine: PlaybackEngine): Promise<void> {
-    if (this.isInnermazeContext) return;
-    if (engine === "stable") {
-      this.engineRequest++;
-      if (this.preparedPlayback) await this.preparedPlayback.returnToStable();
-      else {
-        this.rememberEngine("stable");
-        this.closePreparedPlayback();
-      }
-      return;
-    }
-    if (this.preparedPlayback) {
-      this.preparedPlayback.cancelReturn();
-      return;
-    }
-    const active = this.audio.activeText;
-    this.rememberEngine("experimental");
-    if (
-      active?.audio.sourcePath &&
-      (!this.activeMarkdownPath ||
-        active.audio.sourcePath === this.activeMarkdownPath) &&
-      this.articleCache?.completedJobForActiveReading()
-    )
-      await this.switchToPreparedPlayback();
-  }
-
-  /** Explicit cache-only handoff; no provider requests from switching. */
-  async switchToPreparedPlayback(): Promise<void> {
-    if (
-      this.readingActionPending ||
-      this.isInnermazeContext ||
-      this.preparedModal ||
-      this.preparedPlayback
-    )
-      return;
-    const active = this.audio.activeText;
-    const cache = this.articleCache;
-    const progress = this.progress;
-    if (
-      !active ||
-      !cache ||
-      !progress ||
-      active.position < 0 ||
-      (this.activeMarkdownPath &&
-        active.audio.sourcePath !== this.activeMarkdownPath)
-    ) {
-      new Notice("Start a fully cached saved article first.");
-      return;
-    }
-    if (cache.isBusy || this.audio.exportProgress) {
-      new Notice("Finish or pause the current article render/export first.");
-      return;
-    }
-    const job = cache.completedJobForActiveReading();
-    if (!job) {
-      new Notice("Prepare the entire article before switching engines.");
-      return;
-    }
-    const request = ++this.engineRequest;
-    try {
-      const opts = await cache.playbackOptions(job);
-      if (
-        request !== this.engineRequest ||
-        this.isInnermazeContext ||
-        this.audio.activeText !== active ||
-        active.position < 0
-      )
-        return;
-      if (cache.isBusy || this.audio.exportProgress) {
-        new Notice("Finish or pause the current article render/export first.");
-        return;
-      }
-      const chunks = buildTrack(opts, job.chunkType).chunks;
-      const matches = chunks.every(
-        (chunk, i) => chunk.rawText === active.audio.chunks[i]?.rawText,
-      );
-      if (
-        cache.completedJobForActiveReading() !== job ||
-        chunks.length !== active.audio.chunks.length ||
-        !matches
-      )
-        throw new Error(
-          "The active reading changed. Restart before switching.",
-        );
-      const save = async (position: number): Promise<void> => {
-        if (job.path !== opts.sourcePath)
-          throw new Error("Article moved during prepared playback.");
-        await progress.savePreparedPosition(opts, position, job.chunkType);
-      };
-      this.openPreparedPanel(cache, job, opts, active.position, save, true);
-      this.rememberEngine("experimental");
-    } catch (error) {
-      if (request === this.engineRequest)
-        new Notice(error instanceof Error ? error.message : "Switch failed.");
-    }
-  }
-
-  get preparedArticle(): AudioText | undefined {
-    return this.preparedTrack;
-  }
-
   setListeningViewOpen(open: boolean): void {
     this.isListeningViewOpen = open;
   }
 
-  get preparedReadingPosition(): PreparedReadingPosition | undefined {
-    const panel = this.preparedPlayback;
-    const audio = this.preparedTrack;
-    const position = panel?.position;
-    if (!panel || !audio || position === undefined) return undefined;
-    const currentChunk = audio.chunks[position];
-    return currentChunk
-      ? { audio, currentChunk, position, isPlaying: panel.isPlaying }
-      : undefined;
-  }
-
-  togglePreparedPlayback(): boolean {
-    const panel = this.preparedPlayback;
-    if (!panel || panel.sourcePath !== this.activeMarkdownPath) return false;
-    panel.activatePrimary();
-    return true;
-  }
-
-  stepPreparedSentence(direction: 1 | -1): boolean {
-    const panel = this.preparedPlayback;
-    if (!panel || panel.sourcePath !== this.activeMarkdownPath) return false;
-    panel.stepSentence(direction);
-    return true;
-  }
-
-  private openPreparedPanel(
-    cache: ArticleCache,
-    job: ArticleJob,
-    opts: AudioTextOptions,
-    position: number,
-    save: (position: number) => Promise<void>,
-    followActivePosition: boolean,
-  ): void {
-    const panel = new PreparedPlaybackPanel(
-      cache,
-      job,
-      () => {
-        mobx.runInAction(() => {
-          if (this.preparedPlayback === panel) {
-            this.preparedTrack = undefined;
-            this.preparedPlayback = undefined;
-          }
-        });
-      },
-      position,
-      save,
-      followActivePosition,
-      () => this.rememberEngine("stable"),
-      ({ position, playing, signal }) =>
-        this.startCachedStable(opts, position, playing, signal),
-      followActivePosition ? () => this.rememberEngine("stable") : undefined,
-      () => this.activeMarkdownPath === job.path && !this.isInnermazeContext,
-      (index) => {
-        if (
-          this.preparedPlayback !== panel ||
-          this.activeMarkdownPath !== job.path
-        )
-          return;
-        panel.close();
-        this.openPreparedPanel(cache, job, opts, index, save, false);
-      },
-    );
-    mobx.runInAction(() => {
-      this.preparedTrack = buildTrack(opts, job.chunkType);
-      this.preparedPlayback = panel;
-    });
-    panel.open(!followActivePosition);
-  }
-
-  private async startCachedStable(
-    opts: AudioTextOptions,
-    position: number,
-    playing: boolean,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const cache = this.articleCache;
-    const job = cache?.completedJobForReading(opts);
-    if (!cache || !job)
-      throw new Error("The saved article or playback voice changed.");
-    const chunk = buildTrack(opts, job.chunkType).chunks[position];
-    const model = cache.system.ttsModel.convertToOptions(cache.system.settings);
-    if (
-      !chunk ||
-      !(await cache.vault.getAudio(chunk.text, model, "mp3", false))
-    )
-      throw new Error(
-        "Verified audio is unavailable for the selected sentence.",
-      );
-    if (signal.aborted) return;
-    const sink = this.playbackSink;
-    let active: Awaited<ReturnType<AudioStore["startPlayer"]>> | undefined;
-    let rejectPendingStart: ((error: DOMException) => void) | undefined;
-    // Only this trial may be stopped here. A newer Play can own the store by
-    // the time a rejected native promise is delivered.
-    const stop = (): void => {
-      if (!active || this.audio.activeText === active) this.audio.closePlayer();
-    };
-    const cancel = (): void => {
-      stop();
-      rejectPendingStart?.(
-        new DOMException("Engine switch cancelled.", "AbortError"),
-      );
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      active = await this.audio.startPlayer(
-        { ...opts, resumeChunkIndex: position },
-        { paused: true, cacheOnly: true },
-      );
-      if (signal.aborted || !playing) return;
-      if (!sink?.playUntilAudible)
-        throw new Error("Stable playback could not be started.");
-      let deadline: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          sink.playUntilAudible(),
-          new Promise<never>((_, reject) => {
-            rejectPendingStart = reject;
-            deadline = setTimeout(
-              () => reject(new Error("Stable playback did not start in time.")),
-              10000,
-            );
-          }),
-        ]);
-      } finally {
-        clearTimeout(deadline);
-      }
-    } catch (error) {
-      if (!signal.aborted && active) stop();
-      throw error;
-    } finally {
-      signal.removeEventListener("abort", cancel);
-    }
-  }
-
-  closePreparedPlayback(): void {
-    this.engineRequest++;
-    this.preparedPlayback?.close();
-    this.preparedModal?.close();
-    this.preparedModal = undefined;
+  cancelPendingReading(): void {
+    this.readingRequest++;
   }
 
   destroy: () => void = () => {
-    this.closePreparedPlayback();
+    this.cancelPendingReading();
     this.app.workspace?.off("active-leaf-change", this._setFocusedEditor);
     this.app.workspace?.off("layout-change", this._onLayoutChange);
     this.app.workspace?.off("file-open", this._onFileOpen);
@@ -766,7 +485,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       new Notice("No text selected to speak");
       return;
     }
-    this.closePreparedPlayback();
+    this.cancelPendingReading();
     this.isDetachedAudio = true;
     void this.audio
       .startPlayer({
@@ -787,7 +506,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   async playSavedReading(opts: AudioTextOptions): Promise<void> {
     this._setActiveEditor();
     if (this.isInnermazeContext) return;
-    this.closePreparedPlayback();
+    this.cancelPendingReading();
     const cache = this.articleCache;
     const completed = cache?.completedJobForReading(opts);
     if (cache && opts.sourcePath && !completed) {
@@ -909,10 +628,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   async resumeSavedReading(): Promise<void> {
     if (this.isInnermazeContext || this.readingActionPending) return;
     this.readingActionPending = true;
-    const request = this.engineRequest;
+    const request = this.readingRequest;
     try {
       const opts = await this.savedOptions();
-      if (!opts || request !== this.engineRequest) return;
+      if (!opts || request !== this.readingRequest) return;
       const position = this.progress?.positionFor(opts);
       if (position == null) {
         new Notice("The saved sentence no longer matches this article.");
@@ -921,7 +640,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       const file = this.app.vault.getAbstractFileByPath(opts.sourcePath!);
       if (file instanceof TFile)
         await this.app.workspace.getLeaf(false).openFile(file);
-      if (request !== this.engineRequest) return;
+      if (request !== this.readingRequest) return;
       await this.playSavedReading({ ...opts, resumeChunkIndex: position });
     } catch (error) {
       console.warn("Aloud: saved reading could not resume", error);
@@ -934,7 +653,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   jumpToPlayingLine(): boolean {
-    const active = this.preparedReadingPosition ?? this.audio.activeText;
+    const active = this.audio.activeText;
     const chunk = active?.currentChunk;
     const sourcePath = active?.audio.sourcePath;
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -1013,9 +732,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   async copyPlaybackDiagnostics(): Promise<boolean> {
-    const prepared = this.preparedPlayback;
-    const snapshot =
-      prepared?.diagnostics() ?? this.playbackSink?.getPlaybackDiagnostics?.();
+    const snapshot = this.playbackSink?.getPlaybackDiagnostics?.();
     if (!snapshot) {
       new Notice("Playback diagnostics are unavailable.");
       return false;
@@ -1043,10 +760,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         JSON.stringify(
           {
             pluginVersion: this.version ?? "unknown",
-            preferredEngine: this.preferredPlaybackEngine,
-            actualEngine: prepared
-              ? "prepared-experimental"
-              : "stable-streaming",
+            actualEngine: "playlist",
             playback: snapshot,
             synthesis: { provider, budget, gate: gate?.getDiagnostics() },
           },
@@ -1066,13 +780,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   async startOver(): Promise<void> {
     if (this.isInnermazeContext || this.readingActionPending) return;
-    const prepared = this.preparedPlayback;
-    if (prepared) {
-      prepared.startOver();
-      return;
-    }
     this.readingActionPending = true;
-    const request = this.engineRequest;
+    const request = this.readingRequest;
     try {
       const active = this.audio.activeText;
       let opts: AudioTextOptions | undefined;
@@ -1101,7 +810,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       } else {
         opts = await this.savedOptions();
       }
-      if (!opts || request !== this.engineRequest) return;
+      if (!opts || request !== this.readingRequest) return;
       active?.pause(); // Stop the old timeline before clearing its MediaSource.
       await this.progress?.resetToStart(opts);
       // Recreate detached/PDF playback without losing its status-bar menu.
@@ -1110,7 +819,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         return;
       }
       // startPlayer clears the MediaSource timeline: even chunk zero rewinds.
-      if (request !== this.engineRequest) return;
+      if (request !== this.readingRequest) return;
       await this.playSavedReading({ ...opts, resumeChunkIndex: 0 });
     } catch (error) {
       console.warn("Aloud: Start Over failed", error);
@@ -1278,14 +987,14 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const file = view?.file;
     if (this.isInnermazeContext || !file) return;
-    const request = this.engineRequest;
+    const request = this.readingRequest;
     try {
       const text =
         view.getMode() === "preview"
           ? await this.app.vault.read(file)
           : view.editor.getValue();
       if (
-        request !== this.engineRequest ||
+        request !== this.readingRequest ||
         this.isInnermazeContext ||
         this.activeMarkdownPath !== file.path
       )
@@ -1421,20 +1130,6 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           );
         },
         this.version,
-        (selected) => {
-          if (!this.articleCache) return;
-          this.closePreparedPlayback();
-          const modal = new PreparedPlaybackModal(
-            this.app,
-            this.articleCache,
-            selected,
-            () => {
-              if (this.preparedModal === modal) this.preparedModal = undefined;
-            },
-          );
-          this.preparedModal = modal;
-          modal.open();
-        },
       ).open();
     } catch (error) {
       new Notice(
