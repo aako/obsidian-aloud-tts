@@ -86,24 +86,23 @@ describe("existing persistent audio verification", () => {
     return { cache, text, settings, data, read, write, readBinary, file };
   }
 
-  it("verifies an existing chunk without looking up its metadata twice", async () => {
-    const { cache, text, settings, data, read, write, readBinary, file } =
-      await fixture();
-    await cache.saveAudio(text, settings, { data, format: "mp3" });
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(readBinary).toHaveBeenCalledTimes(1);
-    expect(readBinary).toHaveBeenCalledWith(`cache/${file}`);
-    expect(write).not.toHaveBeenCalled();
+  it("looks up existing metadata once", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    expect(f.readBinary).toHaveBeenCalledWith(`cache/${f.file}`);
+    expect(f.write).not.toHaveBeenCalled();
   });
 
-  it("rejects corrupt existing bytes without overwriting the reference", async () => {
-    const { cache, text, settings, data, read, write, readBinary } =
-      await fixture();
-    readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
-    await expect(
-      cache.saveAudio(text, settings, { data, format: "mp3" }),
-    ).rejects.toThrow("missing, corrupt");
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(write).not.toHaveBeenCalled();
+  it("rejects corrupt audio without overwriting", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    const saved = f.cache.saveAudio(f.text, f.settings, audio);
+    await expect(saved).rejects.toThrow("missing, corrupt");
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.write).not.toHaveBeenCalled();
   });
 });
