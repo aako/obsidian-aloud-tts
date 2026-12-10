@@ -1,3 +1,4 @@
+import type { MediaAppendRange } from "../player/AudioSink";
 import * as mobx from "mobx";
 import {
   AudioSink,
@@ -285,9 +286,12 @@ export class WebAudioSink implements AudioSink {
   private nativePlay?: Promise<void>;
   private mediaQueue: Promise<void> = Promise.resolve();
 
-  private enqueueMedia(operation: () => Promise<void>): Promise<void> {
+  private enqueueMedia<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.mediaQueue.then(operation);
-    this.mediaQueue = pending.catch(() => undefined);
+    this.mediaQueue = pending.then(
+      () => undefined,
+      () => undefined,
+    );
     return pending;
   }
 
@@ -407,6 +411,15 @@ export class WebAudioSink implements AudioSink {
     }
   }
 
+  observePlaybackTime(listener: () => void): () => void {
+    this._audio.addEventListener("timeupdate", listener);
+    this._audio.addEventListener("seeked", listener);
+    return () => {
+      this._audio.removeEventListener("timeupdate", listener);
+      this._audio.removeEventListener("seeked", listener);
+    };
+  }
+
   get currentTime(): number {
     return this._audio.currentTime;
   }
@@ -466,7 +479,7 @@ export class WebAudioSink implements AudioSink {
     this._updateTrackStatus();
   }
 
-  appendMedia(data: ArrayBuffer): Promise<void> {
+  appendMedia(data: ArrayBuffer): Promise<MediaAppendRange | void> {
     return this.enqueueMedia(() => this.appendMediaNow(data)).catch(
       (error: unknown) => {
         this.handleMediaBufferFailure();
@@ -485,18 +498,27 @@ export class WebAudioSink implements AudioSink {
     );
   }
 
-  private async appendMediaNow(data: ArrayBuffer): Promise<void> {
+  private async appendMediaNow(
+    data: ArrayBuffer,
+  ): Promise<MediaAppendRange | void> {
     await onceBuffUpdateEnd(this._sourceBuffer);
     const buffered = this._sourceBuffer.buffered;
+    const start = buffered.length > 0 ? buffered.end(buffered.length - 1) : 0;
     if (buffered.length > 0) {
-      this._sourceBuffer.timestampOffset = buffered.end(buffered.length - 1);
+      this._sourceBuffer.timestampOffset = start;
       await onceBuffUpdateEnd(this._sourceBuffer);
     }
     this._sourceBuffer.appendBuffer(data);
     await onceBuffUpdateEnd(this._sourceBuffer);
+    const updated = this._sourceBuffer.buffered;
+    const last = updated.length - 1;
+    const end = last >= 0 ? updated.end(last) : start;
+    const contiguous = last >= 0 && updated.start(last) <= start + 0.002;
     await this._evictOldBufferData();
     this.loopCheckCompletion();
     this._updateTrackStatus();
+    if (contiguous && Number.isFinite(end) && end > start)
+      return { start, end };
   }
 
   private static readonly MAX_BUFFER_BEHIND_SECS = 60;
