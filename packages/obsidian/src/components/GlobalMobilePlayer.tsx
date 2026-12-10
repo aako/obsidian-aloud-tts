@@ -357,7 +357,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "engine" ||
         disclosure.page === "diagnostics" ||
         (disclosure.page === "speed" &&
           disclosure.anchor.dataset.disclosure === "more")
@@ -565,12 +564,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
           </div>
           <div className="tts-v3-group">
-            <Option
-              onClick={() => show("engine")}
-              end={prepared ? "Saved Prepared ›" : "Playlist ›"}
-            >
-              Playback engine
-            </Option>
+            {prepared && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.setPlaybackEngine?.("stable"))
+                }
+              >
+                Return to Playlist
+              </Option>
+            )}
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>
@@ -601,31 +603,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
           </div>
         </>
-      )}
-      {disclosure.page === "engine" && (
-        <div className="tts-v3-group">
-          {prepared ? (
-            <Option
-              onClick={() =>
-                closeAndRun(() => void bridge.setPlaybackEngine?.("stable"))
-              }
-            >
-              Return to Playlist
-            </Option>
-          ) : active?.audio.sourcePath ? (
-            <Option
-              onClick={() =>
-                closeAndRun(() => void bridge.switchToPreparedPlayback?.())
-              }
-            >
-              Open Saved Prepared Player
-            </Option>
-          ) : (
-            <p className="tts-v3-detail">
-              Start a cached article to open its saved prepared copy.
-            </p>
-          )}
-        </div>
       )}
       {disclosure.page === "diagnostics" && (
         <>
