@@ -169,9 +169,7 @@ export type SpeechifyNativePronunciation =
   | { text: string; alias: string };
 
 function matchesRule(input: string, word: string): boolean {
-  const escaped = word
-    .normalize("NFC")
-    .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+  const escaped = word.normalize("NFC").replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
   return new RegExp(
     "(^|[^\\p{L}\\p{M}\\p{N}_])" + escaped + "(?![\\p{L}\\p{M}\\p{N}_])",
     "iu",
