@@ -34,6 +34,40 @@ beforeEach(() => {
 });
 
 describe("Speechify streaming", () => {
+  it("sends native pronunciation instructions without altering the source or billing count", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      headers: { get: () => "audio/mpeg" },
+      json: async () => ({ audio_format: "mp3", audio_data: "//uQAQ==" }),
+    } as unknown as Response);
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyModel: "simba-3.5",
+      speechifyPronunciations: "name = ipa: /wɪn/\nother = alias: long replacement",
+    });
+    await speechifySynthesize("The name.", queued, settings);
+    const config = fetchSpy.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(config.body))).toMatchObject({
+      input: "The name.",
+      pronunciations: [{ text: "name", ipa: "w ɪ n" }],
+    });
+    expect(speechifyRequestGate.used).toBe("The name.".length);
+  });
+
+  it("rejects unsupported native rules before any request or budget reservation", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const queued = speechifyTextToSpeech.convertToOptions({
+      ...settings,
+      speechifyModel: "simba-3.2",
+      speechifyPronunciations: "name = ipa: w ɪ n",
+    });
+    await expect(
+      speechifySynthesize("The name.", queued, settings),
+    ).rejects.toThrow("require Simba 3.5");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(speechifyRequestGate.used).toBe(0);
+  });
+
   it("sends the queued pronunciation substitution and counts its actual characters", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
