@@ -695,13 +695,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     </div>
   );
   if (!listening) return transport;
+  const highlightPosition =
+    phase === "starting" || phase === "waiting" ? undefined : position;
   return createPortal(
     <ListeningView
       modal={listening}
       article={active?.audio}
-      position={
-        phase === "starting" || phase === "waiting" ? undefined : position
-      }
+      position={highlightPosition}
       timeForSentence={state.duration ? timeForSentence : undefined}
       following={following}
       setFollowing={setFollowing}
