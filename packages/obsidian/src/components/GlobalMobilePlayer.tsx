@@ -26,7 +26,7 @@ import {
 import { PlaybackTimeline } from "./PlaybackTimeline";
 import { ListeningView, ListeningViewModal } from "./ListeningView";
 
-/** The active Markdown pane owns the controls. Neither engine depends on it. */
+/** The active Markdown pane owns the controls. Playback does not depend on it. */
 export class GlobalMobilePlayerHost {
   private readonly container: HTMLElement;
   private readonly root: Root;
@@ -187,15 +187,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
-  const prepared =
-    bridge.preparedPlayback?.sourcePath === path
-      ? bridge.preparedPlayback
-      : undefined;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
   );
-  const playlist = active && !prepared ? bridge.playlistTimeline : undefined;
+  const playlist = active ? bridge.playlistTimeline : undefined;
   const [, updateClock] = React.useState<number>();
   React.useEffect(() => {
     if (!visible || !playlist?.duration) return;
@@ -207,18 +203,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [bridge, visible, playlist?.duration]);
   const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
   const timeForSentence = React.useCallback(
-    (index: number) =>
-      prepared?.timeForSentence(index) ?? playlist?.starts[index],
-    [prepared, playlist],
+    (index: number) => playlist?.starts[index],
+    [playlist],
   );
-  const seekTime = prepared
-    ? (seconds: number) => prepared.seek(seconds)
-    : playlist?.duration
-      ? (seconds: number) => {
-          bridge.seekPlaylistTime?.(seconds);
-          updateClock(Math.floor(seconds));
-        }
-      : undefined;
+  const seekTime = playlist?.duration
+    ? (seconds: number) => {
+        bridge.seekPlaylistTime?.(seconds);
+        updateClock(Math.floor(seconds));
+      }
+    : undefined;
   const rate = settings.settings.playbackSpeed;
 
   React.useLayoutEffect(() => {
@@ -271,7 +264,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
 
   if (!visible) return null;
-  const stableState: PlaybackPresentation = active
+  const state: PlaybackPresentation = active
     ? {
         phase: active.error
           ? "failed"
@@ -298,7 +291,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         availableOffline: playlist?.verifiedOffline,
       }
     : idlePlayback;
-  const state = prepared?.presentation ?? stableState;
   const { phase, position, count } = state;
   const show = (
     page: PlaybackDisclosurePage,
@@ -309,8 +301,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
   const jump = (index: number): void => {
     if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    if (prepared) prepared.jump(index);
-    else active?.setPosition(index);
+    active?.setPosition(index);
   };
   const step = (direction: 1 | -1): void => {
     if (position === undefined || count < 1) return;
@@ -319,9 +310,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const cancel =
     phase === "starting" || phase === "waiting" || phase === "seeking";
   const primary = (): void => {
-    if (prepared) {
-      prepared.activatePrimary();
-    } else if (active) {
+    if (active) {
       if (phase === "failed") bridge.retryCurrentSentence();
       else if (cancel || phase === "playing") active.pause();
       else {
@@ -348,8 +337,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           ? "Replay"
           : "Play";
 
-  const minus = adjacentPlaybackRate(rate, -1, !!prepared);
-  const plus = adjacentPlaybackRate(rate, 1, !!prepared);
+  const minus = adjacentPlaybackRate(rate, -1);
+  const plus = adjacentPlaybackRate(rate, 1);
   const panel = disclosure && (
     <PlaybackDisclosure
       anchor={disclosure.anchor}
@@ -552,27 +541,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
             {phase !== "idle" && (
               <Option
-                onClick={() =>
-                  closeAndRun(() => {
-                    if (prepared) bridge.closePreparedPlayback?.();
-                    else actions.stop();
-                  })
-                }
+                onClick={() => closeAndRun(() => actions.stop())}
               >
                 Stop playback
               </Option>
             )}
           </div>
           <div className="tts-v3-group">
-            {prepared && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.setPlaybackEngine?.("stable"))
-                }
-              >
-                Return to Playlist
-              </Option>
-            )}
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>
@@ -616,7 +591,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <Option onClick={() => void bridge.copyPlaybackDiagnostics()}>
               Copy playback diagnostics
             </Option>
-            {!prepared && active?.currentChunk && (
+            {active?.currentChunk && (
               <Option
                 onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
               >
@@ -650,11 +625,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         key={path}
         state={state}
         sentenceAtTime={
-          prepared && state.duration
-            ? (seconds) => prepared.sentenceAtTime(seconds)
-            : playlist?.duration
-              ? (seconds) => playlistSentenceAtTime(playlist, seconds)
-              : undefined
+          playlist?.duration
+            ? (seconds) => playlistSentenceAtTime(playlist, seconds)
+            : undefined
         }
         onScrub={listening ? setScrubbing : undefined}
         seek={seekTime}
@@ -725,11 +698,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   return createPortal(
     <ListeningView
       modal={listening}
-      article={prepared ? bridge.preparedArticle : active?.audio}
+      article={active?.audio}
       position={
-        phase === "starting" || (!prepared && phase === "waiting")
-          ? undefined
-          : position
+        phase === "starting" || phase === "waiting" ? undefined : position
       }
       timeForSentence={state.duration ? timeForSentence : undefined}
       following={following}
