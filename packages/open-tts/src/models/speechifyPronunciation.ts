@@ -97,8 +97,7 @@ const primary =
   "aɪ aʊ eɪ i iə iː o oʊ oː u uː æ æː ɐ ɑ ɑː ɔ ɔː ə ɛ ɛː ɜː ɪ ʊ ʌ".split(
     " ",
   );
-const secondary =
-  "aɪ aʊ eɪ i iː o oʊ oː u uː æ ɐ ɑ ɑː ɔ ə ɛ ɪ ʊ ʌ".split(" ");
+const secondary = "aɪ aʊ eɪ i iː o oʊ oː u uː æ ɐ ɑ ɑː ɔ ə ɛ ɪ ʊ ʌ".split(" ");
 const phones = [...vowels, ...consonants].sort((a, b) => b.length - a.length);
 
 export function normalizeEnglishIpa(value: string): string {
@@ -131,7 +130,7 @@ export function normalizeEnglishIpa(value: string): string {
       );
       if (!phone)
         throw new Error(
-          "Unsupported English IPA phone near: " + rest.slice(0, 8),
+          `Unsupported English IPA phone near: ${rest.slice(0, 8)}`,
         );
       if (stress && vowels.includes(phone)) {
         result.push(stress + phone);
@@ -167,9 +166,7 @@ export function speechifyNativePronunciations(
         .normalize("NFC")
         .replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
       return new RegExp(
-        "(^|[^\\p{L}\\p{M}\\p{N}_])" +
-          escaped +
-          "(?![\\p{L}\\p{M}\\p{N}_])",
+        "(^|[^\\p{L}\\p{M}\\p{N}_])" + escaped + "(?![\\p{L}\\p{M}\\p{N}_])",
         "iu",
       ).test(text);
     })
