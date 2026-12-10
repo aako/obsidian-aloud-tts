@@ -8,6 +8,9 @@ const MPEG2_RATES = [
   0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160,
 ];
 const SAMPLE_RATES = [44100, 48000, 32000];
+const MAX_DURATION_SECONDS = 3600;
+// Covers an hour of the 128 kbps Speechify format in the audition corpus.
+const MAX_OUTPUT_BYTES = 56 * 1024 * 1024;
 
 interface Format {
   version: number;
@@ -19,9 +22,8 @@ interface Format {
 
 interface Parsed {
   format: Format;
-  frames: Uint8Array[];
+  frames: Uint8Array;
   samples: number;
-  bytes: number;
 }
 
 function unsupported(): never {
@@ -29,9 +31,10 @@ function unsupported(): never {
 }
 
 function marker(data: Uint8Array, at: number, value: string): boolean {
-  return Array.from(value).every(
-    (char, index) => data[at + index] === char.charCodeAt(0),
-  );
+  for (let index = 0; index < value.length; index++) {
+    if (data[at + index] !== value.charCodeAt(index)) return false;
+  }
+  return true;
 }
 
 function same(a: Format, b: Format): boolean {
@@ -68,10 +71,9 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
 
   let format: Format | undefined;
   let samples = 0;
-  let bytes = 0;
   let payload = 0;
   let first = true;
-  const frames: Uint8Array[] = [];
+  let audioStart = offset;
   while (offset < end) {
     if (end - offset < 4) unsupported();
     const a = data[offset];
@@ -113,28 +115,33 @@ export function parseConcatMp3(buffer: ArrayBuffer): Parsed {
       version === 3
         ? (data[offset + 4] << 1) | (data[offset + 5] >> 7)
         : data[offset + 4];
+    const mainData = offset + 4 + side;
+    const frameEnd = offset + size;
+    // A tag candidate must fit in this frame. Nonzero side information may
+    // describe real audio whose main data happens to begin with these bytes.
     const info =
-      marker(data, offset + 4 + side, "Xing") ||
-      marker(data, offset + 4 + side, "Info");
+      mainData + 8 <= frameEnd &&
+      (marker(data, mainData, "Xing") || marker(data, mainData, "Info")) &&
+      data.subarray(offset + 4, mainData).every((byte) => byte === 0);
     // VBRI is deliberately unsupported. Do not silently copy stale indexes.
-    if (marker(data, offset + 36, "VBRI")) unsupported();
+    if (offset + 40 <= frameEnd && marker(data, offset + 36, "VBRI"))
+      unsupported();
     if (info) {
       if (!first || reservoir !== 0) unsupported();
       // Metadata frames can use a different bitrate than the actual audio.
+      audioStart = frameEnd;
     } else {
       if (format && !same(format, next)) unsupported();
       if (reservoir > payload) unsupported();
       format ??= next;
-      frames.push(data.subarray(offset, offset + size));
       samples += next.samples;
-      bytes += size;
       payload += size - 4 - side;
     }
     first = false;
-    offset += size;
+    offset = frameEnd;
   }
-  if (!format || !frames.length) unsupported();
-  return { format, frames, samples, bytes };
+  if (!format) unsupported();
+  return { format, frames: data.subarray(audioStart, end), samples };
 }
 
 /**
@@ -162,10 +169,12 @@ export async function assembleConcatenatedMp3(
     format ??= parsed.format;
     chunks.push({ startFrame: samples, endFrame: samples + parsed.samples });
     samples += parsed.samples;
-    bytes += parsed.bytes;
-    if (samples / format.sampleRate > 3600 || bytes > 48 * 1024 * 1024)
-      unsupported();
-    for (const frame of parsed.frames) parts.push(frame);
+    bytes += parsed.frames.length;
+    if (samples / format.sampleRate > MAX_DURATION_SECONDS)
+      throw new Error("MP3 frame-copy audition exceeds 60 media minutes.");
+    if (bytes > MAX_OUTPUT_BYTES)
+      throw new Error("MP3 frame-copy audition exceeds 56 MiB.");
+    parts.push(parsed.frames);
     progress(index + 1, count);
   }
   if (!format) unsupported();

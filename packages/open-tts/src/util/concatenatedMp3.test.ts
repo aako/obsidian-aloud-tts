@@ -71,6 +71,13 @@ describe("compressed MP3 concatenation experiment", () => {
     expect(parseConcatMp3(join(frame(), dependent)).samples).toBe(1152);
   });
 
+  it("preserves a frame with audio side information and a tag-like payload", () => {
+    const data = frame();
+    data[5] = 1;
+    data.set([73, 110, 102, 111], 13);
+    expect(parseConcatMp3(join(data)).frames).toEqual(data);
+  });
+
   it("rejects an incompatible sample rate or bitrate", async () => {
     const incompatible = new Uint8Array(240);
     incompatible.set([255, 243, 148, 192]);
@@ -120,7 +127,7 @@ describe("compressed MP3 concatenation experiment", () => {
     const result = await assembleConcatenatedMp3(2, async (index) =>
       audio(inputs[index]),
     );
-    expect(result.mp3).toEqual(join(...parsed.flatMap((part) => part.frames)));
+    expect(result.mp3).toEqual(join(...parsed.map((part) => part.frames)));
     expect(result.chunks[0].endFrame).toBe(parsed[0].samples);
     expect(result.duration).toBe(
       (parsed[0].samples + parsed[1].samples) / 24000,

@@ -119,3 +119,13 @@
 **Justification:** A mirrored iPhone on the first ios.54 build played and highlighted normally, but the native range did not commit a rail tap or thumb drag. Scope the correction to the shared scrubber so both presentations use one behavior and touches outside remain available to Obsidian.
 **Outcome:** applied
 **Ref:** PlaybackTimeline and the ios.54 device QA report.
+
+## Q13 — MP3 Frame-Copy Audition — Tradeoff
+
+**Question:** Should the audition support the existing 484-chunk Speechify article when the encoded result exceeds the original byte limit?
+**Options considered:** Reject at 48 MiB / allow a one-hour 128 kbps article with a bounded allocation / add disk-backed assembly during the experiment.
+**Chosen:** Allow up to 56 MiB for this cache-only audition and keep the one-hour limit. Retain a single byte view per chunk during validation, then copy into one contiguous output.
+**Decided-by:** agent
+**Justification:** All 484 verified chunks use CBR at 128 kbps and need 56,429,952 bytes (58:46.872). The original 48 MiB limit would prevent testing the representative article. The experiment still retains input and output bytes, so this decision does not establish an iOS memory budget for production.
+**Outcome:** applied
+**Ref:** PR #54 and docs/MP3_CONCAT_AUDITION.md.
