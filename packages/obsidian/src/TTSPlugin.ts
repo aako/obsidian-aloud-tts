@@ -85,7 +85,7 @@ export default class TTSPlugin extends Plugin {
     const modal = new Modal(this.app);
     modal.titleEl.setText("Speechify Pronunciation Dictionary");
     modal.contentEl.createEl("p", {
-      text: "Enter one word or phrase = spoken text per line. Matches ignore case. Your note is not changed.",
+      text: "One rule per line: word = spoken text, word = ipa: /phonetic transcription/, or word = alias: spoken text. Native IPA and aliases require Simba 3.5. Matches ignore case. Your note is unchanged.",
     });
     const input = modal.contentEl.createEl("textarea");
     input.value = original;
@@ -116,7 +116,14 @@ export default class TTSPlugin extends Plugin {
           }
           const value = input.value.trim();
           try {
-            parseSpeechifyPronunciations(value);
+            const rules = parseSpeechifyPronunciations(value);
+            if (
+              rules.some((rule) => rule.kind) &&
+              this.settings.settings.speechifyModel !== "simba-3.5"
+            )
+              throw new Error(
+                "Select Simba 3.5 before using native IPA or alias rules. Existing spelling rules work on older models.",
+              );
           } catch (error) {
             new Notice(
               error instanceof Error
