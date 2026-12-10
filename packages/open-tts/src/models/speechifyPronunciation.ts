@@ -80,8 +80,19 @@ export function speechifySpokenText(
   source?: string,
   substituteAliases = false,
 ): string {
-  if (!source?.trim()) return text;
-  const rules = parseSpeechifyPronunciations(source).filter(
+  return substitutePronunciations(
+    text,
+    source?.trim() ? parseSpeechifyPronunciations(source) : [],
+    substituteAliases,
+  );
+}
+
+function substitutePronunciations(
+  text: string,
+  dictionary: readonly PronunciationRule[],
+  substituteAliases: boolean,
+): string {
+  const rules = dictionary.filter(
     (rule) => !rule.kind || (substituteAliases && rule.kind === "alias"),
   );
   if (!rules.length) return text;
@@ -182,8 +193,19 @@ export function speechifyNativePronunciations(
   source?: string,
   includeAliases = true,
 ): SpeechifyNativePronunciation[] {
-  if (!source?.trim()) return [];
-  const matches = parseSpeechifyPronunciations(source)
+  return nativePronunciations(
+    input,
+    source?.trim() ? parseSpeechifyPronunciations(source) : [],
+    includeAliases,
+  );
+}
+
+function nativePronunciations(
+  input: string,
+  dictionary: readonly PronunciationRule[],
+  includeAliases: boolean,
+): SpeechifyNativePronunciation[] {
+  const matches = dictionary
     .filter(
       (rule) =>
         (rule.kind === "ipa" || (includeAliases && rule.kind === "alias")) &&
@@ -215,15 +237,12 @@ export function speechifyRequestPlan(
   language?: string;
 } {
   if (!source?.trim()) return { input: text, model, pronunciations: [] };
+  const dictionary = parseSpeechifyPronunciations(source);
   const nativeAliases = model === "simba-3.5";
-  const input = speechifySpokenText(text, source, !nativeAliases);
-  const pronunciations = speechifyNativePronunciations(
-    input,
-    source,
-    nativeAliases,
-  );
+  const input = substitutePronunciations(text, dictionary, !nativeAliases);
+  const pronunciations = nativePronunciations(input, dictionary, nativeAliases);
   const languages = new Set(
-    parseSpeechifyPronunciations(source)
+    dictionary
       .filter((rule) => rule.kind === "lang" && matchesRule(input, rule.word))
       .map((rule) => rule.spoken),
   );
