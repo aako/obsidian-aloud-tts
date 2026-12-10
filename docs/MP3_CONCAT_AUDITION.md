@@ -40,6 +40,19 @@ and audition seams and seeking. This path has no new provider requests and
 does not persist the derived resource or reuse the existing prepared key.
 Normal Stable and Experimental playback are unchanged.
 
+## December 9 Evidence
+
+The [Mango and iPhone QA report](../thoughts/shared/qa/2026-12-09-mp3-frame-copy.md)
+records the two verified Speechify articles, the 484-chunk benchmark, decoded
+seam and seek comparisons, and physical iPhone playback of the synthetic
+control. Speechify used 128 kbps mono CBR in both articles. The representative
+output needed 56,429,952 bytes, so the test-only limit is now 56 MiB. The
+coded timeline includes any padding that the continuous decoder plays.
+
+The results support further testing of the fast path. The audition remains
+explicit and ephemeral pending real Speechify iPhone playback and untethered
+controls and energy checks.
+
 ## Acceptance gates
 
 Before enabling this as a normal playback path, test real cached audio from

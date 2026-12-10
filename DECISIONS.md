@@ -129,3 +129,13 @@
 **Justification:** All 484 verified chunks use CBR at 128 kbps and need 56,429,952 bytes (58:46.872). The original 48 MiB limit would prevent testing the representative article. The experiment still retains input and output bytes, so this decision does not establish an iOS memory budget for production.
 **Outcome:** applied
 **Ref:** PR #54 and docs/MP3_CONCAT_AUDITION.md.
+
+## Q14 — MP3 Frame-Copy Audition — Gate Resolution
+
+**Question:** Does the evidence justify selecting and persisting frame copy during ordinary playback?
+**Options considered:** Change the default for structurally compatible MP3 / select it only for Speechify / keep the cache-only audition pending physical acceptance.
+**Chosen:** Keep frame copy in the explicit cache-only audition. Preserve the existing prepared-file lookup and single-encoder fallback, and keep progressive playback independent of assembly.
+**Decided-by:** agent
+**Justification:** The verified Speechify corpus preserves the decoded speech in macOS tests, and both finite sources played and sought on the physical phone with a synthetic long article. Frame copy preserved 22.365 seconds of additional LAME padding across that fixture, and the 128 kbps Speechify output temporarily holds both inputs and output before attaching a Blob. The actual Speechify article has not been exercised on the iPhone, and mirrored playback cannot establish untethered suspension, AirPods or energy behavior. The saved encoder derivative already eliminates preparation on a valid hit.
+**Outcome:** applied
+**Ref:** PR #54 and thoughts/shared/qa/2026-12-09-mp3-frame-copy.md.

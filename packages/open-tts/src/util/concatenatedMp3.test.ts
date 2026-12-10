@@ -101,6 +101,27 @@ describe("compressed MP3 concatenation experiment", () => {
     expect(source).toHaveBeenCalledOnce();
   });
 
+  it("keeps a complete timeline for a 484-chunk, 128 kbps article", async () => {
+    const frameBytes = 384;
+    const framesPerChunk = 304;
+    const chunkCount = 484;
+    const chunk = new Uint8Array(frameBytes * framesPerChunk);
+    for (let offset = 0; offset < chunk.length; offset += frameBytes) {
+      chunk.set([255, 243, 196, 192], offset);
+    }
+
+    const result = await assembleConcatenatedMp3(chunkCount, async () =>
+      audio(chunk.buffer),
+    );
+    const chunkSamples = framesPerChunk * 576;
+    expect(result.mp3.byteLength).toBe(chunk.byteLength * chunkCount);
+    expect(result.duration).toBe((chunkSamples * chunkCount) / 24000);
+    expect(result.chunks[chunkCount - 1]).toEqual({
+      startFrame: chunkSamples * (chunkCount - 1),
+      endFrame: chunkSamples * chunkCount,
+    });
+  });
+
   it("copies real independently encoded LAME streams without modifying audio frames", async () => {
     const encode = async (frequency: number) =>
       assemblePreparedMp3(
