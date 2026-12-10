@@ -1,4 +1,7 @@
-import { speechifySpokenText } from "./speechifyPronunciation";
+import {
+  speechifyNativePronunciations,
+  speechifySpokenText,
+} from "./speechifyPronunciation";
 import type { TTSPluginSettings } from "../player/TTSPluginSettings";
 import { AzureRequestGate } from "./AzureRequestGate";
 import {
@@ -198,6 +201,14 @@ export async function speechifySynthesize(
   if (!["simba-3.0", "simba-3.2", "simba-3.5"].includes(options.model))
     throw new Error("Unsupported Speechify synthesis model.");
   text = speechifySpokenText(text, options.speechifyPronunciations);
+  const pronunciations = speechifyNativePronunciations(
+    text,
+    options.speechifyPronunciations,
+  );
+  if (pronunciations.length && options.model !== "simba-3.5")
+    throw new TTSErrorInfo(
+      "Native Speechify pronunciations require Simba 3.5. Select it or use spelling substitutions.",
+    );
   if (!text.trim()) throw new Error("Cannot synthesize empty text.");
   const characters = speechifyCharacters(text);
   if (characters > 20000 || new TextEncoder().encode(text).length > 32000)
@@ -224,6 +235,7 @@ export async function speechifySynthesize(
           input: text,
           voice_id: options.voice,
           model: options.model,
+          ...(pronunciations.length ? { pronunciations } : {}),
           ...(characters <= 2000 ? { audio_format: "mp3" } : {}),
         }),
         ...(signal ? { signal } : {}),
