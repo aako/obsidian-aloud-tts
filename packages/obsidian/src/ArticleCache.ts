@@ -729,7 +729,7 @@ export class ArticleCache {
       }),
     );
     const keys = chunks.map((chunk) => chunk.key);
-    const existing = this.jobs.find(
+    const equivalent = this.jobs.filter(
       (job) =>
         job.path === opts.sourcePath &&
         job.start === opts.start &&
@@ -739,8 +739,10 @@ export class ArticleCache {
         job.chunkType === this.system.settings.chunkType &&
         sameChunkKeys(job, keys),
     );
+    const existing =
+      equivalent.find((job) => job.state === "complete") ?? equivalent[0];
     if (existing) return existing;
-    const id = hashAudioInputs(
+    let id = hashAudioInputs(
       JSON.stringify([
         opts.sourcePath,
         opts.start,
@@ -752,10 +754,17 @@ export class ArticleCache {
       { model: "article-job-v1" },
       "mp3",
     );
-    if (this.jobs.some((job) => job.id === id))
-      throw new Error(
-        "Article cache identity collision; no existing job was overwritten.",
+    // A renamed job keeps its old ID, even if a new note later appears at
+    // its original path. Never reuse an unrelated record or overwrite it.
+    if (this.jobs.some((job) => job.id === id)) {
+      id = hashAudioInputs(
+        JSON.stringify([id, keys, opts.sourcePath, this.jobs.length]),
+        { model: "article-job-v2" },
+        "mp3",
       );
+      if (this.jobs.some((job) => job.id === id))
+        throw new Error("Article cache identity collision.");
+    }
     const job: ArticleJob = {
       id,
       path: opts.sourcePath,
