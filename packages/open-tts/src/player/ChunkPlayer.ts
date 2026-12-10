@@ -941,7 +941,8 @@ export const loadCheckLoop = (
         system.audioSink.appendMedia(bufferForAppend),
       );
       if (!matches() || chunk.audio !== audio) return;
-      const native = (system.config.useNativeAppendTiming && range) || undefined;
+      const native =
+        (system.config.useNativeAppendTiming && range) || undefined;
       const decoded = native
         ? undefined
         : await measureAudioStage(system.audioSink, "decode", () =>
@@ -998,8 +999,7 @@ export const loadCheckLoop = (
     } catch {
       // Diagnostic recording is best effort only.
     }
-    const isCurrent = (): boolean =>
-      !obsolete() && sink.isPlaying;
+    const isCurrent = (): boolean => !obsolete() && sink.isPlaying;
     if (!isCurrent()) return;
     const needsReview =
       cause instanceof Error && cause.name === "SpeechifySynthesisNeedsReview";
