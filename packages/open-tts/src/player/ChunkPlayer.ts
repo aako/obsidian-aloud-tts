@@ -74,6 +74,7 @@ export class ChunkPlayer {
   private cancelDemand: { cancel: () => void } | undefined = undefined;
   private cancelMonitorText: { cancel: () => void } | undefined = undefined;
   private chunkLoader: ChunkLoader;
+  private readonly appendState: AppendState = {};
 
   constructor({
     activeAudioText,
@@ -184,7 +185,7 @@ export class ChunkPlayer {
     return (
       !this.isDestroyed &&
       this.activeAudioText.isPlaying &&
-      !!this.system.audioStore.activeText &&
+      this.system.audioStore.activeText === this.activeAudioText &&
       this.activeAudioText.position !== -1
     );
   }
@@ -249,6 +250,9 @@ export class ChunkPlayer {
               ),
             (position) => this.applyPlaylistSeek(position),
             () => this.playlistSeek?.position,
+            this.appendState,
+            this.playbackTimelineEpoch,
+            () => this.playbackTimelineEpoch,
           )
         : undefined;
       this.cancelMonitorText = loopMonitorTextForChanges();
@@ -394,6 +398,7 @@ export class ChunkPlayer {
   }
 
   async _clearAudio() {
+    this.cancelDemand?.cancel();
     this._rotateTimelineEpoch();
     this._clearChunks();
     this.chunkLoader.expireBefore();
@@ -790,13 +795,12 @@ function getContext(
 const loadCheck = async (
   system: AudioSystem,
   chunkLoader: ChunkLoader,
+  activeText: ActiveAudioText,
   maxBufferAhead: number,
   isCancelled: () => boolean,
   audioContextChunks: number,
   cachedSeekPosition?: number,
-): Promise<[AudioTextChunk, AudioData] | undefined> => {
-  const activeText = system.audioStore.activeText!;
-
+): Promise<LoadedChunk | undefined> => {
   // Queue only the immediate neighborhood even when the native runway grows.
   const indexes = indexesToLoad(activeText, maxBufferAhead).slice(0, 8);
 
@@ -847,15 +851,23 @@ const loadCheck = async (
     throw e;
   }
 
-  if (isCancelled()) {
-    return;
-  } else {
-    chunk.setLoaded(audio);
-    return [chunk, audio] as const;
-  }
+  if (isCancelled()) return;
+  return { position, chunk, text, audio };
 };
 
-const loadCheckLoop = (
+interface LoadedChunk {
+  position: number;
+  chunk: AudioTextChunk;
+  text: string;
+  audio: AudioData;
+}
+
+/** One in-flight native append and timeline commit per player. */
+interface AppendState {
+  pending?: Promise<void>;
+}
+
+export const loadCheckLoop = (
   system: AudioSystem,
   chunkLoader: ChunkLoader,
   maxBufferAhead: number,
@@ -868,109 +880,108 @@ const loadCheckLoop = (
   ) => { timelineStartSeconds: number; timelineEpoch: number },
   onTimeline: (position: number) => void,
   cachedSeekPosition: () => number | undefined,
+  appendState: AppendState,
+  epoch: number,
+  currentEpoch: () => number,
 ): CancellablePromise<void> => {
   let cancelled = false;
   const owner = system.audioStore.activeText;
-  const inner = (): Promise<void> => {
-    if (cancelled || !system.audioStore.activeText) return Promise.resolve();
-    const active = system.audioStore.activeText;
+  const ownsTimeline = (): boolean =>
+    !!owner &&
+    system.audioStore.activeText === owner &&
+    currentEpoch() === epoch;
+  const obsolete = (): boolean => cancelled || !ownsTimeline();
+
+  const inner = async (): Promise<void> => {
+    // Cancellation of a demand does not undo bytes already appended to the
+    // native buffer. Wait for that append's mapping before choosing a chunk.
+    if (appendState.pending) await appendState.pending.catch(() => undefined);
+    if (obsolete() || !owner) return;
     const target = system.config.playbackBuffer;
-    // At least the current chunk must be mapped before trusting the runway.
-    // The cap remains in force if WebKit reports no contiguous native range.
     if (
       target &&
-      active.currentChunk?.timelineEndSeconds != null &&
+      owner.currentChunk?.timelineEndSeconds != null &&
       hasPlaybackRunway(
         system.audioSink,
         target.listeningSeconds,
         system.settings.playbackSpeed,
       )
-    ) {
-      return Promise.resolve();
-    }
-    // TODO - this process is not great between here and the loadCheck.
-    // There's been some race conditions related to the current position.
-    const position = nextToLoad(system.audioStore.activeText!, maxBufferAhead);
-    chunkLoader.expireBefore(system.audioStore.activeText!.position);
-    return loadCheck(
+    )
+      return;
+
+    chunkLoader.expireBefore(owner.position);
+    const loaded = await loadCheck(
       system,
       chunkLoader,
+      owner,
       maxBufferAhead,
-      () => cancelled,
+      obsolete,
       audioContextChunks,
       cachedSeekPosition(),
-    ).then((maybe) => {
-      const activeText = system.audioStore.activeText;
-      if (maybe && activeText && position !== null && !cancelled) {
-        const [chunk, result] = maybe;
-        chunk.setLoaded(result);
-        // Clone the buffer before appending to prevent detachment during decodeAudioData
-        const bufferForAppend = result.data.slice(0);
-        return measureAudioStage(system.audioSink, "append", () =>
-          system.audioSink.appendMedia(bufferForAppend),
-        )
-          .then(async (range) => {
-            if (
-              system.audioStore.activeText !== activeText ||
-              activeText.audio.chunks[position] !== chunk ||
-              chunk.audio !== result
-            )
-              return;
-            const native =
-              (system.config.useNativeAppendTiming && range) || undefined;
-            const decoded = native
-              ? undefined
-              : await measureAudioStage(system.audioSink, "decode", () =>
-                  system.audioSink.decodeAudioData(result.data),
-                );
-            if (
-              system.audioStore.activeText !== activeText ||
-              chunk.audio !== result
-            )
-              return;
-            const duration = native
-              ? native.end - native.start
-              : decoded!.duration;
-            const timeline = assignTimeline(
-              activeText,
-              position,
-              duration,
-              native,
-            );
-            if (decoded) {
-              chunk.setDecodedAudioData(
-                decoded,
-                timeline.timelineStartSeconds,
-                timeline.timelineEpoch,
-              );
-            } else {
-              chunk.setTimeline(
-                duration,
-                timeline.timelineStartSeconds,
-                timeline.timelineEpoch,
-              );
-            }
-            if (result.verifiedCacheKey)
-              system.config.onVerifiedAppend?.(
-                activeText,
-                position,
-                result.verifiedCacheKey,
-                duration,
-              );
-            onTimeline(position);
-            pruneEvictedChunkState(activeText, system.audioSink, chunkLoader);
-            releaseDecodedAudioBehindPosition(activeText);
-          })
-          .then(() => inner());
+    );
+    if (!loaded || obsolete()) return;
+    const { position, chunk, text, audio } = loaded;
+    const matches = (): boolean =>
+      ownsTimeline() &&
+      owner.audio.chunks[position] === chunk &&
+      chunk.text === text;
+    if (!matches()) return;
+
+    // Keep the actual selected index and chunk together. Once an append has
+    // begun, finish its mapping even if a pause or sentence transition
+    // cancels this demand. A reset/replacement invalidates the epoch instead.
+    const pending = (async (): Promise<void> => {
+      chunk.setLoaded(audio);
+      const bufferForAppend = audio.data.slice(0);
+      const range = await measureAudioStage(system.audioSink, "append", () =>
+        system.audioSink.appendMedia(bufferForAppend),
+      );
+      if (!matches() || chunk.audio !== audio) return;
+      const native = (system.config.useNativeAppendTiming && range) || undefined;
+      const decoded = native
+        ? undefined
+        : await measureAudioStage(system.audioSink, "decode", () =>
+            system.audioSink.decodeAudioData(audio.data),
+          );
+      if (!matches() || chunk.audio !== audio) return;
+      const duration = native ? native.end - native.start : decoded!.duration;
+      const timeline = assignTimeline(owner, position, duration, native);
+      if (decoded) {
+        chunk.setDecodedAudioData(
+          decoded,
+          timeline.timelineStartSeconds,
+          timeline.timelineEpoch,
+        );
       } else {
-        return Promise.resolve();
+        chunk.setTimeline(
+          duration,
+          timeline.timelineStartSeconds,
+          timeline.timelineEpoch,
+        );
       }
-    });
+      if (audio.verifiedCacheKey)
+        system.config.onVerifiedAppend?.(
+          owner,
+          position,
+          audio.verifiedCacheKey,
+          duration,
+        );
+      onTimeline(position);
+      pruneEvictedChunkState(owner, system.audioSink, chunkLoader);
+      releaseDecodedAudioBehindPosition(owner);
+    })();
+    appendState.pending = pending;
+    try {
+      await pending;
+    } finally {
+      if (appendState.pending === pending) appendState.pending = undefined;
+    }
+    if (!obsolete()) return inner();
   };
   const demand = inner().catch(async (cause: unknown) => {
     // A rejected required load is not an indefinitely playing media session.
     // An obsolete demand must never pause a replacement article.
-    if (cancelled || !owner || system.audioStore.activeText !== owner) return;
+    if (obsolete() || !owner) return;
     const sink = system.audioSink;
     chunkLoader.discardPendingPreloads();
     try {
@@ -979,7 +990,7 @@ const loadCheckLoop = (
       // Diagnostic recording is best effort only.
     }
     const isCurrent = (): boolean =>
-      !cancelled && system.audioStore.activeText === owner && sink.isPlaying;
+      !obsolete() && sink.isPlaying;
     if (!isCurrent()) return;
     const needsReview =
       cause instanceof Error && cause.name === "SpeechifySynthesisNeedsReview";
