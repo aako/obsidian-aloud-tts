@@ -398,7 +398,11 @@ describe("global phone dock", () => {
       })),
     };
     render(
-      <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
     );
     const more = () =>
       fireEvent.click(

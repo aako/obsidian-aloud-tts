@@ -77,15 +77,18 @@ export function PlaybackDashboard({
       <p>{snapshot?.rendering ?? "No matching article job."}</p>
       <p>
         Recorded chunks are progress metadata, not a fresh offline cache check.
-        Verify local + vault cache in Article Audio Cache for exact availability.
+        Verify local + vault cache in Article Audio Cache for exact
+        availability.
       </p>
       <h3>Synthesis</h3>
       <p>Provider: {snapshot?.synthesis.provider ?? "Unavailable"}.</p>
       {gate ? (
         <>
           <p>
-            {gate.initialized ? "Local ledger ready" : "Local ledger unavailable"}.
-            {gate.active ? " Request active." : " No active request."} Queued:{" "}
+            {gate.initialized
+              ? "Local ledger ready"
+              : "Local ledger unavailable"}
+            .{gate.active ? " Request active." : " No active request."} Queued:{" "}
             {gate.queued}. Starts in last minute: {gate.startsInLastMinute}.
             Gate wait: {seconds(gate.waitMs / 1000)}.
           </p>
