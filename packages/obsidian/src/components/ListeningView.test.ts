@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { buildTrack, readingFingerprint } from "open-tts";
-import { listeningParagraphs, recordedListeningTrack } from "./ListeningView";
+import {
+  ListeningView,
+  type ListeningViewModal,
+  listeningParagraphs,
+  recordedListeningTrack,
+} from "./ListeningView";
 
 const frontmatter = "---\nstatus: draft\n---\n";
 const line = "This is enough text to form a complete sentence.";
@@ -105,5 +112,41 @@ describe("Historical recording alignment", () => {
         }),
       ).toBeUndefined();
     }
+  });
+});
+
+describe("Listening View follow behavior", () => {
+  it("preserves following after layout scrolls and pauses it for manual gestures", () => {
+    const setFollowing = vi.fn();
+    render(
+      React.createElement(ListeningView, {
+        modal: {
+          source: note,
+          contentStart: frontmatter.length,
+          title: "Article",
+        } as ListeningViewModal,
+        article: track,
+        position: 0,
+        following: true,
+        setFollowing,
+        returnRequest: 0,
+        returnToText: vi.fn(),
+        scrubbing: false,
+        more: null,
+        transport: null,
+      }),
+    );
+    const reader = screen.getByRole("article");
+    reader.scrollTop = 100;
+    fireEvent.scroll(reader);
+    expect(setFollowing).not.toHaveBeenCalled();
+    fireEvent.touchStart(reader, { touches: [{ clientY: 100 }] });
+    fireEvent.touchMove(reader, { touches: [{ clientY: 103 }] });
+    expect(setFollowing).not.toHaveBeenCalled();
+    fireEvent.touchMove(reader, { touches: [{ clientY: 120 }] });
+    expect(setFollowing).toHaveBeenCalledWith(false);
+    setFollowing.mockClear();
+    fireEvent.wheel(reader, { deltaY: 40 });
+    expect(setFollowing).toHaveBeenCalledWith(false);
   });
 });
