@@ -41,6 +41,35 @@ describe("ObsidianPlayer", () => {
   });
 
   describe("shared playback cache", () => {
+    it("does not persist temporary playback or consult legacy disk caches", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const exists = vi.fn(async () => false);
+      const writeBinary = vi.fn();
+      const app = { vault: { adapter: { exists, writeBinary } } } as any;
+      const audio = {
+        data: new ArrayBuffer(4),
+        format: "mp3" as const,
+      };
+      const persistent = {
+        getAudio: vi.fn().mockResolvedValue(null),
+        saveAudio: vi.fn(),
+      };
+      const cache = configurableAudioCache(app, settingsStore, persistent as any);
+      const local = { model: "local", audioPersistence: "temporary" as const };
+      try {
+        expect(await cache.getAudio("Hello", local, "mp3")).toBeNull();
+        await cache.saveAudio("Hello", local, audio);
+        expect(exists).not.toHaveBeenCalled();
+        expect(writeBinary).not.toHaveBeenCalled();
+        expect(persistent.saveAudio).not.toHaveBeenCalled();
+        persistent.getAudio.mockResolvedValue(audio);
+        expect(await cache.getAudio("Hello", local, "mp3")).toEqual(audio);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("checks the legacy vault only once in vault mode", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });

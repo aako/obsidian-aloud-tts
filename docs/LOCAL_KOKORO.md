@@ -31,13 +31,15 @@ Keep bookmarks independently of audio persistence.
 
 ## Integration gate
 
-The current ChunkLoader always consults storage and saves synthesized
-audio; ObsidianPlayer also enqueues shared vault writes. ArticleCache
-can automatically prepare the full note. Before enabling a local provider,
-introduce a provider-declared storage policy and enforce it at those
-boundaries (including explicit saves, cache-only replay and historical
-exports). Preserve existing cloud cache identities and billing recovery
-guards exactly. Do not infer locality from an API URL.
+The provider-declared audioPersistence: temporary policy now skips routine
+ChunkLoader and ObsidianPlayer writes, namespaces explicitly saved audio,
+and prevents automatic full-note preparation. Explicit article saves
+still write verified original chunks to the persistent library. Existing
+cloud keys and recovery behavior are unchanged. No selectable provider
+currently uses this policy; the tests use synthetic provider options.
+Do not infer locality from an API URL. Validate cache-only replay,
+historical exports, missing saved bytes and actual inference concurrency
+before enabling a local provider.
 
 Use one inference session, bounded outstanding requests, foreground
 priority, cancellation of obsolete work, and lazy initialization. Prefer

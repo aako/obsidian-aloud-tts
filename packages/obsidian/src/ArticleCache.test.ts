@@ -79,6 +79,32 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("does not automatically persist temporary audio but permits an explicit save", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    vi.spyOn(manager.system.ttsModel, "convertToOptions").mockReturnValue({
+      model: "local",
+      audioPersistence: "temporary",
+    });
+    const opts = {
+      text,
+      filename: "Local.md",
+      sourcePath: "Local.md",
+      start: 0,
+      end: text.length,
+    };
+    expect(manager.usesTemporaryAudio()).toBe(true);
+    const job = await manager.prepare(opts);
+    await manager.start(job, false, () => true);
+    expect(call).not.toHaveBeenCalled();
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(call).toHaveBeenCalledTimes(job.chunks.length);
+    expect(manager.vault.saveAudio).toHaveBeenCalledTimes(job.chunks.length);
+    expect(manager.system.storage.saveAudio).not.toHaveBeenCalled();
+  });
+
   it("migrates only unique unchanged chunks after source edits", async () => {
     const { manager } = fixture();
     managers.push(manager);
