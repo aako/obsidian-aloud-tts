@@ -5,6 +5,7 @@ export interface PlaybackDashboardSnapshot {
   pluginVersion: string;
   actualEngine: "playlist";
   reading?: string;
+  activeReading?: boolean;
   rendering?: string;
   native?: {
     playing: boolean;
@@ -61,6 +62,9 @@ export function PlaybackDashboard({
       </p>
       <h3>Listening</h3>
       <p>{snapshot?.reading ?? "No active reading or saved position."}</p>
+      {snapshot?.activeReading === false && (
+        <p>No reading is loaded. Saved position refers to the last reading.</p>
+      )}
       <p>
         Native playback:{" "}
         {native

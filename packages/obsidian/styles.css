@@ -1224,7 +1224,8 @@ body.is-mobile
 }
 
 .tts-listening-host .modal-title,
-.tts-listening-host .modal-close-button,
+.tts-listening-host.modal-container .tts-listening-modal .modal-close-button,
+body.is-mobile .tts-listening-host.modal-container .modal-close-button,
 .tts-listening-header button[hidden] {
   display: none !important;
 }

@@ -1005,6 +1005,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       pluginVersion: this.version ?? "unknown",
       actualEngine: "playlist",
       reading: this.readingProgressLabel(),
+      activeReading: !!this.audio.activeText,
       rendering: this.preparationProgressLabel(),
       native: sink
         ? {
