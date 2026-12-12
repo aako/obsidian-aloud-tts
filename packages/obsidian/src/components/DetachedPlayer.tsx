@@ -65,7 +65,7 @@ export const DetachedPlayerView = observer(
     // Unlike a CodeMirror panel it survives Source/Live Preview/Reading switches.
     const hasMarkdownNote = bridge.activeViewType === "markdown";
     const shouldShow =
-      !bridge.isInnermazeContext &&
+      !bridge.isExcludedContext &&
       (hasMarkdownNote || hasDetachedPlayback || bridge.canPlayDetachedAudio);
     const canOpenMenu = hasMarkdownNote || hasDetachedPlayback;
     const [isMenuOpen, setIsMenuOpen] = React.useState(false);

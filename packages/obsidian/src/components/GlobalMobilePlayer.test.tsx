@@ -464,7 +464,7 @@ describe("global phone dock", () => {
     }
   });
 
-  it("hides Aloud on Innermaze notes even when unrelated audio is active", async () => {
+  it("hides Aloud on excluded notes even when unrelated audio is active", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
     const previousWidth = window.innerWidth;
@@ -486,7 +486,7 @@ describe("global phone dock", () => {
         <GlobalMobilePlayer
           player={player}
           settings={settings}
-          bridge={{ ...bridge, isInnermazeContext: true }}
+          bridge={{ ...bridge, isExcludedContext: true }}
         />,
       );
       expect(screen.queryByRole("group", { name: "Aloud player" })).toBeNull();

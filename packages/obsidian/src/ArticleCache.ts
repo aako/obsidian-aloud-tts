@@ -91,6 +91,12 @@ export class ArticleCache {
   >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
+  private renderingPath?: string;
+
+  stopExcludedWork(): void {
+    if (this.renderingPath && this.isSourceExcluded(this.renderingPath))
+      this.requestController?.abort();
+  }
   private automaticTimer?: ReturnType<typeof setInterval>;
   private automaticChecking = false;
   private automaticAttempt?: string;
@@ -337,6 +343,7 @@ export class ArticleCache {
     readonly system: AudioSystem,
     readonly vault: PersistentVaultCache,
     private readNote: (path: string) => Promise<string>,
+    private isSourceExcluded: (path: string) => boolean = () => false,
   ) {
     this.loader = new ChunkLoader({ system });
     mobx.makeObservable(this, { jobs: mobx.observable });
@@ -555,6 +562,8 @@ export class ArticleCache {
   async prepare(opts: AudioTextOptions): Promise<ArticleJob> {
     if (!opts.sourcePath)
       throw new Error("Save the note before pre-caching it.");
+    if (this.isSourceExcluded(opts.sourcePath))
+      throw new Error("This note is excluded from Aloud.");
     if (!opts.text.trim()) throw new Error("This note has no readable text.");
     const fingerprint = readingFingerprint(opts.text);
     const voice = this.voice();
@@ -747,6 +756,8 @@ export class ArticleCache {
     automatic?: () => boolean,
     retryInterruptedSpeechify = false,
   ): Promise<void> {
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
     if (retryInterruptedSpeechify) {
       const gate = speechifyRequestGate.getDiagnostics();
       if (
@@ -766,6 +777,7 @@ export class ArticleCache {
     this.busy = true;
     const controller = new AbortController();
     this.requestController = controller;
+    this.renderingPath = job.path;
     let disposeAutomatic: (() => void) | undefined;
     try {
       if (automatic) {
@@ -811,6 +823,7 @@ export class ArticleCache {
       const stillRunning = (): boolean =>
         !this.stopped &&
         !controller.signal.aborted &&
+        !this.isSourceExcluded(job.path) &&
         ["running", "waiting"].includes(job.state) &&
         (!automatic || automatic());
       mobx.runInAction(() => {
@@ -929,8 +942,7 @@ export class ArticleCache {
         if (processed.size % 10 === 0) await this.save(job);
       }
       if (
-        automatic &&
-        !automatic() &&
+        (this.isSourceExcluded(job.path) || (automatic && !automatic())) &&
         ["running", "waiting"].includes(job.state)
       )
         mobx.runInAction(() => {
@@ -959,8 +971,10 @@ export class ArticleCache {
     } finally {
       disposeAutomatic?.();
       this.busy = false;
-      if (this.requestController === controller)
+      if (this.requestController === controller) {
         this.requestController = undefined;
+        this.renderingPath = undefined;
+      }
     }
   }
 

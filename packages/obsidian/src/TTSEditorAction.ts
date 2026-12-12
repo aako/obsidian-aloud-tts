@@ -61,13 +61,20 @@ export class TTSEditorAction {
           this.addToLeaf(leaf);
         }
         this.pruneLeafStates();
-        this.syncInnermazeVisibility();
+        this.syncExcludedVisibility();
       }),
     );
 
     this.plugin.registerEvent(
       this.plugin.app.workspace.on("layout-change", () => {
         this.pruneLeafStates();
+        this.syncExcludedVisibility();
+      }),
+    );
+
+    this.plugin.registerEvent(
+      this.plugin.app.metadataCache.on("changed", () => {
+        this.syncExcludedVisibility();
       }),
     );
 
@@ -75,7 +82,7 @@ export class TTSEditorAction {
     const settingDisposer = autorun(() => {
       const show = this.settings.settings.showEditorActionButton;
       // Observe note switches even when both notes are Markdown.
-      const innermaze = this.bridge.isInnermazeContext;
+      const excluded = this.bridge.isExcludedContext;
       if (show) {
         this.plugin.app.workspace.iterateAllLeaves((leaf) => {
           this.addToLeaf(leaf);
@@ -83,7 +90,7 @@ export class TTSEditorAction {
       } else {
         this.removeAllButtons();
       }
-      this.syncInnermazeVisibility(innermaze);
+      this.syncExcludedVisibility(excluded);
     });
     this.plugin.register(() => settingDisposer());
 
@@ -103,15 +110,18 @@ export class TTSEditorAction {
     this.leafStates.clear();
   }
 
-  private syncInnermazeVisibility(
-    innermaze = this.bridge.isInnermazeContext === true,
+  private syncExcludedVisibility(
+    excluded = this.bridge.isExcludedContext === true,
   ): void {
     const activeLeaf = this.plugin.app.workspace.activeLeaf;
     for (const [leaf, state] of this.leafStates) {
+      const file = leaf.view instanceof MarkdownView ? leaf.view.file : null;
       state.button.style.display =
-        innermaze && leaf === activeLeaf ? "none" : "";
+        (excluded && leaf === activeLeaf) || this.bridge.isFileExcluded?.(file)
+          ? "none"
+          : "";
     }
-    if (innermaze) this.closeMenu();
+    if (excluded) this.closeMenu();
   }
 
   private removeAllButtons(): void {
@@ -188,7 +198,7 @@ export class TTSEditorAction {
   }
 
   private handleClick(evt: MouseEvent): void {
-    if (this.bridge.isInnermazeContext) return;
+    if (this.bridge.isExcludedContext) return;
     // Stop propagation to prevent immediate close of menu
     evt.stopPropagation();
     evt.preventDefault();

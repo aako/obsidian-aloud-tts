@@ -272,15 +272,15 @@ describe("ObsidianBridge", () => {
     bridge.destroy();
     player.destroy();
   });
-  it("recognizes Innermaze recording frontmatter and reacts across Markdown notes", async () => {
-    const innermaze = Object.assign(new TFile(), {
+  it("recognizes configured frontmatter exclusion and reacts across Markdown notes", async () => {
+    const excluded = Object.assign(new TFile(), {
       path: "Voice Archive/Notes/recording.md",
     });
     const ordinary = Object.assign(new TFile(), { path: "Articles/read.md" });
-    let file = innermaze;
+    let file = excluded;
     let metadataChanged: ((file: TFile) => void) | undefined;
     const getFileCache = vi.fn((candidate: TFile) => ({
-      frontmatter: candidate === innermaze ? { voice_archive: true } : {},
+      frontmatter: candidate === excluded ? { private_audio: true } : {},
     }));
     const app = {
       workspace: {
@@ -298,16 +298,16 @@ describe("ObsidianBridge", () => {
       },
     } as unknown as App;
     const player = createTestAudioStore();
-    const bridge = new ObsidianBridgeImpl(
-      app,
-      player,
-      await createTestSettingsStore(),
-    );
-    expect(bridge.isInnermazeContext).toBe(true);
-    expect(bridge.activeMarkdownPath).toBe(innermaze.path);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({
+      contextExclusions: "property: private_audio = true",
+    });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    expect(bridge.isExcludedContext).toBe(true);
+    expect(bridge.activeMarkdownPath).toBe(excluded.path);
     file = ordinary;
     metadataChanged?.(ordinary);
-    expect(bridge.isInnermazeContext).toBe(false);
+    expect(bridge.isExcludedContext).toBe(false);
     expect(bridge.activeMarkdownPath).toBe(ordinary.path);
     const active = await player.startPlayer({
       text: "The ordinary article is playing.",
@@ -317,9 +317,9 @@ describe("ObsidianBridge", () => {
       end: 32,
     });
     expect(active.isPlaying).toBe(true);
-    file = innermaze;
-    metadataChanged?.(innermaze);
-    expect(bridge.isInnermazeContext).toBe(true);
+    file = excluded;
+    metadataChanged?.(excluded);
+    expect(bridge.isExcludedContext).toBe(true);
     expect(active.isPlaying).toBe(false);
     expect(player.activeText).toBeNull();
     file = ordinary;

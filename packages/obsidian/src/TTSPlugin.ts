@@ -1,4 +1,5 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
+import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
 import {
@@ -192,6 +193,8 @@ export default class TTSPlugin extends Plugin {
     // add right click menu to play selection
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, view) => {
+        if (this.bridge.isExcludedContext || this.bridge.isFileExcluded?.(view.file))
+          return;
         menu.addItem((item) => {
           item
             .setTitle(`${MARKETING_NAME}: Play selection`)
@@ -209,7 +212,9 @@ export default class TTSPlugin extends Plugin {
             )
             .setIcon("clipboard")
             .onClick(async () => {
+              if (this.bridge.isFileExcluded?.(view.file)) return;
               const text = await navigator.clipboard.readText();
+              if (this.bridge.isFileExcluded?.(view.file)) return;
               this.bridge.exportAudio(text, true);
             });
         });
@@ -230,9 +235,8 @@ export default class TTSPlugin extends Plugin {
       id: "play-selection",
       name: "Play selection",
       checkCallback: (checking) => {
-        if (checking) {
-          return true;
-        }
+        if (this.bridge.isExcludedContext) return false;
+        if (checking) return true;
         this.bridge.playSelection();
       },
     });
@@ -242,6 +246,7 @@ export default class TTSPlugin extends Plugin {
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         const busy = !!this.player.exportProgress;
+        if (this.bridge.isExcludedContext) return false;
         if (checking) {
           return !!view && !busy;
         }
@@ -254,9 +259,8 @@ export default class TTSPlugin extends Plugin {
       id: "play-clipboard",
       name: "Play from clipboard",
       checkCallback: (checking) => {
-        if (checking) {
-          return true;
-        }
+        if (this.bridge.isExcludedContext) return false;
+        if (checking) return true;
         void this.bridge.playClipboard();
       },
     });
@@ -322,8 +326,8 @@ export default class TTSPlugin extends Plugin {
       name: "Play/pause",
       checkCallback: (checking) => {
         const active = this.player.activeText;
-        if (checking) return !this.bridge.isInnermazeContext;
-        if (this.bridge.isInnermazeContext) return;
+        if (checking) return !this.bridge.isExcludedContext;
+        if (this.bridge.isExcludedContext) return;
         if (
           !active ||
           (this.bridge.activeMarkdownPath &&
@@ -695,6 +699,12 @@ export default class TTSPlugin extends Plugin {
           );
         return this.app.vault.read(file);
       },
+      (path) =>
+        isVaultFileExcluded(
+          this.app,
+          this.settings.settings.contextExclusions,
+          path,
+        ),
     );
     try {
       await this.articleCache.load();

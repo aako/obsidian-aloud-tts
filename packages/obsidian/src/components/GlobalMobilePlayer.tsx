@@ -93,7 +93,7 @@ export class GlobalMobilePlayerHost {
       !view?.file ||
       workspace?.activeLeaf?.view !== view ||
       view.getViewType() !== "markdown" ||
-      this.bridge.isInnermazeContext
+      this.bridge.isExcludedContext
     ) {
       this.container.remove();
       return;
@@ -183,7 +183,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const visible =
     bridge.activeViewType === "markdown" &&
     !!path &&
-    !bridge.isInnermazeContext;
+    !bridge.isExcludedContext;
   const active =
     player.activeText?.audio.sourcePath === path
       ? player.activeText
