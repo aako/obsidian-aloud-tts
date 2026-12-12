@@ -143,6 +143,33 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("persists pins and refuses deletion of pinned recordings", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Pinned.md",
+      sourcePath: "Pinned.md",
+      start: 0,
+      end: text.length,
+    });
+    const remove = vi.spyOn(manager.vault, "removeChunks");
+    await manager.setPinned(job, true);
+    await expect(manager.deleteAudio(job)).rejects.toThrow("Unpin");
+    expect(remove).not.toHaveBeenCalled();
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    await reopened.load();
+    expect(reopened.jobs[0].pinned).toBe(true);
+    await reopened.setPinned(reopened.jobs[0], false);
+    expect(reopened.jobs[0].pinned).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("runs a queued job only on explicit request and clears its completed entry", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
@@ -156,7 +183,11 @@ describe("article pre-caching", () => {
     const estimate = await manager.estimate(job);
     await manager.queueForLater(job, estimate);
     expect(call).not.toHaveBeenCalled();
-    await manager.runNextQueued();
+    await expect(manager.runNextQueued("wrong-job")).rejects.toThrow(
+      "Queue changed",
+    );
+    expect(call).not.toHaveBeenCalled();
+    await manager.runNextQueued(job.id);
     expect(call).toHaveBeenCalledTimes(estimate.requests);
     expect(job.state).toBe("complete");
     expect(manager.queuedJobs).toHaveLength(0);

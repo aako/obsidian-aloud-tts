@@ -20,6 +20,7 @@ export interface ArticleJob {
   message: string;
   generation: number;
   queue?: { at: number; requests: number; additionalCharacters: number };
+  pinned?: boolean;
 }
 
 /** The historical job voice may include a whole-dictionary fingerprint.
@@ -119,6 +120,7 @@ export function validJob(value: unknown): value is ArticleJob {
     ) &&
     Number.isSafeInteger(job.generation) &&
     job.generation >= 0 &&
+    (job.pinned === undefined || typeof job.pinned === "boolean") &&
     (job.queue === undefined ||
       (!!job.queue &&
         Number.isSafeInteger(job.queue.at) &&

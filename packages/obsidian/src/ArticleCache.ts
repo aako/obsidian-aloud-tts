@@ -96,10 +96,10 @@ export class ArticleCache {
   >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
-  private renderingPath?: string;
+  private renderingJob?: ArticleJob;
 
   stopExcludedWork(): void {
-    if (this.renderingPath && this.isSourceExcluded(this.renderingPath))
+    if (this.renderingJob && this.isSourceExcluded(this.renderingJob.path))
       this.requestController?.abort();
   }
   private automaticTimer?: ReturnType<typeof setInterval>;
@@ -402,7 +402,11 @@ export class ArticleCache {
     private isSourceExcluded: (path: string) => boolean = () => false,
   ) {
     this.loader = new ChunkLoader({ system });
-    mobx.makeObservable(this, { jobs: mobx.observable });
+    mobx.makeObservable<this, "busy">(this, {
+      jobs: mobx.observable,
+      busy: mobx.observable,
+      isBusy: mobx.computed,
+    });
   }
 
   async load(): Promise<void> {
@@ -920,8 +924,10 @@ export class ArticleCache {
     await this.save(job);
   }
 
-  async runNextQueued(): Promise<void> {
+  async runNextQueued(expectedId?: string): Promise<void> {
     const job = this.queuedJobs[0];
+    if (expectedId !== undefined && job?.id !== expectedId)
+      throw new Error("Queue changed. Select Run Next again.");
     if (!job?.queue) return;
     // No persisted budget override or retry consent. Revalidate the saved
     // note, current rendering settings, cache availability and live budget.
@@ -935,6 +941,8 @@ export class ArticleCache {
     retryInterruptedSpeechify = false,
     approved?: Pick<CacheEstimate, "requests" | "additionalCharacters">,
   ): Promise<void> {
+    if (this.stopped || !this.jobs.includes(job))
+      throw new Error("Select a current article job.");
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
     if (retryInterruptedSpeechify) {
@@ -953,10 +961,10 @@ export class ArticleCache {
     }
     if (this.busy || this.deletingAudio)
       throw new Error("Pause the running article job before starting another.");
-    this.busy = true;
+    mobx.runInAction(() => (this.busy = true));
     const controller = new AbortController();
     this.requestController = controller;
-    this.renderingPath = job.path;
+    this.renderingJob = job;
     let disposeAutomatic: (() => void) | undefined;
     try {
       if (automatic) {
@@ -967,7 +975,7 @@ export class ArticleCache {
       // Automatic work uses only the live provider limits, never a budget override.
       // Avoid a second whole-article cache scan competing with live playback.
       const estimate = automatic ? undefined : await this.estimate(job);
-      if (automatic && !automatic()) return;
+      if (controller.signal.aborted || (automatic && !automatic())) return;
       if (
         approved &&
         estimate &&
@@ -1007,7 +1015,7 @@ export class ArticleCache {
           : budget;
       const metered =
         google || speechify || this.system.settings.modelProvider === "azure";
-      if (automatic && !automatic()) return;
+      if (controller.signal.aborted || (automatic && !automatic())) return;
       const stillRunning = (): boolean =>
         !this.stopped &&
         !controller.signal.aborted &&
@@ -1175,6 +1183,7 @@ export class ArticleCache {
         });
       await this.save(job);
     } catch (error) {
+      if (controller.signal.aborted) return;
       mobx.runInAction(() => {
         job.state = "failed";
         job.message = error instanceof Error ? error.message : "Job failed.";
@@ -1183,20 +1192,32 @@ export class ArticleCache {
       throw error;
     } finally {
       disposeAutomatic?.();
-      this.busy = false;
+      mobx.runInAction(() => (this.busy = false));
       if (this.requestController === controller) {
         this.requestController = undefined;
-        this.renderingPath = undefined;
+        this.renderingJob = undefined;
       }
     }
   }
 
   async pause(job: ArticleJob, cancel = false): Promise<void> {
+    if (!this.jobs.includes(job) || this.renderingJob !== job)
+      throw new Error("This article is not the active render.");
     this.requestController?.abort();
     mobx.runInAction(() => {
+      if (cancel) delete job.queue;
       job.state = cancel ? "cancelled" : "paused";
       job.message =
         "Stops after the current chunk. Completed audio is retained.";
+    });
+    await this.save(job);
+  }
+
+  async setPinned(job: ArticleJob, pinned: boolean): Promise<void> {
+    if (this.deletingAudio || !this.jobs.includes(job))
+      throw new Error("Select a current article job.");
+    mobx.runInAction(() => {
+      job.pinned = pinned;
     });
     await this.save(job);
   }
@@ -1213,6 +1234,8 @@ export class ArticleCache {
     if (!this.jobs.includes(job)) {
       throw new Error("Select an existing article before deleting audio.");
     }
+    if (job.pinned)
+      throw new Error("Unpin this recording before deleting audio.");
     this.deletingAudio = true;
     this.verificationGeneration++;
     try {
