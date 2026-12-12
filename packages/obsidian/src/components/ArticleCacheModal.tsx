@@ -73,6 +73,32 @@ export const ArticleCacheView = observer(
     const [exportingMp3, setExportingMp3] = React.useState(false);
     const [offerReencode, setOfferReencode] = React.useState(false);
     const exportController = React.useRef<AbortController>();
+    const verifyController = React.useRef<AbortController>();
+    const [recordedCheck, setRecordedCheck] = React.useState<{
+      id: string;
+      done: number;
+      total: number;
+      available?: number;
+    }>();
+    const selectJob = (nextId: string): void => {
+      if (nextId === selectedId.current) return;
+      selectedId.current = nextId;
+      verifyController.current?.abort();
+      setRecordedCheck(undefined);
+      setConfirmDelete(false);
+      setApproveInterrupted(false);
+      setConsent(false);
+      setOfferReencode(false);
+      setExportMessage("");
+      setEstimatedId("");
+      setId(nextId);
+    };
+    React.useEffect(() => {
+      return () => {
+        verifyController.current?.abort();
+        exportController.current?.abort();
+      };
+    }, []);
     const exportMp3 = async (
       job: ArticleJob,
       reencode: boolean,
@@ -151,6 +177,38 @@ export const ArticleCacheView = observer(
       !!job &&
       job.chunks.length > 0 &&
       estimate?.persistentCached === job.chunks.length;
+    const recordedVerified =
+      recordedCheck?.id === id &&
+      recordedCheck.total > 0 &&
+      recordedCheck.available === recordedCheck.total;
+    const verifyingRecording =
+      recordedCheck?.id === id && recordedCheck.available === undefined;
+    const verifyRecording = async (target: ArticleJob): Promise<void> => {
+      if (verifyController.current) return;
+      const controller = new AbortController();
+      verifyController.current = controller;
+      setRecordedCheck({ id: target.id, done: 0, total: target.chunks.length });
+      try {
+        const result = await manager.verifyRecording(
+          target,
+          (done, total) => {
+            if (!controller.signal.aborted && selectedId.current === target.id)
+              setRecordedCheck({ id: target.id, done, total });
+          },
+          controller.signal,
+        );
+        if (!controller.signal.aborted && selectedId.current === target.id)
+          setRecordedCheck({ id: target.id, done: result.total, ...result });
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          if (selectedId.current === target.id) setRecordedCheck(undefined);
+          throw reason;
+        }
+      } finally {
+        if (verifyController.current === controller)
+          verifyController.current = undefined;
+      }
+    };
     const run = (operation: () => Promise<unknown>): void => {
       setError("");
       void operation().catch((reason: unknown) =>
@@ -216,7 +274,7 @@ export const ArticleCacheView = observer(
             <ol>
               {queue.map((item) => (
                 <li key={item.id}>
-                  <button type="button" onClick={() => setId(item.id)}>
+                  <button type="button" onClick={() => selectJob(item.id)}>
                     {item.path}
                   </button>{" "}
                   ({item.queue!.requests} requests)
@@ -228,8 +286,9 @@ export const ArticleCacheView = observer(
               disabled={busy || manager.isBusy}
               onClick={() =>
                 run(async () => {
-                  setId(queue[0].id);
-                  await manager.runNextQueued();
+                  const next = queue[0];
+                  selectJob(next.id);
+                  await manager.runNextQueued(next.id);
                 })
               }
             >
@@ -247,10 +306,15 @@ export const ArticleCacheView = observer(
         </label>
         <label>
           Article{" "}
-          <select value={id} onChange={(event) => setId(event.target.value)}>
+          <select
+            value={id}
+            disabled={exportingMp3}
+            onChange={(event) => selectJob(event.target.value)}
+          >
             <option value="">Select An Article</option>
             {visibleJobs.map((item) => (
               <option key={item.id} value={item.id}>
+                {item.pinned ? "Pinned · " : ""}
                 {item.path} ({item.state}, {item.id.slice(0, 8)})
               </option>
             ))}
@@ -280,6 +344,45 @@ export const ArticleCacheView = observer(
                   job.chunks.filter((chunk) => chunk.state === "cached").length
                 }
               />
+            )}
+            <button
+              type="button"
+              disabled={busy || manager.isBusy}
+              onClick={() => run(() => manager.setPinned(job, !job.pinned))}
+            >
+              {job.pinned ? "Unpin Recording" : "Pin Recording"}
+            </button>
+            {job.pinned && <p>Pinned recordings are protected from deletion.</p>}
+            <button
+              type="button"
+              disabled={busy || manager.isBusy || verifyingRecording}
+              onClick={() => run(() => verifyRecording(job))}
+            >
+              Verify Recorded Version (no synthesis)
+            </button>
+            {verifyingRecording && recordedCheck && (
+              <>
+                <progress
+                  aria-label="Recording verification progress"
+                  max={Math.max(1, recordedCheck.total)}
+                  value={recordedCheck.done}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    verifyController.current?.abort();
+                    setRecordedCheck(undefined);
+                  }}
+                >
+                  Cancel Verification
+                </button>
+              </>
+            )}
+            {recordedCheck?.id === id && recordedCheck.available !== undefined && (
+              <p role="status">
+                Recorded version: {recordedCheck.available}/{recordedCheck.total}{" "}
+                chunks verified. Independent of current text and voice.
+              </p>
             )}
             <button disabled={checking} onClick={() => run(refresh)}>
               Verify local + vault cache (no synthesis)
@@ -369,7 +472,7 @@ export const ArticleCacheView = observer(
                     const next = await manager.prepareCurrentRevision(job);
                     if (selectedId.current !== job.id) return;
                     if (next.id === job.id) await refresh();
-                    else setId(next.id);
+                    else selectJob(next.id);
                   })
                 }
               >
@@ -387,7 +490,7 @@ export const ArticleCacheView = observer(
                   Listen Now (play from start)
                 </button>
               )}
-              {(fullyVerified || job.state === "complete") && (
+              {(fullyVerified || recordedVerified || job.state === "complete") && (
                 <button
                   type="button"
                   disabled={exportingMp3 || isRendering}
@@ -420,7 +523,7 @@ export const ArticleCacheView = observer(
                   Cancel MP3 Export
                 </button>
               )}
-              {job.state === "complete" && (
+              {(recordedVerified || job.state === "complete") && (
                 <button
                   type="button"
                   onClick={() =>
@@ -520,12 +623,13 @@ export const ArticleCacheView = observer(
               other articles or revisions, legacy audio and bookmarks are kept.
             </label>
             <button
-              disabled={!confirmDelete}
+              disabled={!confirmDelete || job.pinned || busy || manager.isBusy}
               onClick={() =>
                 run(async () => {
                   await manager.deleteAudio(job);
                   setConfirmDelete(false);
-                  await refresh();
+                  setRecordedCheck(undefined);
+                  if (selectedId.current === job.id) await refresh();
                 })
               }
             >
@@ -619,8 +723,8 @@ export const ArticleCacheView = observer(
                   : settings.settings.speechifyMonthlyBudget,
               });
               await manager.load();
-              setId("");
-              await refresh();
+              selectJob("");
+              setBytes(await manager.vault.getStorageSize());
             })
           }
         >

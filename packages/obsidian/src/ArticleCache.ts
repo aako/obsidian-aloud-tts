@@ -1183,7 +1183,16 @@ export class ArticleCache {
         });
       await this.save(job);
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        if (job.state === "running" || job.state === "waiting") {
+          mobx.runInAction(() => {
+            job.state = "paused";
+            job.message = "Rendering stopped. Completed audio is retained.";
+          });
+          await this.save(job);
+        }
+        return;
+      }
       mobx.runInAction(() => {
         job.state = "failed";
         job.message = error instanceof Error ? error.message : "Job failed.";
