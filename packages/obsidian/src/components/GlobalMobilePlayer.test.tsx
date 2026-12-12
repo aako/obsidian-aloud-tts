@@ -567,7 +567,11 @@ describe("global phone dock", () => {
       seekPlaylistTime: vi.fn(),
     };
     render(
-      <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
     );
     fireEvent.click(
       screen.getByRole("button", { name: "More Aloud controls" }),
