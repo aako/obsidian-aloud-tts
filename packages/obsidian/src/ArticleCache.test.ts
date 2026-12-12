@@ -78,6 +78,42 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("reviews changed notes without rendering and retains the old recording", async () => {
+    const { manager, call, cached, readNote } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const original = await manager.prepare(opts);
+    for (const chunk of buildTrack(opts, "sentence").chunks)
+      cached.set(chunk.text, { data: new ArrayBuffer(4), format: "mp3" });
+    await manager.start(original, false, () => true);
+    const edited = text.replace("persistent reading", "literary criticism");
+    readNote.mockResolvedValue(edited);
+    const next = await manager.prepareCurrentRevision(original);
+    const estimate = await manager.estimate(next);
+    expect(manager.revisionBaseline(next)).toBe(original);
+    expect(estimate.revision).toEqual({
+      compatibleCached: 1,
+      changedCached: 0,
+      changedMissing: 1,
+    });
+    expect(estimate.requests).toBe(1);
+    expect(original.state).toBe("complete");
+    expect(call).not.toHaveBeenCalled();
+    await expect(
+      manager.start(next, false, undefined, false, {
+        requests: 0,
+        additionalCharacters: 0,
+      }),
+    ).rejects.toThrow("Verify again");
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {
     let excluded = false;
     const { manager, call } = fixture(() => excluded);

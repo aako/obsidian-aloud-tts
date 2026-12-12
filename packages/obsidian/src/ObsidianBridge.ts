@@ -569,12 +569,34 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     )
       return;
     this.cancelPendingReading();
+    const request = this.readingRequest;
     const cache = this.articleCache;
     const completed = cache?.completedJobForReading(opts);
     if (cache && opts.sourcePath && !completed) {
-      void cache.prepare(opts).catch((error: unknown) => {
-        console.warn("Aloud could not save the article playlist.", error);
-      });
+      const job = await cache.prepare(opts);
+      if (request !== this.readingRequest || this.isExcludedContext) return;
+      if (cache.revisionBaseline(job)) {
+        this.audio.closePlayer();
+        new Notice("Audio changed. Review the estimate before rendering.");
+        new ArticleCacheModal(
+          this.app,
+          cache,
+          this.settings,
+          job,
+          async (selected) => {
+            const next = await cache.playbackOptions(selected);
+            await this.playSavedReading({
+              ...next,
+              resumeChunkIndex:
+                selected.id === job.id
+                  ? opts.resumeChunkIndex
+                  : this.progress?.positionFor(next),
+            });
+          },
+          this.version,
+        ).open();
+        return;
+      }
     }
     if (completed) await this.audio.startPlayer(opts, { cacheOnly: true });
     else await this.audio.startPlayer(opts);

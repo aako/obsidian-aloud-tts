@@ -136,6 +136,8 @@ export const ArticleCacheView = observer(
     const [limit, setLimit] = React.useState(
       settings.settings.persistentCacheMaxMB,
     );
+    const metered =
+      google || speechify || settings.settings.modelProvider === "azure";
     const [checking, setChecking] = React.useState(false);
     const refreshGeneration = React.useRef(0);
     const isRendering = job?.state === "running" || job?.state === "waiting";
@@ -231,10 +233,18 @@ export const ArticleCacheView = observer(
                 {fullyVerified && (
                   <p>All article chunks are verified. No rendering needed.</p>
                 )}
+                {estimate.revision && (
+                  <p>
+                    Revision: {estimate.revision.compatibleCached} compatible
+                    cached chunks, {estimate.revision.changedCached} changed
+                    chunks already cached, {estimate.revision.changedMissing}{" "}
+                    changed chunks missing. Previous recordings are retained.
+                  </p>
+                )}
                 <p>
                   {estimate.characters.toLocaleString()} characters ·{" "}
                   {estimate.missing} missing · approximately {estimate.requests}{" "}
-                  new {serviceName} requests before retries ·{" "}
+                  new synthesis requests before retries ·{" "}
                   {estimate.additionalCharacters.toLocaleString()} additional
                   characters · about{" "}
                   {(estimate.approximateBytes / 1048576).toFixed(1)} MB. Audio
@@ -242,15 +252,17 @@ export const ArticleCacheView = observer(
                 </p>
               </>
             )}
-            <p>
-              Locally tracked this UTC month:{" "}
-              {serviceGate.used.toLocaleString()} {serviceName} characters.
-              Estimated remaining local allowance:{" "}
-              {Math.max(0, budget - serviceGate.used).toLocaleString()}. This is
-              not provider billing; requests on other devices/apps and prior
-              usage are unknown. Attempts and retries are counted
-              conservatively. Generate on one device at a time.
-            </p>
+            {metered && (
+              <p>
+                Locally tracked this UTC month:{" "}
+                {serviceGate.used.toLocaleString()} {serviceName} characters.
+                Estimated remaining local allowance:{" "}
+                {Math.max(0, budget - serviceGate.used).toLocaleString()}. This is
+                not provider billing; requests on other devices/apps and prior
+                usage are unknown. Attempts and retries are counted
+                conservatively. Generate on one device at a time.
+              </p>
+            )}
             {estimate?.exceedsBudget && (
               <label>
                 <input
@@ -283,9 +295,26 @@ export const ArticleCacheView = observer(
               </label>
             )}
             <div className="tts-cache-actions">
+              <button
+                type="button"
+                disabled={checking || isRendering || exportingMp3}
+                onClick={() =>
+                  run(async () => {
+                    const next = await manager.prepareCurrentRevision(job);
+                    if (next.id === job.id) await refresh();
+                    else setId(next.id);
+                  })
+                }
+              >
+                Review Current Whole Note
+              </button>
               {exportMessage && <p role="status">{exportMessage}</p>}
               {onListen && (
-                <button type="button" onClick={() => run(() => onListen(job))}>
+                <button
+                  type="button"
+                  disabled={!!estimate?.revision && !fullyVerified}
+                  onClick={() => run(() => onListen(job))}
+                >
                   Listen Now (play from start)
                 </button>
               )}
@@ -347,15 +376,15 @@ export const ArticleCacheView = observer(
                   checking ||
                   fullyVerified ||
                   (estimate.exceedsBudget && !consent) ||
-                  isRendering
+                  isRendering ||
+                  manager.isBusy
                 }
                 onClick={() => {
+                  if (!estimate) return;
                   const retry = speechify && approveInterrupted;
                   setApproveInterrupted(false);
                   run(() =>
-                    retry
-                      ? manager.start(job, consent, undefined, true)
-                      : manager.start(job, consent),
+                    manager.start(job, consent, undefined, retry, estimate),
                   );
                 }}
               >
@@ -440,15 +469,17 @@ export const ArticleCacheView = observer(
             onChange={(event) => setLimit(Number(event.target.value))}
           />
         </label>
-        <label>
-          Local Monthly {serviceName} Character Budget{" "}
-          <input
-            type="number"
-            min="0"
-            value={budget}
-            onChange={(event) => setBudget(Number(event.target.value))}
-          />
-        </label>
+        {metered && (
+          <label>
+            Local Monthly {serviceName} Character Budget{" "}
+            <input
+              type="number"
+              min="0"
+              value={budget}
+              onChange={(event) => setBudget(Number(event.target.value))}
+            />
+          </label>
+        )}
         <button
           onClick={() =>
             run(async () => {

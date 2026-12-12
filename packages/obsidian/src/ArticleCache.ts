@@ -73,6 +73,11 @@ export interface CacheEstimate {
   approximateBytes: number;
   remaining: number;
   exceedsBudget: boolean;
+  revision?: {
+    compatibleCached: number;
+    changedCached: number;
+    changedMissing: number;
+  };
 }
 
 export class ArticleCache {
@@ -327,6 +332,34 @@ export class ArticleCache {
       hashAudioInputs(chunk.text, options, "mp3"),
     );
     return candidates.find((job) => sameChunkKeys(job, keys));
+  }
+
+  /** A previous recording is evidence of a revision, not of available bytes. */
+  revisionBaseline(job: ArticleJob): ArticleJob | undefined {
+    const keys = job.chunks.map((chunk) => chunk.key);
+    return [...this.jobs].reverse().find(
+      (prior) =>
+        prior.id !== job.id &&
+        prior.path === job.path &&
+        prior.start === job.start &&
+        (job.start === 0 || prior.end === job.end) &&
+        prior.chunks.some((chunk) => chunk.state === "cached") &&
+        !sameChunkKeys(prior, keys),
+    );
+  }
+
+  /** Explicitly prepare the current whole note, not an obsolete range. */
+  async prepareCurrentRevision(job: ArticleJob): Promise<ArticleJob> {
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const text = await this.readNote(job.path);
+    return this.prepare({
+      filename: job.path,
+      sourcePath: job.path,
+      text,
+      start: 0,
+      end: text.length,
+    });
   }
 
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
@@ -644,6 +677,11 @@ export class ArticleCache {
       additionalCharacters = 0,
       bytes = 0;
     const missingKeys = new Set<string>();
+    const baseline = this.revisionBaseline(job);
+    const priorKeys = new Set(baseline?.chunks.map((chunk) => chunk.key));
+    const revision = baseline
+      ? { compatibleCached: 0, changedCached: 0, changedMissing: 0 }
+      : undefined;
     for (const [index, chunk] of chunks.entries()) {
       const count =
         this.system.settings.modelProvider === "google_chirp"
@@ -657,6 +695,13 @@ export class ArticleCache {
         options,
         "mp3",
       );
+      if (revision) {
+        const compatible = priorKeys.has(job.chunks[index].key);
+        if (audio) {
+          if (compatible) revision.compatibleCached++;
+          else revision.changedCached++;
+        } else if (!compatible) revision.changedMissing++;
+      }
       if (audio) {
         cached++;
         bytes += audio.data.byteLength;
@@ -741,12 +786,13 @@ export class ArticleCache {
       localOnlyCached: cached - persistentCached - persistentUnavailable,
       persistentUnavailable,
       missing: chunks.length - cached,
-      requests: azure || google || speechify ? missingKeys.size : 0,
+      requests: missingKeys.size,
       additionalCharacters,
       approximateBytes: bytes + additionalCharacters * 800,
       remaining,
       exceedsBudget:
         (azure || google || speechify) && additionalCharacters > remaining,
+      ...(revision ? { revision } : {}),
     };
   }
 
@@ -755,6 +801,7 @@ export class ArticleCache {
     consent = false,
     automatic?: () => boolean,
     retryInterruptedSpeechify = false,
+    approved?: Pick<CacheEstimate, "requests" | "additionalCharacters">,
   ): Promise<void> {
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
@@ -789,6 +836,15 @@ export class ArticleCache {
       // Avoid a second whole-article cache scan competing with live playback.
       const estimate = automatic ? undefined : await this.estimate(job);
       if (automatic && !automatic()) return;
+      if (
+        approved &&
+        estimate &&
+        (estimate.requests > approved.requests ||
+          estimate.additionalCharacters > approved.additionalCharacters)
+      )
+        throw new Error(
+          "Audio availability changed. Verify again before approving more synthesis.",
+        );
       if (estimate?.exceedsBudget && !consent)
         throw new Error(
           "This job exceeds the local monthly budget. Explicit approval is required.",
@@ -834,6 +890,8 @@ export class ArticleCache {
       });
       await this.save(job);
       const processed = new Set<number>();
+      let dispatchedCharacters = 0;
+      let dispatchedRequests = 0;
       while (processed.size < chunks.length) {
         if (!stillRunning()) break;
         const position = automatic ? this.liveJobPosition(job) : 0;
@@ -853,6 +911,26 @@ export class ArticleCache {
           if (!stillRunning()) break;
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
+          if (!cached && approved) {
+            const count = google
+              ? googleChirpCharacters(chunk.text)
+              : speechify
+                ? speechifyCharacters(chunk.text, options)
+                : azureCharacters(chunk.text);
+            if (
+              dispatchedRequests + 1 > approved.requests ||
+              dispatchedCharacters + count > approved.additionalCharacters
+            ) {
+              mobx.runInAction(() => {
+                job.state = "paused";
+                job.message =
+                  "Approved generation limit reached. Verify before rendering more.";
+              });
+              break;
+            }
+            dispatchedRequests++;
+            dispatchedCharacters += count;
+          }
           if (automatic && !cached) {
             // Providers without a local ledger require an explicit Render All
             // action for additional paid work. Never override a tracked budget.
