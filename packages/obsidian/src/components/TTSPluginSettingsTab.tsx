@@ -66,14 +66,13 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
       <summary>Advanced</summary>
       <h3>Exclusions</h3>
       <p className="setting-item-description">
-        Hide Aloud and stop playback in matching notes, folders or views.
-        Use one rule per line. Any matching rule excludes the context.
-        Folder paths end with a slash; string properties use double quotes.
+        Any matching rule excludes the note or view.\n        <br />\n        Use one rule per line. Folder paths end with a slash.\n        <br />\n        Quote string property values.
       </p>
       <pre>
-        {
-          "path: Private/\npath: Example.md\nproperty: aloud_disabled = true\nview: custom-player"
-        }
+        {"path: Private/\n"}
+        {"path: Example.md\n"}
+        {"property: aloud_disabled = true\n"}
+        {"view: custom-player"}
       </pre>
       <textarea
         aria-label="Exclusion rules"

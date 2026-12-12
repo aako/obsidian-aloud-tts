@@ -459,12 +459,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       ? this.app.metadataCache?.getFileCache?.(activeFile)?.frontmatter
       : undefined;
     const wasExcluded = this.isExcludedContext;
-    this.isExcludedContext =
-      matchesExclusion(this.settings.settings.contextExclusions, {
-        viewType: this.activeViewType,
-        path: activeFile?.path,
-        frontmatter,
-      });
+    this.isExcludedContext = matchesExclusion(
+      this.settings.settings.contextExclusions,
+      { viewType: this.activeViewType, path: activeFile?.path, frontmatter },
+    );
     const playingPath = this.audio.activeText?.audio.sourcePath;
     if (
       (this.isExcludedContext && !wasExcluded) ||
@@ -1155,8 +1153,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   async openArticleCache(
     scope: "document" | "selection" | "saved" | "manage" = "document",
   ): Promise<void> {
-    if (!this.articleCache || (this.isExcludedContext && scope !== "manage"))
+    if (!this.articleCache || (this.isExcludedContext && scope !== "manage")) {
       return;
+    }
     const request = this.readingRequest;
     try {
       let opts: AudioTextOptions | undefined;

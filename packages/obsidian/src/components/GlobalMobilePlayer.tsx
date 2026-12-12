@@ -181,9 +181,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const selection = React.useRef<ReadingSelectionAnchor>();
   const path = bridge.activeMarkdownPath;
   const visible =
-    bridge.activeViewType === "markdown" &&
-    !!path &&
-    !bridge.isExcludedContext;
+    bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
   const active =
     player.activeText?.audio.sourcePath === path
       ? player.activeText
