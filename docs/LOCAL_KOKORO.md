@@ -32,8 +32,8 @@ Keep bookmarks independently of audio persistence.
 ## Initial asset inspection
 
 The initial full-precision option is the Apache-2.0 ONNX Community Kokoro
-v1.0 FP32 export, 325,532,232 bytes. Q8 (92,361,116 bytes) is an explicit
-alternative. Each installation contains exactly one selected weight and the
+v1.0 FP32 export, 325,532,232 bytes. FP16 (163,234,740 bytes) and Q8
+(92,361,116 bytes) are explicit alternatives. Each installation contains exactly one selected weight and the
 522,240-byte Michael audition voice. The published FP32 and voice pointer
 histories both identify commit 4685882, matching the existing pinned
 revision 468588286ebb2dd77c25b9771e5d165896538cce. The exact full-revision
@@ -41,19 +41,24 @@ URLs were not independently retrievable in this check; no download is
 attempted. Verify bytes against the pinned SHA-256 values.
 
 Use **Advanced: Inspect Kokoro assets** in the test vault and select
-FP32 (the initial inspection default) or Q8. The separate directories
-are _Aloud Models/Kokoro/v1.0-fp32/ and _Aloud Models/Kokoro/v1.0-q8/.
+FP32 (the initial inspection default), FP16 or Q8. Each has a separate
+directory under _Aloud Models/Kokoro/ with suffix v1.0-fp32, v1.0-fp16
+or v1.0-q8. Other upstream variants remain unregistered until their exact
+asset manifests and runtime compatibility are verified.
 The inspector never substitutes another precision. This is a read-only
 check with per-file progress and exact size/SHA-256 validation. It does
 not download model assets, synthesize speech, or certify a complete
 offline runtime. iCloud may hydrate a placeholder on read. Stop playback
 first: verifying FP32 requires a large temporary buffer, and may exceed
 a mobile WebView's memory allowance. Inference will consume the verified
-buffer directly rather than reading the same model twice.
+buffer directly rather than reading the same model twice. A known nonzero
+wrong file size is rejected before reading the entire file; zero-size
+placeholders can still be hydrated by the vault adapter.
 
 Sources:
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blame/main/onnx/model.onnx
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/main/onnx/model_fp16.onnx
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blame/main/voices/am_michael.bin
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/468588286ebb2dd77c25b9771e5d165896538cce/onnx/model_quantized.onnx
 

@@ -20,6 +20,7 @@ describe("model asset verification", () => {
   it("defaults to FP32 and selects exactly one isolated weight", () => {
     const fp32 = kokoroInstallation(DEFAULT_KOKORO_PRECISION);
     const q8 = kokoroInstallation("q8");
+    const fp16 = kokoroInstallation("fp16");
     expect(fp32.precision).toBe("fp32");
     expect(fp32.folder).toBe("_Aloud Models/Kokoro/v1.0-fp32");
     expect(fp32.assets.map((item) => item.path)).toEqual([
@@ -30,6 +31,9 @@ describe("model asset verification", () => {
     expect(q8.folder).toBe("_Aloud Models/Kokoro/v1.0-q8");
     expect(q8.assets[0].path).toBe("onnx/model_quantized.onnx");
     expect(q8.assets[0].sha256).not.toBe(fp32.assets[0].sha256);
+    expect(fp16.folder).toBe("_Aloud Models/Kokoro/v1.0-fp16");
+    expect(fp16.assets[0].path).toBe("onnx/model_fp16.onnx");
+    expect(fp16.assets[0].size).toBe(163234740);
     expect(() => kokoroInstallation("invalid" as "fp32")).toThrow();
   });
 
@@ -77,6 +81,21 @@ describe("model asset verification", () => {
     expect(await verifyModelAsset(adapter, "Models", asset)).toBe(
       "unavailable",
     );
+  });
+
+  it("rejects a known wrong size before reading a large buffer", async () => {
+    const adapter = {
+      exists: vi.fn().mockResolvedValue(true),
+      stat: vi.fn().mockResolvedValue({ type: "file", size: 2 }),
+      readBinary: vi
+        .fn()
+        .mockResolvedValue(new TextEncoder().encode("abc").buffer),
+    };
+    expect(await verifyModelAsset(adapter, "Models", asset)).toBe("invalid");
+    expect(adapter.readBinary).not.toHaveBeenCalled();
+    adapter.stat.mockResolvedValue({ type: "file", size: 0 });
+    expect(await verifyModelAsset(adapter, "Models", asset)).toBe("verified");
+    expect(adapter.readBinary).toHaveBeenCalledOnce();
   });
 
   it("rejects unsafe asset references before any filesystem access", async () => {

@@ -2,7 +2,7 @@ import type { DataAdapter } from "obsidian";
 import { audioDigest } from "./PreparedAudioCache";
 
 export const KOKORO_ROOT = "_Aloud Models/Kokoro";
-export type KokoroPrecision = "fp32" | "q8";
+export type KokoroPrecision = "fp32" | "fp16" | "q8";
 export const DEFAULT_KOKORO_PRECISION: KokoroPrecision = "fp32";
 export const KOKORO_REPOSITORY = "onnx-community/Kokoro-82M-v1.0-ONNX";
 export const KOKORO_REVISION = "468588286ebb2dd77c25b9771e5d165896538cce";
@@ -38,6 +38,13 @@ export function kokoroInstallation(
         sha256: "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
       };
       break;
+    case "fp16":
+      weight = {
+        path: "onnx/model_fp16.onnx",
+        size: 163234740,
+        sha256: "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
+      };
+      break;
     case "q8":
       weight = {
         path: "onnx/model_quantized.onnx",
@@ -57,13 +64,16 @@ export function kokoroInstallation(
 
 export type AssetStatus = "missing" | "unavailable" | "invalid" | "verified";
 
+type ModelReader = Pick<DataAdapter, "exists" | "readBinary"> &
+  Partial<Pick<DataAdapter, "stat">>;
+
 export type ModelAssetRead =
   | { status: "verified"; bytes: ArrayBuffer }
   | { status: Exclude<AssetStatus, "verified"> };
 
 /** Verify the same buffer the runtime will consume; avoid a second model read. */
 export async function readVerifiedModelAsset(
-  adapter: Pick<DataAdapter, "exists" | "readBinary">,
+  adapter: ModelReader,
   folder: string,
   asset: ModelAsset,
 ): Promise<ModelAssetRead> {
@@ -83,6 +93,12 @@ export async function readVerifiedModelAsset(
   const path = `${folder}/${asset.path}`;
   try {
     if (!(await adapter.exists(path))) return { status: "missing" };
+    // A known nonzero wrong size is enough to reject before allocating the
+    // full weight. A placeholder may report zero, so let the adapter read it.
+    const stat = await adapter.stat?.(path);
+    if (stat?.type === "folder") return { status: "invalid" };
+    if (stat && stat.size > 0 && stat.size !== asset.size)
+      return { status: "invalid" };
     const bytes = await adapter.readBinary(path);
     if (bytes.byteLength !== asset.size || (await audioDigest(bytes)) !== asset.sha256)
       return { status: "invalid" };
@@ -94,7 +110,7 @@ export async function readVerifiedModelAsset(
 
 /** Read-only inspection discards the verified buffer after checking it. */
 export async function verifyModelAsset(
-  adapter: Pick<DataAdapter, "exists" | "readBinary">,
+  adapter: ModelReader,
   folder: string,
   asset: ModelAsset,
 ): Promise<AssetStatus> {

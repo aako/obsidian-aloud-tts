@@ -118,10 +118,12 @@ export default class TTSPlugin extends Plugin {
       };
       dropdown
         .addOption("fp32", "FP32 (full precision)")
+        .addOption("fp16", "FP16 (half precision)")
         .addOption("q8", "Q8 (8-bit)")
         .setValue(precision)
         .onChange((value) => {
-          precision = value === "q8" ? "q8" : "fp32";
+          if (value !== "fp32" && value !== "fp16" && value !== "q8") return;
+          precision = value;
           showSelection();
         });
     });
