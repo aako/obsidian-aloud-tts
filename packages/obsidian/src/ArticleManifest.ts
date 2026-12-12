@@ -1,4 +1,10 @@
-import { parseConcatMp3, type AudioData } from "open-tts";
+import {
+  cleanMarkup,
+  parseConcatMp3,
+  readingFingerprint,
+  type AudioData,
+  type RecordedAudioSource,
+} from "open-tts";
 
 export interface ArticleJob {
   id: string;
@@ -22,6 +28,59 @@ export interface ArticleJob {
   queue?: { at: number; requests: number; additionalCharacters: number };
   pinned?: boolean;
 }
+
+export type RecordingAlignmentStatus =
+  | "aligned"
+  | "source-changed"
+  | "source-unavailable"
+  | "missing-offsets"
+  | "invalid-offsets"
+  | "identity-mismatch";
+
+/** Shared validation for the reader and explicit recording verification. */
+export function recordingAlignmentStatus(
+  source: string,
+  alignment: RecordedAudioSource["alignment"],
+  count: number,
+): RecordingAlignmentStatus {
+  if (!alignment) return "missing-offsets";
+  if (
+    !Number.isSafeInteger(alignment.start) ||
+    !Number.isSafeInteger(alignment.end) ||
+    alignment.start < 0 ||
+    alignment.end > source.length ||
+    alignment.end <= alignment.start ||
+    readingFingerprint(source.slice(alignment.start, alignment.end)) !==
+      alignment.fingerprint
+  )
+    return "source-changed";
+  if (!count || alignment.chunks.length !== count) return "invalid-offsets";
+  let previousEnd = alignment.start;
+  for (const { start, end } of alignment.chunks) {
+    if (start === undefined || end === undefined) return "missing-offsets";
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < previousEnd ||
+      end <= start ||
+      end > alignment.end ||
+      !cleanMarkup(source.slice(start, end)).trim()
+    )
+      return "invalid-offsets";
+    previousEnd = end;
+  }
+  return "aligned";
+}
+
+export const recordingAlignmentLabel: Record<RecordingAlignmentStatus, string> =
+  {
+    aligned: "Text tracking verified.",
+    "source-changed": "Saved text range no longer matches this note.",
+    "source-unavailable": "Original note unavailable for text verification.",
+    "missing-offsets": "Saved sentence positions are missing.",
+    "invalid-offsets": "Saved sentence positions cannot be verified.",
+    "identity-mismatch": "Current settings do not reproduce the saved audio keys.",
+  };
 
 /** The historical job voice may include a whole-dictionary fingerprint.
  * It identifies a saved revision, not a reason to reject identical audio.
