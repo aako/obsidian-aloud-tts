@@ -61,6 +61,11 @@ export interface DecodedAudioData {
   getChannelData(channel: number): Float32Array;
 }
 
+export interface MediaAppendRange {
+  start: number;
+  end: number;
+}
+
 export interface AudioSink {
   /**
    * Indicates whether audio should currently be playing. This can be true
@@ -71,6 +76,7 @@ export interface AudioSink {
   currentTime: number;
   readonly trackStatus: TrackStatus;
   readonly bufferedStart: number | undefined;
+  observePlaybackTime?(listener: () => void): () => void;
   /** Contiguous native media seconds ahead of the current clock, not disk cache. */
   readonly bufferedAheadSeconds?: number;
   recordPipelineTiming?(
@@ -80,6 +86,8 @@ export interface AudioSink {
   ): void;
   /** Native output reported waiting/stalled; playback intent may still be true. */
   readonly isPlaybackStalled?: boolean;
+  /** Native waiting began at the exact retained end of the requested media. */
+  hasReachedWaitingBoundary?(endSeconds: number): boolean;
 
   /** Safe, user-visible notification for a stopped playback pipeline. */
   onPlaybackFailure?: (error: unknown) => void;
@@ -97,7 +105,7 @@ export interface AudioSink {
   decodeAudioData(audio: ArrayBuffer): Promise<DecodedAudioData>;
   waitForSeeking(): CancellablePromise<void>;
   switchMedia(data: ArrayBuffer): Promise<void>;
-  appendMedia(data: ArrayBuffer): Promise<void>;
+  appendMedia(data: ArrayBuffer): Promise<MediaAppendRange | void>;
   mediaComplete(): Promise<void>;
   destroy(): void;
 }

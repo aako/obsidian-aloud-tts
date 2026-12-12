@@ -1,4 +1,5 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
+import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
 import {
@@ -84,18 +85,30 @@ export default class TTSPlugin extends Plugin {
     const original = this.settings.settings.speechifyPronunciations ?? "";
     const modal = new Modal(this.app);
     modal.titleEl.setText("Speechify Pronunciation Dictionary");
-    modal.contentEl.createEl("p", {
-      text: "One rule per line: word = spoken text, word = ipa: /phonetic transcription/, or word = alias: spoken text. Add word = lang: fr-FR to use a language for the entire matching chunk. Keep Simba 3.2 selected: only chunks with matching IPA or language rules use Simba 3.5. Aliases use spelling substitutions on 3.2. Matches ignore case. Your note is unchanged.",
-    });
+    // Keep actions above the editor, where the phone keyboard is less likely
+    // to obscure them. Obsidian owns the scrollable modal and keyboard inset.
+    const actions = new Setting(modal.contentEl);
     const input = modal.contentEl.createEl("textarea");
     input.value = original;
-    input.rows = 8;
+    input.rows = this.bridge.isMobile() ? 4 : 8;
     input.style.width = "100%";
     input.setAttribute("aria-label", "Pronunciation rules");
     modal.contentEl.createEl("p", {
-      text: "Saving stops playback. Resume your reading to hear the correction. Only changed spoken text needs new audio, which may use your Speechify allowance.",
+      text: "One rule per line. Matches ignore case. Your note is unchanged.",
     });
-    new Setting(modal.contentEl).addButton((button) =>
+    modal.contentEl.createEl("pre", {
+      text: "word = spoken text\nword = ipa: /phonetic transcription/\nword = alias: spoken text\nword = lang: fr-FR",
+    });
+    modal.contentEl.createEl("p", {
+      text: "Language rules apply to the entire matching chunk. On Simba 3.2, matching IPA or language rules use 3.5; aliases use spelling substitutions.",
+    });
+    modal.contentEl.createEl("p", {
+      text: "Saving stops playback. Resume your reading to hear the correction. Changed audio may use your Speechify allowance.",
+    });
+    actions.addButton((button) =>
+      button.setButtonText("Cancel").onClick(() => modal.close()),
+    );
+    actions.addButton((button) =>
       button
         .setButtonText("Save")
         .setCta()
@@ -130,7 +143,7 @@ export default class TTSPlugin extends Plugin {
             return;
           }
           button.setDisabled(true);
-          this.bridge.closePreparedPlayback?.();
+          this.bridge.cancelPendingReading?.();
           this.player.closePlayer();
           try {
             await this.settings.updateSettings({
@@ -149,6 +162,9 @@ export default class TTSPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.addRibbonIcon("audio-lines", "Aloud Activity", () =>
+      this.bridge.openPlaybackDashboard?.(),
+    );
 
     // A cache key is independent of vault path, but reading checkpoints and
     // article job metadata aren't. Follow Obsidian's file AND folder renames.
@@ -177,6 +193,11 @@ export default class TTSPlugin extends Plugin {
     // add right click menu to play selection
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, view) => {
+        if (
+          this.bridge.isExcludedContext ||
+          this.bridge.isFileExcluded?.(view.file)
+        )
+          return;
         menu.addItem((item) => {
           item
             .setTitle(`${MARKETING_NAME}: Play selection`)
@@ -189,20 +210,23 @@ export default class TTSPlugin extends Plugin {
         });
         menu.addItem((item) => {
           item
-            .setTitle(`${MARKETING_NAME}: Paste text to audio`)
+            .setTitle(
+              `${MARKETING_NAME}: Generate Audio from Clipboard (Uses TTS)`,
+            )
             .setIcon("clipboard")
             .onClick(async () => {
+              if (this.bridge.isFileExcluded?.(view.file)) return;
               const text = await navigator.clipboard.readText();
+              if (this.bridge.isFileExcluded?.(view.file)) return;
               this.bridge.exportAudio(text, true);
             });
         });
         menu.addItem((item) => {
           item
-            .setTitle(`${MARKETING_NAME}: Export selection to audio`)
+            .setTitle(`${MARKETING_NAME}: Export Cached Selection Audio`)
             .setIcon("file-audio")
             .onClick(async () => {
-              const text = editor.getSelection();
-              this.bridge.exportAudio(text, false);
+              await this.bridge.openArticleCache("selection");
             });
         });
       }),
@@ -214,9 +238,8 @@ export default class TTSPlugin extends Plugin {
       id: "play-selection",
       name: "Play selection",
       checkCallback: (checking) => {
-        if (checking) {
-          return true;
-        }
+        if (this.bridge.isExcludedContext) return false;
+        if (checking) return true;
         this.bridge.playSelection();
       },
     });
@@ -226,6 +249,7 @@ export default class TTSPlugin extends Plugin {
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         const busy = !!this.player.exportProgress;
+        if (this.bridge.isExcludedContext) return false;
         if (checking) {
           return !!view && !busy;
         }
@@ -238,9 +262,8 @@ export default class TTSPlugin extends Plugin {
       id: "play-clipboard",
       name: "Play from clipboard",
       checkCallback: (checking) => {
-        if (checking) {
-          return true;
-        }
+        if (this.bridge.isExcludedContext) return false;
+        if (checking) return true;
         void this.bridge.playClipboard();
       },
     });
@@ -306,12 +329,8 @@ export default class TTSPlugin extends Plugin {
       name: "Play/pause",
       checkCallback: (checking) => {
         const active = this.player.activeText;
-        if (checking) return !this.bridge.isInnermazeContext;
-        if (
-          this.bridge.isInnermazeContext ||
-          this.bridge.togglePreparedPlayback?.()
-        )
-          return;
+        if (checking) return !this.bridge.isExcludedContext;
+        if (this.bridge.isExcludedContext) return;
         if (
           !active ||
           (this.bridge.activeMarkdownPath &&
@@ -378,10 +397,8 @@ export default class TTSPlugin extends Plugin {
       id: "next-track",
       name: "Next track",
       checkCallback: (checking) => {
-        if (checking)
-          return !!this.player.activeText || !!this.bridge.preparedPlayback;
-        if (!this.bridge.stepPreparedSentence?.(1))
-          this.player.activeText?.goToNext();
+        if (checking) return !!this.player.activeText;
+        this.player.activeText?.goToNext();
       },
     });
 
@@ -389,14 +406,11 @@ export default class TTSPlugin extends Plugin {
       id: "previous-track",
       name: "Previous track",
       checkCallback: (checking) => {
-        if (checking)
-          return !!this.player.activeText || !!this.bridge.preparedPlayback;
-        if (!this.bridge.stepPreparedSentence?.(-1)) {
-          const active = this.player.activeText;
-          if (active?.position === 0)
-            active.setPosition(active.audio.chunks.length - 1);
-          else active?.goToPrevious();
-        }
+        if (checking) return !!this.player.activeText;
+        const active = this.player.activeText;
+        if (active?.position === 0)
+          active.setPosition(active.audio.chunks.length - 1);
+        else active?.goToPrevious();
       },
     });
 
@@ -408,13 +422,6 @@ export default class TTSPlugin extends Plugin {
         id: `seek-${direction}-15`,
         name: `Seek ${direction} 15 seconds`,
         checkCallback: (checking) => {
-          const prepared = this.bridge.preparedPlayback;
-          if (prepared) {
-            const { duration, elapsed } = prepared.presentation;
-            if (duration === undefined || elapsed === undefined) return false;
-            if (!checking) prepared.seek(elapsed + offset);
-            return true;
-          }
           const stable = this.player.activeText;
           if (!stable) return false;
           if (!checking) {
@@ -431,10 +438,9 @@ export default class TTSPlugin extends Plugin {
       id: "stop-playback",
       name: "Stop playback",
       checkCallback: (checking) => {
-        if (!this.bridge.preparedPlayback && !this.player.activeText)
-          return false;
+        if (!this.player.activeText) return false;
         if (!checking) {
-          this.bridge.closePreparedPlayback?.();
+          this.bridge.cancelPendingReading?.();
           this.player.closePlayer();
         }
         return true;
@@ -464,11 +470,7 @@ export default class TTSPlugin extends Plugin {
       id: "jump-to-playing-line",
       name: "Jump to playing line",
       checkCallback: (checking) => {
-        if (
-          !this.player.activeText?.currentChunk &&
-          !this.bridge.preparedReadingPosition
-        )
-          return false;
+        if (!this.player.activeText?.currentChunk) return false;
         if (!checking && !this.globalMobilePlayerHost?.returnToSpokenText())
           this.bridge.jumpToPlayingLine();
         return true;
@@ -487,22 +489,6 @@ export default class TTSPlugin extends Plugin {
     this._playerSyncDisposer = createPlayerSynchronizer(
       this.player,
       this.bridge,
-      () => {
-        const prepared = this.bridge.preparedReadingPosition;
-        if (!prepared) return undefined;
-        const sameNote =
-          prepared.audio.sourcePath === this.bridge.activeMarkdownPath;
-        return {
-          editorView: sameNote ? this.bridge.focusedEditor : undefined,
-          state: {
-            playerState: {
-              isPlaying: prepared.isPlaying,
-              playingTrack: prepared.currentChunk,
-              verifySource: true,
-            },
-          },
-        };
-      },
     );
     this.readingHighlight = new ReadingViewHighlight(
       this.app,
@@ -520,7 +506,7 @@ export default class TTSPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
-    this.bridge?.closePreparedPlayback?.();
+    this.bridge?.cancelPendingReading?.();
     // Do not retain an Obsidian-specific transport after the plugin unloads.
     configureSpeechifyTransport();
     await this.articleCache?.stop();
@@ -695,6 +681,14 @@ export default class TTSPlugin extends Plugin {
       config: () => ({
         backgroundLoaderIntervalMillis: 1000,
         playbackBuffer: { listeningSeconds: 120, maxChunks: 64 },
+        useNativeAppendTiming: true,
+        onVerifiedAppend: (active, position, key, duration) =>
+          this.articleCache?.recordVerifiedAppend(
+            active,
+            position,
+            key,
+            duration,
+          ),
       }),
     });
     this.articleCache = new ArticleCache(
@@ -708,6 +702,12 @@ export default class TTSPlugin extends Plugin {
           );
         return this.app.vault.read(file);
       },
+      (path) =>
+        isVaultFileExcluded(
+          this.app,
+          this.settings.settings.contextExclusions,
+          path,
+        ),
     );
     try {
       await this.articleCache.load();
@@ -738,6 +738,7 @@ export default class TTSPlugin extends Plugin {
       this.articleCache,
       this.manifest.version,
       audio,
+      () => this.openPronunciationDictionary(),
     );
     this.progress.start();
     this.articleCache?.startAutomaticCaching();

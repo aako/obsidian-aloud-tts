@@ -2,12 +2,14 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
+import { reaction } from "mobx";
 import { MarkdownView, Notice, type App } from "obsidian";
 import {
   type AudioStore,
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
+import { playlistSentenceAtTime } from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
@@ -23,18 +25,20 @@ import {
   type PlaybackPresentation,
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
+import { PlaybackDashboard } from "./PlaybackDashboard";
 import { ListeningView, ListeningViewModal } from "./ListeningView";
 
-/** The active Markdown pane owns the controls. Neither engine depends on it. */
+/** The active Markdown pane owns the controls. Playback does not depend on it. */
 export class GlobalMobilePlayerHost {
   private readonly container: HTMLElement;
   private readonly root: Root;
   private readonly mobile: boolean;
   private mountFrame: number | null = null;
+  private disposeMountSettings?: () => void;
 
   constructor(
     player: AudioStore,
-    settings: TTSPluginSettingsStore,
+    private readonly settings: TTSPluginSettingsStore,
     private readonly bridge: ObsidianBridge,
     private readonly app?: App,
   ) {
@@ -57,6 +61,13 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("file-open", this.onWorkspaceChange);
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
+      this.disposeMountSettings = reaction(
+        () => [
+          settings.settings.floatingPlayerPosition,
+          bridge.isExcludedContext,
+        ],
+        () => this.onWorkspaceChange(),
+      );
       this.onWorkspaceChange();
     }
   }
@@ -91,7 +102,7 @@ export class GlobalMobilePlayerHost {
       !view?.file ||
       workspace?.activeLeaf?.view !== view ||
       view.getViewType() !== "markdown" ||
-      this.bridge.isInnermazeContext
+      this.bridge.isExcludedContext
     ) {
       this.container.remove();
       return;
@@ -101,7 +112,11 @@ export class GlobalMobilePlayerHost {
       this.container.remove();
       return;
     }
-    if (this.mobile) {
+    const top =
+      this.mobile && this.settings.settings.floatingPlayerPosition === "top";
+    this.container.dataset.placement = top ? "top" : "bottom";
+    this.container.style.marginTop = "0px";
+    if (top) {
       if (content.firstElementChild !== this.container)
         content.prepend(this.container);
       this.container.style.marginTop = "0px";
@@ -139,6 +154,7 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
+    this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();
     this.container.remove();
@@ -179,25 +195,36 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const selection = React.useRef<ReadingSelectionAnchor>();
   const path = bridge.activeMarkdownPath;
   const visible =
-    bridge.activeViewType === "markdown" &&
-    !!path &&
-    !bridge.isInnermazeContext;
+    bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
   const active =
     player.activeText?.audio.sourcePath === path
       ? player.activeText
-      : undefined;
-  const prepared =
-    bridge.preparedPlayback?.sourcePath === path
-      ? bridge.preparedPlayback
       : undefined;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
   );
+  const playlist = active ? bridge.playlistTimeline : undefined;
+  const [, updateClock] = React.useState<number>();
+  React.useEffect(() => {
+    if (!visible || !playlist?.duration) return;
+    return bridge.observePlaylistTime?.(() => {
+      if (document.hidden) return;
+      const time = bridge.playlistTime?.();
+      updateClock(time === undefined ? undefined : Math.floor(time));
+    });
+  }, [bridge, visible, playlist?.duration]);
+  const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
   const timeForSentence = React.useCallback(
-    (index: number) => prepared?.timeForSentence(index),
-    [prepared],
+    (index: number) => playlist?.starts[index],
+    [playlist],
   );
+  const seekTime = playlist?.duration
+    ? (seconds: number) => {
+        bridge.seekPlaylistTime?.(seconds);
+        updateClock(Math.floor(seconds));
+      }
+    : undefined;
   const rate = settings.settings.playbackSpeed;
 
   React.useLayoutEffect(() => {
@@ -250,7 +277,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
 
   if (!visible) return null;
-  const stableState: PlaybackPresentation = active
+  const state: PlaybackPresentation = active
     ? {
         phase: active.error
           ? "failed"
@@ -268,9 +295,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             ? active.audio.chunks.length - 1
             : active.position,
         count: active.audio.chunks.length,
+        elapsed: playlistElapsed,
+        duration: playlist?.duration || undefined,
+        durationIsPartial: playlist ? !playlist.complete : undefined,
+        preparedRanges: playlist?.duration
+          ? [[0, playlist.duration]]
+          : undefined,
+        availableOffline: playlist?.verifiedOffline,
       }
     : idlePlayback;
-  const state = prepared?.presentation ?? stableState;
   const { phase, position, count } = state;
   const show = (
     page: PlaybackDisclosurePage,
@@ -281,8 +314,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
   const jump = (index: number): void => {
     if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    if (prepared) prepared.jump(index);
-    else active?.setPosition(index);
+    active?.setPosition(index);
   };
   const step = (direction: 1 | -1): void => {
     if (position === undefined || count < 1) return;
@@ -291,9 +323,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const cancel =
     phase === "starting" || phase === "waiting" || phase === "seeking";
   const primary = (): void => {
-    if (prepared) {
-      prepared.activatePrimary();
-    } else if (active) {
+    if (active) {
       if (phase === "failed") bridge.retryCurrentSentence();
       else if (cancel || phase === "playing") active.pause();
       else {
@@ -320,8 +350,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           ? "Replay"
           : "Play";
 
-  const minus = adjacentPlaybackRate(rate, -1, !!prepared);
-  const plus = adjacentPlaybackRate(rate, 1, !!prepared);
+  const minus = adjacentPlaybackRate(rate, -1);
+  const plus = adjacentPlaybackRate(rate, 1);
   const panel = disclosure && (
     <PlaybackDisclosure
       anchor={disclosure.anchor}
@@ -329,7 +359,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "engine" ||
         disclosure.page === "diagnostics" ||
         (disclosure.page === "speed" &&
           disclosure.anchor.dataset.disclosure === "more")
@@ -365,7 +394,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             </label>
             <button type="submit">Go to sentence</button>
           </form>
-          {prepared && state.duration && (
+          {seekTime && state.duration && (
             <form
               className="tts-v3-sentence-form tts-v3-time-form"
               onSubmit={(event) => {
@@ -383,7 +412,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                   field.reportValidity();
                   return;
                 }
-                closeAndRun(() => prepared.seek(seconds));
+                closeAndRun(() => seekTime(seconds));
               }}
             >
               <label>
@@ -524,32 +553,45 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               </Option>
             )}
             {phase !== "idle" && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => {
-                    if (prepared) bridge.closePreparedPlayback?.();
-                    else actions.stop();
-                  })
-                }
-              >
+              <Option onClick={() => closeAndRun(() => actions.stop())}>
                 Stop playback
               </Option>
             )}
           </div>
           <div className="tts-v3-group">
-            <Option
-              onClick={() => show("engine")}
-              end={
-                bridge.preferredPlaybackEngine === "experimental"
-                  ? "Experimental ›"
-                  : "Stable ›"
-              }
-            >
-              Playback engine
-            </Option>
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>
+            {settings.settings.modelProvider === "speechify" &&
+              bridge.openPronunciationDictionary && (
+                <Option
+                  onClick={() =>
+                    closeAndRun(() => bridge.openPronunciationDictionary?.())
+                  }
+                >
+                  Pronunciation dictionary
+                </Option>
+              )}
+            <Option onClick={() => closeAndRun(() => bridge.openSettings())}>
+              Aloud settings
+            </Option>
+            {!listening && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playClipboard())}
+              >
+                Play from clipboard (may use TTS)
+              </Option>
+            )}
+            {seekTime && playlistElapsed !== undefined && (
+              <>
+                <Option onClick={() => seekTime(playlistElapsed - 15)}>
+                  Back 15 seconds
+                </Option>
+                <Option onClick={() => seekTime(playlistElapsed + 15)}>
+                  Forward 15 seconds
+                </Option>
+              </>
+            )}
             {!listening && (
               <>
                 <Option
@@ -566,6 +608,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 >
                   Prepare selection
                 </Option>
+                {bridge.hasSavedReading() && (
+                  <Option
+                    onClick={() =>
+                      closeAndRun(() => void bridge.openArticleCache("saved"))
+                    }
+                  >
+                    Prepare saved reading
+                  </Option>
+                )}
                 <Option
                   onClick={() =>
                     closeAndRun(() => void bridge.openArticleCache("manage"))
@@ -578,42 +629,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           </div>
         </>
       )}
-      {disclosure.page === "engine" && (
-        <div className="tts-v3-group">
-          {(["stable", "experimental"] as const).map((engine) => (
-            <label className="tts-v3-option" key={engine}>
-              <span>{engine === "stable" ? "Stable" : "Experimental"}</span>
-              <input
-                type="radio"
-                name="aloud-engine"
-                value={engine}
-                checked={
-                  (bridge.preferredPlaybackEngine ?? "stable") === engine
-                }
-                onChange={() =>
-                  closeAndRun(() => void bridge.setPlaybackEngine?.(engine))
-                }
-              />
-            </label>
-          ))}
-          {!prepared &&
-            active &&
-            bridge.preferredPlaybackEngine === "experimental" && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.switchToPreparedPlayback?.())
-                }
-              >
-                Try prepared playback
-              </Option>
-            )}
-        </div>
-      )}
       {disclosure.page === "diagnostics" && (
         <>
-          {bridge.version && (
-            <p className="tts-v3-detail">Aloud {bridge.version}</p>
-          )}
+          <PlaybackDashboard bridge={bridge} />
           {state.detail && (
             <p className="tts-v3-detail is-error">{state.detail}</p>
           )}
@@ -621,7 +639,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <Option onClick={() => void bridge.copyPlaybackDiagnostics()}>
               Copy playback diagnostics
             </Option>
-            {!prepared && active?.currentChunk && (
+            {active?.currentChunk && (
               <Option
                 onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
               >
@@ -655,16 +673,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         key={path}
         state={state}
         sentenceAtTime={
-          prepared && state.duration
-            ? (seconds) => prepared.sentenceAtTime(seconds)
+          playlist?.duration
+            ? (seconds) => playlistSentenceAtTime(playlist, seconds)
             : undefined
         }
         onScrub={listening ? setScrubbing : undefined}
-        seek={
-          prepared && state.duration
-            ? (seconds) => prepared.seek(seconds)
-            : undefined
-        }
+        seek={seekTime}
       />
       <div className="tts-v3-transport">
         <button
@@ -729,15 +743,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     </div>
   );
   if (!listening) return transport;
+  const highlightPosition =
+    phase === "starting" || phase === "waiting" ? undefined : position;
   return createPortal(
     <ListeningView
       modal={listening}
-      article={prepared ? bridge.preparedArticle : active?.audio}
-      position={
-        phase === "starting" || (!prepared && phase === "waiting")
-          ? undefined
-          : position
-      }
+      article={active?.audio}
+      position={highlightPosition}
       timeForSentence={state.duration ? timeForSentence : undefined}
       following={following}
       setFollowing={setFollowing}

@@ -41,6 +41,8 @@ function fixture() {
     estimate: vi.fn().mockResolvedValue(estimate),
     start: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(undefined),
+    verifyRecording: vi.fn().mockResolvedValue({ available: 2, total: 2 }),
+    setPinned: vi.fn().mockResolvedValue(undefined),
     vault: { getStorageSize: vi.fn().mockResolvedValue(2500) },
   } as unknown as ArticleCache;
   const settings = {
@@ -68,6 +70,45 @@ describe("Article Audio Cache UI", () => {
     expect(manager.estimate).not.toHaveBeenCalled();
     fireEvent.change(selector, { target: { value: "leash" } });
     await waitFor(() => expect(manager.estimate).toHaveBeenCalled());
+  });
+
+  it("filters recordings without silently selecting a different article", async () => {
+    const { manager, settings } = fixture();
+    manager.jobs.push({ ...article, id: "other", path: "Reading/Other.md" });
+    render(<ArticleCacheView manager={manager} settings={settings} />);
+    const selector = screen.getByRole("combobox") as HTMLSelectElement;
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "Other" },
+    });
+    expect(selector.value).toBe("");
+    expect(screen.queryByRole("option", { name: /Whose Leash/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Other.md/ })).toBeTruthy();
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
+  it("verifies old audio even when the current article cannot be estimated", async () => {
+    const { manager, settings } = fixture();
+    vi.mocked(manager.estimate).mockRejectedValue(new Error("Article changed"));
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        initial={article}
+      />,
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Article changed",
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Verify Recorded Version (no synthesis)",
+      }),
+    );
+    expect(await screen.findByText(/Recorded version: 2\/2/)).toBeTruthy();
+    expect(screen.getByText("Export Standalone MP3")).toBeTruthy();
+    expect(manager.start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Pin Recording"));
+    expect(manager.setPinned).toHaveBeenCalledWith(article, true);
   });
 
   it("shows verified vault status and blocks redundant rendering", async () => {
