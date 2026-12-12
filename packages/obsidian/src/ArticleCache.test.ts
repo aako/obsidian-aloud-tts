@@ -356,6 +356,7 @@ describe("article pre-caching", () => {
     expect(await manager.verifyRecording(job, progress)).toEqual({
       available: job.chunks.length,
       total: job.chunks.length,
+      alignment: "aligned",
     });
     expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
       expected.map(({ start, end }) => ({ start, end })),
@@ -374,7 +375,7 @@ describe("article pre-caching", () => {
     vi.mocked(adapter.write).mockClear();
     await manager.verifyRecording(job);
     expect(adapter.write).not.toHaveBeenCalled();
-    expect(readNote).toHaveBeenCalledOnce();
+    expect(readNote).toHaveBeenCalledTimes(2);
   });
 
   it("does not guess offsets when the saved audio keys differ", async () => {
@@ -396,7 +397,9 @@ describe("article pre-caching", () => {
       data: new ArrayBuffer(4),
       format: "mp3",
     });
-    await manager.verifyRecording(job);
+    expect(await manager.verifyRecording(job)).toMatchObject({
+      alignment: "identity-mismatch",
+    });
     expect(job.chunks.every((chunk) => chunk.start === undefined)).toBe(true);
     expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(
       true,
