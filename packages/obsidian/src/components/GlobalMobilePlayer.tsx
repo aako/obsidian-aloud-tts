@@ -25,7 +25,11 @@ import {
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
 import { PlaybackDashboard } from "./PlaybackDashboard";
-import { ListeningView, ListeningViewModal } from "./ListeningView";
+import {
+  ListeningView,
+  ListeningViewModal,
+  recordedListeningTrack,
+} from "./ListeningView";
 
 /** The active Markdown pane owns the controls. Playback does not depend on it. */
 export class GlobalMobilePlayerHost {
@@ -251,6 +255,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       : undefined;
   const recorded = active?.audio.recording;
   const canReadNote = !recorded || recorded.path === path;
+  const recordedTrack = React.useMemo(
+    () =>
+      recorded && listening
+        ? recordedListeningTrack(listening.source, listening.path, recorded)
+        : undefined,
+    [recorded, listening],
+  );
+  const canFollowReader = !recorded || !!recordedTrack;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
@@ -315,7 +327,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       }
       modal.current = next;
       bridge.setListeningViewOpen?.(true);
-      setFollowing(!recorded && player.autoScrollEnabled);
+      setFollowing(player.autoScrollEnabled);
       next.open();
       setListening(next);
     } catch {
@@ -541,7 +553,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Open Listening View
               </Option>
             )}
-            {!recorded && (
+            {(!recorded || (listening && recordedTrack)) && (
               <Option
                 onClick={
                   listening
@@ -836,13 +848,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   return createPortal(
     <ListeningView
       modal={listening}
-      article={active?.audio}
-      position={recorded ? undefined : highlightPosition}
+      article={recorded ? recordedTrack : active?.audio}
+      position={canFollowReader ? highlightPosition : undefined}
       timeForSentence={
-        !recorded && state.duration ? timeForSentence : undefined
+        canFollowReader && state.duration ? timeForSentence : undefined
       }
-      following={!recorded && following}
-      recordedVersion={!!recorded}
+      following={canFollowReader && following}
+      recordedVersion={!!recorded && !recordedTrack}
       setFollowing={setFollowing}
       returnRequest={returnRequest}
       returnToText={returnToText}
