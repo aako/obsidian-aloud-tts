@@ -111,7 +111,11 @@ jobs:
 
   publish:
     name: Publish explicitly approved release
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Only this numbered beta is allowed from the unmerged candidate branch.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.58'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20

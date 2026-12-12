@@ -277,6 +277,53 @@ describe("article pre-caching", () => {
     expect(call).toHaveBeenCalledTimes(first.chunks.length);
   });
 
+  it("loads the ios.57 article manifest without a migration or regeneration", async () => {
+    const { manager, adapter, call, readNote } = fixture();
+    managers.push(manager);
+    const legacy = {
+      id: "abc123",
+      path: "Old.md",
+      start: 0,
+      end: 100,
+      fingerprint: "legacy-fingerprint",
+      voice: "legacy-voice",
+      chunkType: "sentence",
+      chunks: [
+        { key: "abc456", size: 4, state: "cached" },
+        { key: "def789", size: 4, state: "cached" },
+      ],
+      state: "complete",
+      message: "Complete.",
+      generation: 3,
+    };
+    await adapter.mkdir(manager.vault.folder);
+    await adapter.write(
+      `${manager.vault.folder}/article-abc123.a.json`,
+      JSON.stringify({ generation: 3, value: legacy }),
+    );
+    vi.mocked(adapter.write).mockClear();
+    await manager.load();
+    expect(manager.jobs).toHaveLength(1);
+    const job = manager.jobs[0];
+    expect(job).toMatchObject({
+      id: legacy.id,
+      chunks: legacy.chunks,
+      state: legacy.state,
+    });
+    expect(job.pinned).toBeUndefined();
+    expect(job.queue).toBeUndefined();
+    const read = vi
+      .spyOn(manager.vault, "getAudioByKey")
+      .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
+    const source = manager.recordedSource(job);
+    expect(await source.read(0)).not.toBeNull();
+    expect(await source.read(1)).not.toBeNull();
+    expect(read.mock.calls).toEqual([["abc456"], ["def789"]]);
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(readNote).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("reads historical playback by ordered keys and rechecks exclusions", async () => {
     let excluded = false;
     const { manager, call, readNote } = fixture(() => excluded);
