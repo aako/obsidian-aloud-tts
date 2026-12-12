@@ -172,7 +172,9 @@ export class WebAudioSink implements AudioSink {
             ? position
             : undefined,
         count:
-          count !== undefined && Number.isSafeInteger(count) ? count : undefined,
+          count !== undefined && Number.isSafeInteger(count)
+            ? count
+            : undefined,
         playback: this.snapshotPlayback(),
       };
     } catch {
