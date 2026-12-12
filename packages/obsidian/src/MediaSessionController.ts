@@ -85,14 +85,32 @@ export class AloudMediaSession {
     };
     install("play", () => {
       const active = this.player.activeText;
-      if (active && !active.isPlaying) active.play();
+      if (active) {
+        this.sink.recordControlRequest?.("media-play", active.position);
+        if (!active.isPlaying) active.play();
+      }
     });
     install("pause", () => {
       const active = this.player.activeText;
-      active?.pause();
+      if (active) {
+        this.sink.recordControlRequest?.("media-pause", active.position);
+        active.pause();
+      }
     });
-    install("nexttrack", () => this.player.activeText?.goToNext());
-    install("previoustrack", () => this.player.activeText?.goToPrevious());
+    install("nexttrack", () => {
+      const active = this.player.activeText;
+      if (active) {
+        this.sink.recordControlRequest?.("media-next", active.position);
+        active.goToNext();
+      }
+    });
+    install("previoustrack", () => {
+      const active = this.player.activeText;
+      if (active) {
+        this.sink.recordControlRequest?.("media-previous", active.position);
+        active.goToPrevious();
+      }
+    });
   }
 
   private sync(): void {
