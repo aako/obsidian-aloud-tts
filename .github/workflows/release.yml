@@ -115,7 +115,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' ||
-      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.58'))
+      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.59'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
