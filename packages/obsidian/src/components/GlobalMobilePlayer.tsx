@@ -148,7 +148,9 @@ export class GlobalMobilePlayerHost {
         let bottom = pane.bottom;
         const doc = content.ownerDocument;
         const win = doc.defaultView ?? window;
-        for (const nav of doc.querySelectorAll<HTMLElement>(".mobile-navbar")) {
+        for (const nav of Array.from(
+          doc.querySelectorAll<HTMLElement>(".mobile-navbar"),
+        )) {
           const style = win.getComputedStyle(nav);
           const bounds = nav.getBoundingClientRect();
           if (

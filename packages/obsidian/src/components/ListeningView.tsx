@@ -96,8 +96,8 @@ export class ListeningViewModal extends Modal {
     // The reader has its own accessible Back button. Hide the duplicate
     // Obsidian DOM close control even when host mobile styles win the cascade.
     // Native interface controls outside the WebView cannot be styled here.
-    for (const close of this.containerEl.querySelectorAll<HTMLElement>(
-      ".modal-close-button",
+    for (const close of Array.from(
+      this.containerEl.querySelectorAll<HTMLElement>(".modal-close-button"),
     )) {
       close.style.setProperty("display", "none", "important");
     }
