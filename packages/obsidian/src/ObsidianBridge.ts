@@ -62,6 +62,18 @@ export interface ObsidianBridgeSpecifics {
   activeObsidianEditor: Editor | undefined;
 }
 
+export type ReaderDiagnosticEvent =
+  | "reader-open"
+  | "reader-close-host"
+  | "reader-close-back"
+  | "reader-close-workspace"
+  | "reader-close-context"
+  | "reader-close-unmount"
+  | "reader-open-failed"
+  | "reader-follow-on"
+  | "reader-follow-off-menu"
+  | "reader-follow-off-scroll";
+
 export interface ObsidianBridge
   extends TTSEditorBridge,
     ObsidianBridgeSpecifics {
@@ -105,6 +117,7 @@ export interface ObsidianBridge
   cancelPendingReading?(): void;
   readonly isListeningViewOpen?: boolean;
   setListeningViewOpen?(open: boolean): void;
+  recordReaderEvent?(event: ReaderDiagnosticEvent): void;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
   readonly stablePlaybackStalled?: boolean;
@@ -156,6 +169,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
   private readingRequest = 0;
   isListeningViewOpen = false;
+  private readonly readerHistory: {
+    event: ReaderDiagnosticEvent;
+    at: string;
+    hidden: boolean;
+  }[] = [];
   // the editor that was last interacted with for playing audio.
   active: MarkdownFileInfo | null = null;
   activeEditorView: MarkdownView | null;
@@ -514,6 +532,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     );
   }
 
+  recordReaderEvent(event: ReaderDiagnosticEvent): void {
+    this.readerHistory.push({
+      event,
+      at: new Date().toISOString(),
+      hidden: document.hidden,
+    });
+    if (this.readerHistory.length > 40) this.readerHistory.shift();
+  }
+
   setListeningViewOpen(open: boolean): void {
     this.isListeningViewOpen = open;
   }
@@ -828,7 +855,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   preparationProgressLabel(): string | undefined {
     const status = this.articleCache?.activePreparationStatus();
     if (!status) return undefined;
-    return `Recorded vault chunks: ${status.recorded}/${status.total} · ${status.state}`;
+    return `Indexed vault chunks: ${status.recorded}/${status.total} · ${status.state}`;
   }
 
   private async savedOptions(): Promise<AudioTextOptions | undefined> {
@@ -1017,6 +1044,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         : undefined,
       synthesis: { provider, budget, gate: gate?.getDiagnostics() },
       playback: sink?.getPlaybackDiagnostics?.(),
+      reader: {
+        open: this.isListeningViewOpen,
+        events: this.readerHistory.slice(),
+      },
     };
   }
 
