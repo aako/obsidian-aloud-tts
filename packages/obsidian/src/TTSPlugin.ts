@@ -143,14 +143,12 @@ export default class TTSPlugin extends Plugin {
             return;
           }
           button.setDisabled(true);
-          this.bridge.cancelPendingReading?.();
-          this.player.closePlayer();
           try {
             await this.settings.updateSettings({
               speechifyPronunciations: value,
             });
             modal.close();
-            new Notice("Pronunciations saved. Resume your reading.");
+            new Notice("Pronunciations saved. Review changes when resuming.");
           } catch {
             new Notice("Could not save pronunciation settings. Try again.");
             button.setDisabled(false);
@@ -532,6 +530,18 @@ export default class TTSPlugin extends Plugin {
     this.settings = await pluginSettingsStore(
       () => this.loadData(),
       (data) => this.saveData(data),
+      () => {
+        if (!this.system) return;
+        this.bridge?.cancelPendingReading?.();
+        this.articleCache?.stopForRenderingChange();
+        this.player.cancelExport();
+        const active = this.player.activeText;
+        if (!active?.audio.recording) {
+          this.player.closePlayer();
+          if (active)
+            new Notice("Audio settings changed. Resume to review the recording.");
+        }
+      },
     );
 
     // Ledger writes must finish before an Azure network request may begin.

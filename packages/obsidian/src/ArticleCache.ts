@@ -103,6 +103,11 @@ export class ArticleCache {
   private requestController?: AbortController;
   private renderingJob?: ArticleJob;
 
+  stopForRenderingChange(): void {
+    this.stopQueuedBatch();
+    this.requestController?.abort();
+  }
+
   stopExcludedWork(): void {
     if (this.renderingJob && this.isSourceExcluded(this.renderingJob.path)) {
       this.requestController?.abort();

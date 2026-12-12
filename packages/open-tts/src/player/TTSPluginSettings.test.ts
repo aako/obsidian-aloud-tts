@@ -11,6 +11,23 @@ describe("pluginSettingsStore", () => {
     requestUrl: vi.fn(),
     debounce: () => vi.fn(),
   }));
+  it("notifies the host before changing rendering identity, not playback speed", async () => {
+    const before = vi.fn(() => store.settings.openai_ttsVoice);
+    const store = await pluginSettingsStore(
+      async () => DEFAULT_SETTINGS,
+      async () => {},
+      before,
+    );
+    const original = store.settings.openai_ttsVoice;
+    await store.updateSettings({ playbackSpeed: 1.5 });
+    expect(before).not.toHaveBeenCalled();
+    await store.updateSettings({ openai_ttsVoice: "another-voice" });
+    expect(before).toHaveBeenCalledOnce();
+    expect(before.mock.results[0].value).toBe(original);
+    await store.updateSettings({ chunkType: "paragraph" });
+    expect(before).toHaveBeenCalledTimes(2);
+  });
+
   it("should load default settings when data is undefined", async () => {
     const loadData = async () => undefined;
     const saveData = async (data: unknown) => {};

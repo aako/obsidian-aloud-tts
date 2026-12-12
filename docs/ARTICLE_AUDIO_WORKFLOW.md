@@ -36,6 +36,18 @@ approval do not carry into the queue. Remove from Queue keeps audio. Cancel
 Render removes its queued entry; Pause retains it. Run Next is bound to the
 job shown when the button was pressed.
 
+## Listening controls
+
+Sleep Timer pauses the current reading after a wall-clock delay and is
+cancelled when the playback session is replaced. It is available in the
+listening options and desktop controls. Suspended iOS JavaScript may delay
+expiration until execution resumes; device acceptance is still pending.
+
+Changing rendering settings stops ordinary live playback and current render
+work before new settings become visible to the engine. Resume explicitly to
+review any changed recording. Historical playback is independent of the
+current voice and is not stopped by a rendering settings change.
+
 ## Exclusions
 
 Settings > Advanced > Exclusions accepts one rule per line. Examples:
