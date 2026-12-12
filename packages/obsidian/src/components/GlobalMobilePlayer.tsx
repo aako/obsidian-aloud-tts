@@ -370,7 +370,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   // Consume the first playing transition for each track, even if opening is
   // not appropriate then. Returning from another app must never pop a modal.
   const playingTrack = player.activeText?.isPlaying ? player.activeText : null;
-  const lastAutoOpenedTrack = React.useRef<typeof playingTrack>(null);
+  const lastAutoOpenedTrack = React.useRef(playingTrack);
   const autoOpen = settings.settings.autoOpenListeningView;
   const mobile = bridge.isMobile();
   React.useEffect(() => {
