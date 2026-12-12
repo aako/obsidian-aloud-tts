@@ -26,6 +26,14 @@ export interface PlaybackDashboardSnapshot {
     };
   };
   playback?: unknown;
+  reader?: {
+    open: boolean;
+    events: readonly {
+      event: string;
+      at: string;
+      hidden: boolean;
+    }[];
+  };
 }
 
 /** Sample existing counters only while the dashboard is mounted and visible. */
