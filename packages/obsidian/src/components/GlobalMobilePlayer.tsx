@@ -9,7 +9,11 @@ import {
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
-import { playlistSentenceAtTime } from "../ArticleManifest";
+import {
+  playlistSentenceAtTime,
+  recordingAlignmentLabel,
+  recordingAlignmentStatus,
+} from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
@@ -263,6 +267,19 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     [recorded, listening],
   );
   const canFollowReader = !recorded || !!recordedTrack;
+  const alignmentMessage = React.useMemo(
+    () =>
+      recorded && listening && !recordedTrack
+        ? recordingAlignmentLabel[
+            recordingAlignmentStatus(
+              listening.source,
+              recorded.alignment,
+              recorded.count,
+            )
+          ]
+        : undefined,
+    [recorded, listening, recordedTrack],
+  );
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
@@ -855,6 +872,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       }
       following={canFollowReader && following}
       recordedVersion={!!recorded && !recordedTrack}
+      alignmentMessage={alignmentMessage}
       setFollowing={setFollowing}
       returnRequest={returnRequest}
       returnToText={returnToText}
