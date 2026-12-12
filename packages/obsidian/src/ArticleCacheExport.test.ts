@@ -139,6 +139,7 @@ describe("standalone MP3 export", () => {
     expect(await manager.verifyRecording(job)).toEqual({
       available: job.chunks.length,
       total: job.chunks.length,
+      alignment: "aligned",
     });
     const path = await manager.exportStandaloneMp3(
       job,
