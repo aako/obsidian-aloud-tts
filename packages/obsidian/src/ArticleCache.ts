@@ -558,6 +558,12 @@ export class ArticleCache {
       id: job.id,
       path,
       count: input.count,
+      alignment: {
+        start: job.start,
+        end: job.end,
+        fingerprint: job.fingerprint,
+        chunks: job.chunks.map(({ start, end }) => ({ start, end })),
+      },
       read: async (index) => {
         if (
           job.path !== path ||
