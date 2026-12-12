@@ -511,6 +511,43 @@ describe("HTML audio rejection recovery", () => {
     sink.destroy();
   });
 
+  it("retains interruption evidence after a reset and rolling history eviction", async () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    const sink = new WebAudioSink(element, {
+      updating: false,
+      buffered: { length: 0 },
+    } as SourceBuffer);
+    try {
+      sink.recordControlRequest("media-next", 42);
+      sink.currentTime = 7;
+      sink.captureInterruption(43, 100);
+      await sink.clearMedia();
+      for (let index = 0; index < 45; index++)
+        element.dispatchEvent(new Event("waiting"));
+      expect(sink.getPlaybackDiagnostics()).toMatchObject({
+        state: { currentTime: 0 },
+        lastInterruption: {
+          position: 43,
+          count: 100,
+          playback: {
+            state: { currentTime: 7 },
+            events: expect.arrayContaining([
+              expect.objectContaining({ event: "media-next", target: 42 }),
+              expect.objectContaining({
+                event: "native-seek-request",
+                target: 7,
+              }),
+            ]),
+          },
+        },
+      });
+    } finally {
+      sink.destroy();
+    }
+  });
+
   it("times out a native SourceBuffer operation and preserves the media clock", async () => {
     vi.useFakeTimers();
     try {
