@@ -115,8 +115,9 @@ describe("Aloud Web Media Session", () => {
     const sink = { audioElement: element } as unknown as AudioSink;
     const seek = vi.fn();
     const positionState = vi.fn(
-      (): { duration: number; position: number; playbackRate: number } | undefined =>
-        ({ duration: 2427, position: 1966, playbackRate: 1.4 }),
+      ():
+        | { duration: number; position: number; playbackRate: number }
+        | undefined => ({ duration: 2427, position: 1966, playbackRate: 1.4 }),
     );
     const controller = new AloudMediaSession(player, sink, {
       positionState,
