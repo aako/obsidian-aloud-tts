@@ -11,6 +11,10 @@ import {
 } from "open-tts";
 import { ArticleCache, ArticleJob, CacheEstimate } from "../ArticleCache";
 import { cacheFolder } from "../PersistentVaultCache";
+import {
+  recordingAlignmentLabel,
+  type RecordingAlignmentStatus,
+} from "../ArticleManifest";
 import type { RetentionPreview } from "../ArticleRetention";
 
 export class ArticleCacheModal extends Modal {
@@ -110,6 +114,7 @@ export const ArticleCacheView = observer(
       done: number;
       total: number;
       available?: number;
+      alignment?: RecordingAlignmentStatus;
     }>();
     const selectJob = (nextId: string): void => {
       if (nextId === selectedId.current || exportController.current) return;
@@ -532,6 +537,7 @@ export const ArticleCacheView = observer(
           Search audio library{" "}
           <input
             type="search"
+            placeholder="Find a recording"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -578,6 +584,15 @@ export const ArticleCacheView = observer(
               />
             )}
             <h3 className="tts-cache-section-label">Recording</h3>
+            {onRecordedListen && canExport && (
+              <button
+                type="button"
+                disabled={busy || manager.isBusy || exportingMp3}
+                onClick={() => run(() => onRecordedListen(job))}
+              >
+                Listen to Recorded Version (no synthesis)
+              </button>
+            )}
             <button
               type="button"
               disabled={busy || manager.isBusy}
@@ -630,6 +645,12 @@ export const ArticleCacheView = observer(
                   ).length
                 }
                 /{job.chunks.length} chunks.
+                {recordedCheck.alignment && (
+                  <>
+                    <br />
+                    {recordingAlignmentLabel[recordedCheck.alignment]}
+                  </>
+                )}
               </p>
             )}
             <button disabled={checking} onClick={() => run(refresh)}>
@@ -737,15 +758,7 @@ export const ArticleCacheView = observer(
                   Continue with Existing Recording
                 </button>
               )}
-              {onRecordedListen && canExport && (
-                <button
-                  type="button"
-                  disabled={busy || manager.isBusy || exportingMp3}
-                  onClick={() => run(() => onRecordedListen(job))}
-                >
-                  Listen to Recorded Version (no synthesis)
-                </button>
-              )}
+
               {onListen && (
                 <button
                   type="button"
