@@ -81,10 +81,12 @@ export const ArticleCacheView = observer(
       available?: number;
     }>();
     const selectJob = (nextId: string): void => {
-      if (nextId === selectedId.current) return;
+      if (nextId === selectedId.current || exportController.current) return;
       selectedId.current = nextId;
       verifyController.current?.abort();
+      verifyController.current = undefined;
       setRecordedCheck(undefined);
+      setError("");
       setConfirmDelete(false);
       setApproveInterrupted(false);
       setConsent(false);
@@ -183,6 +185,10 @@ export const ArticleCacheView = observer(
       recordedCheck.available === recordedCheck.total;
     const verifyingRecording =
       recordedCheck?.id === id && recordedCheck.available === undefined;
+    const recordedResult =
+      recordedCheck?.id === id ? recordedCheck.available : undefined;
+    const canExport =
+      fullyVerified || recordedVerified || job?.state === "complete";
     const verifyRecording = async (target: ArticleJob): Promise<void> => {
       if (verifyController.current) return;
       const controller = new AbortController();
@@ -274,7 +280,11 @@ export const ArticleCacheView = observer(
             <ol>
               {queue.map((item) => (
                 <li key={item.id}>
-                  <button type="button" onClick={() => selectJob(item.id)}>
+                  <button
+                    type="button"
+                    disabled={exportingMp3}
+                    onClick={() => selectJob(item.id)}
+                  >
                     {item.path}
                   </button>{" "}
                   ({item.queue!.requests} requests)
@@ -283,7 +293,7 @@ export const ArticleCacheView = observer(
             </ol>
             <button
               type="button"
-              disabled={busy || manager.isBusy}
+              disabled={busy || manager.isBusy || exportingMp3}
               onClick={() =>
                 run(async () => {
                   const next = queue[0];
@@ -352,7 +362,9 @@ export const ArticleCacheView = observer(
             >
               {job.pinned ? "Unpin Recording" : "Pin Recording"}
             </button>
-            {job.pinned && <p>Pinned recordings are protected from deletion.</p>}
+            {job.pinned && (
+              <p>Pinned recordings are protected from deletion.</p>
+            )}
             <button
               type="button"
               disabled={busy || manager.isBusy || verifyingRecording}
@@ -371,6 +383,7 @@ export const ArticleCacheView = observer(
                   type="button"
                   onClick={() => {
                     verifyController.current?.abort();
+                    verifyController.current = undefined;
                     setRecordedCheck(undefined);
                   }}
                 >
@@ -378,10 +391,10 @@ export const ArticleCacheView = observer(
                 </button>
               </>
             )}
-            {recordedCheck?.id === id && recordedCheck.available !== undefined && (
+            {recordedResult !== undefined && recordedCheck && (
               <p role="status">
-                Recorded version: {recordedCheck.available}/{recordedCheck.total}{" "}
-                chunks verified. Independent of current text and voice.
+                Recorded version: {recordedResult}/{recordedCheck.total} chunks
+                verified. Independent of current text and voice.
               </p>
             )}
             <button disabled={checking} onClick={() => run(refresh)}>
@@ -490,7 +503,7 @@ export const ArticleCacheView = observer(
                   Listen Now (play from start)
                 </button>
               )}
-              {(fullyVerified || recordedVerified || job.state === "complete") && (
+              {canExport && (
                 <button
                   type="button"
                   disabled={exportingMp3 || isRendering}
@@ -623,7 +636,9 @@ export const ArticleCacheView = observer(
               other articles or revisions, legacy audio and bookmarks are kept.
             </label>
             <button
-              disabled={!confirmDelete || job.pinned || busy || manager.isBusy}
+              disabled={
+                !confirmDelete || job.pinned || busy || manager.isBusy
+              }
               onClick={() =>
                 run(async () => {
                   await manager.deleteAudio(job);

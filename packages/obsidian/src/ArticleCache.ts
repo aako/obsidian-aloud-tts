@@ -99,8 +99,9 @@ export class ArticleCache {
   private renderingJob?: ArticleJob;
 
   stopExcludedWork(): void {
-    if (this.renderingJob && this.isSourceExcluded(this.renderingJob.path))
+    if (this.renderingJob && this.isSourceExcluded(this.renderingJob.path)) {
       this.requestController?.abort();
+    }
   }
   private automaticTimer?: ReturnType<typeof setInterval>;
   private automaticChecking = false;
@@ -487,8 +488,9 @@ export class ArticleCache {
 
   /** Historical recordings use their ordered keys, never current synthesis. */
   private recordedInput(job: ArticleJob) {
-    if (!this.jobs.includes(job) || !job.chunks.length)
+    if (!this.jobs.includes(job) || !job.chunks.length) {
       throw new Error("Select an existing recording.");
+    }
     const folder = this.vault.folder;
     const generation = this.verificationGeneration;
     const keys = job.chunks.map((chunk) => chunk.key);
@@ -500,8 +502,9 @@ export class ArticleCache {
         this.vault.folder !== folder ||
         this.verificationGeneration !== generation ||
         !sameChunkKeys(job, keys)
-      )
+      ) {
         throw new Error("Recorded audio context changed. Try again.");
+      }
     };
     return {
       count: keys.length,
@@ -926,8 +929,9 @@ export class ArticleCache {
 
   async runNextQueued(expectedId?: string): Promise<void> {
     const job = this.queuedJobs[0];
-    if (expectedId !== undefined && job?.id !== expectedId)
+    if (expectedId !== undefined && job?.id !== expectedId) {
       throw new Error("Queue changed. Select Run Next again.");
+    }
     if (!job?.queue) return;
     // No persisted budget override or retry consent. Revalidate the saved
     // note, current rendering settings, cache availability and live budget.
@@ -941,8 +945,9 @@ export class ArticleCache {
     retryInterruptedSpeechify = false,
     approved?: Pick<CacheEstimate, "requests" | "additionalCharacters">,
   ): Promise<void> {
-    if (this.stopped || !this.jobs.includes(job))
+    if (this.stopped || !this.jobs.includes(job)) {
       throw new Error("Select a current article job.");
+    }
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
     if (retryInterruptedSpeechify) {
@@ -1210,8 +1215,9 @@ export class ArticleCache {
   }
 
   async pause(job: ArticleJob, cancel = false): Promise<void> {
-    if (!this.jobs.includes(job) || this.renderingJob !== job)
+    if (!this.jobs.includes(job) || this.renderingJob !== job) {
       throw new Error("This article is not the active render.");
+    }
     this.requestController?.abort();
     mobx.runInAction(() => {
       if (cancel) delete job.queue;
@@ -1223,8 +1229,9 @@ export class ArticleCache {
   }
 
   async setPinned(job: ArticleJob, pinned: boolean): Promise<void> {
-    if (this.deletingAudio || !this.jobs.includes(job))
+    if (this.deletingAudio || !this.jobs.includes(job)) {
       throw new Error("Select a current article job.");
+    }
     mobx.runInAction(() => {
       job.pinned = pinned;
     });
@@ -1243,8 +1250,9 @@ export class ArticleCache {
     if (!this.jobs.includes(job)) {
       throw new Error("Select an existing article before deleting audio.");
     }
-    if (job.pinned)
+    if (job.pinned) {
       throw new Error("Unpin this recording before deleting audio.");
+    }
     this.deletingAudio = true;
     this.verificationGeneration++;
     try {
