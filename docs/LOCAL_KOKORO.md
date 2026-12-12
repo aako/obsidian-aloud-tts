@@ -29,6 +29,28 @@ Explicit Save Recording and MP3 Export are durable outputs. No automatic
 full-article rendering or cloud usage accounting for local inference.
 Keep bookmarks independently of audio persistence.
 
+## Initial asset inspection
+
+The proposed first model is the Apache-2.0 ONNX Community Kokoro v1.0
+8-bit export, 92,361,116 bytes. The model pointer is pinned at revision
+468588286ebb2dd77c25b9771e5d165896538cce. The first audition voice
+(am_michael) is 522,240 bytes; its current published pointer hash is also
+recorded. The voice pointer at the exact revision could not be independently
+retrieved during preparation; confirm it before distribution.
+
+Use **Advanced: Inspect Kokoro assets** in the test vault to inspect API
+exposure and explicitly verify these two files under
+_Aloud Models/Kokoro/v1.0-q8/. This is a read-only check with per-file
+progress and exact size/SHA-256 validation. It does not download model
+assets, synthesize speech, or certify a complete offline runtime. iCloud
+may hydrate a placeholder when the file is read. Stop playback first
+because reading the weight requires a large temporary buffer.
+
+Sources:
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/468588286ebb2dd77c25b9771e5d165896538cce/onnx/model_quantized.onnx
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/main/voices/am_michael.bin
+
 ## Integration gate
 
 The provider-declared audioPersistence: temporary policy now skips routine

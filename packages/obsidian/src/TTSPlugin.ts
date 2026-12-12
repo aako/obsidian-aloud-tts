@@ -1,5 +1,6 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
 import { systemVoiceReport } from "./SystemVoiceCapabilities";
+import { KOKORO_ASSETS, KOKORO_FOLDER, verifyModelAsset } from "./KokoroAssets";
 import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
@@ -80,6 +81,58 @@ export default class TTSPlugin extends Plugin {
 
   get audio(): AudioSink {
     return this.system.audioSink;
+  }
+
+  private openKokoroAssetReport(): void {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("Kokoro Asset Check");
+    modal.contentEl.createEl("p", {
+      text: "Read-only verification of the proposed weight and one audition voice. No model download or inference is installed. Reading iCloud files may cause the OS to download them.",
+    });
+    modal.contentEl.createEl("p", { text: KOKORO_FOLDER });
+    const gpu = "gpu" in navigator;
+    modal.contentEl.createEl("p", {
+      text: `Host API exposure: WebGPU ${gpu ? "present" : "absent"}; WebAssembly ${typeof WebAssembly !== "undefined" ? "present" : "absent"}. Neither proves inference works.`,
+    });
+    const progress = modal.contentEl.createEl("progress");
+    progress.max = KOKORO_ASSETS.length;
+    progress.value = 0;
+    const output = modal.contentEl.createEl("pre");
+    new Setting(modal.contentEl).addButton((button) =>
+      button.setButtonText("Verify Local Files").onClick(async () => {
+        if (
+          this.player.activeText ||
+          this.player.exportProgress ||
+          this.articleCache?.isBusy
+        ) {
+          new Notice("Stop playback and rendering before verifying model files.");
+          return;
+        }
+        button.setDisabled(true);
+        progress.value = 0;
+        const lines: string[] = [];
+        try {
+          for (const asset of KOKORO_ASSETS) {
+            output.setText([...lines, `Checking ${asset.path}…`].join("\n"));
+            const status = await verifyModelAsset(
+              this.app.vault.adapter,
+              KOKORO_FOLDER,
+              asset,
+            );
+            lines.push(`${asset.path}: ${status}`);
+            progress.value += 1;
+          }
+          output.setText(
+            [...lines, "Runtime and tokenizer not verified."].join("\n"),
+          );
+        } catch {
+          output.setText("Asset check failed. No files changed.");
+        } finally {
+          button.setDisabled(false);
+        }
+      }),
+    );
+    modal.open();
   }
 
   private openSystemVoiceReport(): void {
@@ -332,6 +385,12 @@ export default class TTSPlugin extends Plugin {
       id: "inspect-system-voices",
       name: "Advanced: Inspect system voices",
       callback: () => this.openSystemVoiceReport(),
+    });
+
+    this.addCommand({
+      id: "inspect-kokoro-assets",
+      name: "Advanced: Inspect Kokoro assets",
+      callback: () => this.openKokoroAssetReport(),
     });
 
     // Editor action button - always present, behavior differs by platform
