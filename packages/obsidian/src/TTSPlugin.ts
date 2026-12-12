@@ -1,6 +1,11 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
 import { systemVoiceReport } from "./SystemVoiceCapabilities";
-import { KOKORO_ASSETS, KOKORO_FOLDER, verifyModelAsset } from "./KokoroAssets";
+import {
+  DEFAULT_KOKORO_PRECISION,
+  kokoroInstallation,
+  type KokoroPrecision,
+  verifyModelAsset,
+} from "./KokoroAssets";
 import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
@@ -74,6 +79,7 @@ export default class TTSPlugin extends Plugin {
   private mediaSession?: AloudMediaSession;
   private readingHighlight?: ReadingViewHighlight;
   private articleCache?: ArticleCache;
+  private checkingKokoroAssets = false;
 
   get player(): AudioStore {
     return this.system.audioStore;
@@ -89,18 +95,45 @@ export default class TTSPlugin extends Plugin {
     modal.contentEl.createEl("p", {
       text: "Read-only verification of the proposed weight and one audition voice. No model download or inference is installed. Reading iCloud files may cause the OS to download them.",
     });
-    modal.contentEl.createEl("p", { text: KOKORO_FOLDER });
+    let precision: KokoroPrecision = DEFAULT_KOKORO_PRECISION;
+    const folder = modal.contentEl.createEl("p");
+    const output = modal.contentEl.createEl("pre");
+    const progress = modal.contentEl.createEl("progress");
+    const showSelection = (): void => {
+      const installation = kokoroInstallation(precision);
+      folder.setText(installation.folder);
+      progress.max = installation.assets.length;
+      progress.value = 0;
+      output.setText(
+        `Selected assets: ${(installation.assets.reduce((sum, asset) => sum + asset.size, 0) / 1_000_000).toFixed(1)} MB. Runtime not included.`,
+      );
+    };
+    const modelSetting = new Setting(modal.contentEl)
+      .setName("Model precision")
+      .setDesc("Verify only the selected model. No automatic fallback.");
+    let disableSelection = (_disabled: boolean): void => {};
+    modelSetting.addDropdown((dropdown) => {
+      disableSelection = (disabled) => {
+        dropdown.setDisabled(disabled);
+      };
+      dropdown
+        .addOption("fp32", "FP32 (full precision)")
+        .addOption("q8", "Q8 (8-bit)")
+        .setValue(precision)
+        .onChange((value) => {
+          precision = value === "q8" ? "q8" : "fp32";
+          showSelection();
+        });
+    });
+    showSelection();
     const gpu = "gpu" in navigator;
     modal.contentEl.createEl("p", {
       text: `Host API exposure: WebGPU ${gpu ? "present" : "absent"}; WebAssembly ${typeof WebAssembly !== "undefined" ? "present" : "absent"}. Neither proves inference works.`,
     });
-    const progress = modal.contentEl.createEl("progress");
-    progress.max = KOKORO_ASSETS.length;
-    progress.value = 0;
-    const output = modal.contentEl.createEl("pre");
     new Setting(modal.contentEl).addButton((button) =>
       button.setButtonText("Verify Local Files").onClick(async () => {
         if (
+          this.checkingKokoroAssets ||
           this.player.activeText ||
           this.player.exportProgress ||
           this.articleCache?.isBusy
@@ -110,15 +143,18 @@ export default class TTSPlugin extends Plugin {
           );
           return;
         }
+        this.checkingKokoroAssets = true;
+        const installation = kokoroInstallation(precision);
         button.setDisabled(true);
+        disableSelection(true);
         progress.value = 0;
         const lines: string[] = [];
         try {
-          for (const asset of KOKORO_ASSETS) {
+          for (const asset of installation.assets) {
             output.setText([...lines, `Checking ${asset.path}…`].join("\n"));
             const status = await verifyModelAsset(
               this.app.vault.adapter,
-              KOKORO_FOLDER,
+              installation.folder,
               asset,
             );
             lines.push(`${asset.path}: ${status}`);
@@ -130,6 +166,8 @@ export default class TTSPlugin extends Plugin {
         } catch {
           output.setText("Asset check failed. No files changed.");
         } finally {
+          this.checkingKokoroAssets = false;
+          disableSelection(false);
           button.setDisabled(false);
         }
       }),

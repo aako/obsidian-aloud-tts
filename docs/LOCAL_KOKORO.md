@@ -31,25 +31,31 @@ Keep bookmarks independently of audio persistence.
 
 ## Initial asset inspection
 
-The proposed first model is the Apache-2.0 ONNX Community Kokoro v1.0
-8-bit export, 92,361,116 bytes. The model pointer is pinned at revision
-468588286ebb2dd77c25b9771e5d165896538cce. The first audition voice
-(am_michael) is 522,240 bytes; its current published pointer hash is also
-recorded. The voice pointer at the exact revision could not be independently
-retrieved during preparation; confirm it before distribution.
+The initial full-precision option is the Apache-2.0 ONNX Community Kokoro
+v1.0 FP32 export, 325,532,232 bytes. Q8 (92,361,116 bytes) is an explicit
+alternative. Each installation contains exactly one selected weight and the
+522,240-byte Michael audition voice. The published FP32 and voice pointer
+histories both identify commit 4685882, matching the existing pinned
+revision 468588286ebb2dd77c25b9771e5d165896538cce. The exact full-revision
+URLs were not independently retrievable in this check; no download is
+attempted. Verify bytes against the pinned SHA-256 values.
 
-Use **Advanced: Inspect Kokoro assets** in the test vault to inspect API
-exposure and explicitly verify these two files under
-_Aloud Models/Kokoro/v1.0-q8/. This is a read-only check with per-file
-progress and exact size/SHA-256 validation. It does not download model
-assets, synthesize speech, or certify a complete offline runtime. iCloud
-may hydrate a placeholder when the file is read. Stop playback first
-because reading the weight requires a large temporary buffer.
+Use **Advanced: Inspect Kokoro assets** in the test vault and select
+FP32 (the initial inspection default) or Q8. The separate directories
+are _Aloud Models/Kokoro/v1.0-fp32/ and _Aloud Models/Kokoro/v1.0-q8/.
+The inspector never substitutes another precision. This is a read-only
+check with per-file progress and exact size/SHA-256 validation. It does
+not download model assets, synthesize speech, or certify a complete
+offline runtime. iCloud may hydrate a placeholder on read. Stop playback
+first: verifying FP32 requires a large temporary buffer, and may exceed
+a mobile WebView's memory allowance. Inference will consume the verified
+buffer directly rather than reading the same model twice.
 
 Sources:
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blame/main/onnx/model.onnx
+- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blame/main/voices/am_michael.bin
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/468588286ebb2dd77c25b9771e5d165896538cce/onnx/model_quantized.onnx
-- https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/main/voices/am_michael.bin
 
 ## Integration gate
 

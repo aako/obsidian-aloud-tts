@@ -1,6 +1,11 @@
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyModelAsset } from "./KokoroAssets";
+import {
+  DEFAULT_KOKORO_PRECISION,
+  kokoroInstallation,
+  readVerifiedModelAsset,
+  verifyModelAsset,
+} from "./KokoroAssets";
 
 const asset = {
   path: "model.bin",
@@ -11,6 +16,38 @@ const asset = {
 describe("model asset verification", () => {
   beforeEach(() => vi.stubGlobal("crypto", webcrypto));
   afterEach(() => vi.unstubAllGlobals());
+
+  it("defaults to FP32 and selects exactly one isolated weight", () => {
+    const fp32 = kokoroInstallation(DEFAULT_KOKORO_PRECISION);
+    const q8 = kokoroInstallation("q8");
+    expect(fp32.precision).toBe("fp32");
+    expect(fp32.folder).toBe("_Aloud Models/Kokoro/v1.0-fp32");
+    expect(fp32.assets.map((item) => item.path)).toEqual([
+      "onnx/model.onnx",
+      "voices/am_michael.bin",
+    ]);
+    expect(fp32.assets[0].size).toBe(325532232);
+    expect(q8.folder).toBe("_Aloud Models/Kokoro/v1.0-q8");
+    expect(q8.assets[0].path).toBe("onnx/model_quantized.onnx");
+    expect(q8.assets[0].sha256).not.toBe(fp32.assets[0].sha256);
+    expect(() => kokoroInstallation("invalid" as "fp32")).toThrow();
+  });
+
+  it("returns only the same verified buffer for future inference", async () => {
+    const bytes = new TextEncoder().encode("abc").buffer;
+    const adapter = {
+      exists: vi.fn().mockResolvedValue(true),
+      readBinary: vi.fn().mockResolvedValue(bytes),
+    };
+    const result = await readVerifiedModelAsset(adapter, "Models", asset);
+    expect(result.status).toBe("verified");
+    if (result.status === "verified") expect(result.bytes).toBe(bytes);
+    expect(adapter.readBinary).toHaveBeenCalledOnce();
+    adapter.readBinary.mockResolvedValue(new ArrayBuffer(3));
+    expect(await readVerifiedModelAsset(adapter, "Models", asset)).toEqual({
+      status: "invalid",
+    });
+  });
 
   it("checks the exact expected bytes", async () => {
     const adapter = {
