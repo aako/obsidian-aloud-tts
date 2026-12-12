@@ -1,4 +1,5 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
+import { systemVoiceReport } from "./SystemVoiceCapabilities";
 import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
@@ -79,6 +80,35 @@ export default class TTSPlugin extends Plugin {
 
   get audio(): AudioSink {
     return this.system.audioSink;
+  }
+
+  private openSystemVoiceReport(): void {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("System Voice Availability");
+    modal.contentEl.createEl("p", {
+      text: "Experimental capability check only. This does not play audio, change settings or request synthesis.",
+    });
+    const actions = new Setting(modal.contentEl);
+    const output = modal.contentEl.createEl("pre");
+    const refresh = (): void => {
+      const report = systemVoiceReport(window.speechSynthesis);
+      output.setText(JSON.stringify(report, null, 2));
+    };
+    actions.addButton((button) =>
+      button.setButtonText("Refresh").onClick(refresh),
+    );
+    actions.addButton((button) =>
+      button.setButtonText("Copy Report").onClick(async () => {
+        try {
+          await navigator.clipboard.writeText(output.textContent ?? "");
+          new Notice("System voice report copied.");
+        } catch {
+          new Notice("Could not copy report. Select the report text instead.");
+        }
+      }),
+    );
+    modal.open();
+    refresh();
   }
 
   private openPronunciationDictionary(): void {
@@ -284,7 +314,7 @@ export default class TTSPlugin extends Plugin {
     });
     this.addCommand({
       id: "manage-article-cache",
-      name: "Manage article audio cache",
+      name: "Open Audio Library",
       callback: () => void this.bridge.openArticleCache("manage"),
     });
 
@@ -296,6 +326,12 @@ export default class TTSPlugin extends Plugin {
         if (!checking) this.openPronunciationDictionary();
         return true;
       },
+    });
+
+    this.addCommand({
+      id: "inspect-system-voices",
+      name: "Advanced: Inspect system voices",
+      callback: () => this.openSystemVoiceReport(),
     });
 
     // Editor action button - always present, behavior differs by platform

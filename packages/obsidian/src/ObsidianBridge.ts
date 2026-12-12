@@ -1031,7 +1031,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         .onClick(() => void this.copyPlaybackDiagnostics()),
     );
     new Setting(modal.contentEl).addButton((button) =>
-      button.setButtonText("Article Audio Cache").onClick(() => {
+      button.setButtonText("Audio Library").onClick(() => {
         modal.close();
         void this.openArticleCache("manage");
       }),

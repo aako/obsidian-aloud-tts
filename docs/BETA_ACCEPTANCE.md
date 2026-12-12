@@ -43,6 +43,7 @@ must fail without generating replacement audio when using recorded playback.
 | Historical recording | Reads saved chunk keys; current voice/text changes do not synthesize |
 | Pin and retention preview | Protected/shared references retained; preview deletes nothing |
 | Restart plugin | Bookmarks, pins and queue survive; queue stays idle |
+| Inspect system voices (optional feasibility check) | Report lists host-exposed voices without synthesis; see SYSTEM_VOICES.md |
 
 ## Explicitly approved generation only
 
