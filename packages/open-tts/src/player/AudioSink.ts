@@ -7,6 +7,7 @@ export type AudioPipelineStage =
   | "load-demand"
   | "synthesis"
   | "cache-write"
+  | "vault-write"
   | "append"
   | "decode";
 export type AudioPipelineOutcome =
