@@ -389,7 +389,8 @@ export async function pluginSettingsStore(
         const providerBefore = store.settings.modelProvider;
         if (beforeRenderingChange) {
           const next = { ...store.settings, ...update };
-          const nextOptions = REGISTRY[next.modelProvider].convertToOptions(next);
+          const nextOptions =
+            REGISTRY[next.modelProvider].convertToOptions(next);
           if (
             next.modelProvider !== providerBefore ||
             next.chunkType !== store.settings.chunkType ||

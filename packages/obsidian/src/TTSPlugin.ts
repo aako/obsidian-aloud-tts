@@ -539,7 +539,9 @@ export default class TTSPlugin extends Plugin {
         if (!active?.audio.recording) {
           this.player.closePlayer();
           if (active)
-            new Notice("Audio settings changed. Resume to review the recording.");
+            new Notice(
+              "Audio settings changed. Resume to review the recording.",
+            );
         }
       },
     );
