@@ -50,6 +50,7 @@ describe("Aloud Web Media Session", () => {
       audioElement: element,
       isPlaying: false,
       trackStatus: "paused",
+      recordControlRequest: vi.fn(),
     } as unknown as AudioSink;
     const controller = new AloudMediaSession(player, sink);
     controller.start();
@@ -71,6 +72,9 @@ describe("Aloud Web Media Session", () => {
     handlers.get("play")?.();
     handlers.get("play")?.();
     expect(track.play).toHaveBeenCalledTimes(1);
+    handlers.get("previoustrack")?.();
+    expect(track.goToPrevious).toHaveBeenCalledOnce();
+    expect(sink.recordControlRequest).toHaveBeenCalledWith("media-previous", 0);
     Object.defineProperty(element, "paused", {
       configurable: true,
       value: false,

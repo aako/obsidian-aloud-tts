@@ -29,6 +29,71 @@ function fixture() {
 }
 
 describe("Playback scrubber", () => {
+  it("shows read-only chunk progress for a recording without timing", () => {
+    const seek = vi.fn();
+    const { container } = render(
+      <PlaybackTimeline
+        state={{ phase: "playing", position: 281, count: 338 }}
+        seek={seek}
+      />,
+    );
+    expect(screen.getByText("Chunk progress")).toBeTruthy();
+    expect(screen.getByText("Timing unavailable")).toBeTruthy();
+    const slider = screen.getByRole("slider");
+    expect((slider as HTMLInputElement).disabled).toBe(true);
+    expect(slider.getAttribute("aria-valuetext")).toBe(
+      "Chunk 282 of 338; audio timing unavailable",
+    );
+    const progress = container.querySelector<HTMLElement>(
+      ".tts-v3-played-range",
+    );
+    expect(parseFloat(progress?.style.width ?? "")).toBeCloseTo(
+      (282 / 338) * 100,
+    );
+    fireEvent.click(container.querySelector(".tts-v3-scrub")!, {
+      clientX: 140,
+      detail: 1,
+    });
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it("does not show the timed prefix as the position when playing beyond it", () => {
+    const { rerender } = render(
+      <PlaybackTimeline
+        state={{
+          phase: "playing",
+          position: 7,
+          count: 10,
+          duration: 30,
+          durationIsPartial: true,
+        }}
+        seek={vi.fn()}
+      />,
+    );
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect(screen.getByText("Timing unavailable")).toBeTruthy();
+    rerender(
+      <PlaybackTimeline
+        state={{
+          phase: "playing",
+          position: 7,
+          count: 10,
+          elapsed: 75,
+          duration: 100,
+        }}
+        seek={vi.fn()}
+      />,
+    );
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(
+      false,
+    );
+    expect(screen.getByText("1:15")).toBeTruthy();
+    expect(screen.getByText("1:40")).toBeTruthy();
+  });
+
   it("previews a touch drag and commits once at the real endpoint", () => {
     const { area, ancestorTouch, point, seek } = fixture();
     fireEvent.touchStart(area, {

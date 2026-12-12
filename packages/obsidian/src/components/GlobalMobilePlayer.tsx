@@ -2,12 +2,14 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
+import { reaction } from "mobx";
 import { MarkdownView, Notice, type App } from "obsidian";
 import {
   type AudioStore,
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
+import { playlistSentenceAtTime } from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
@@ -19,22 +21,27 @@ import {
   idlePlayback,
   formatPlaybackTime,
   playbackRateLabel,
-  playbackStatus,
   type PlaybackPresentation,
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
-import { ListeningView, ListeningViewModal } from "./ListeningView";
+import { PlaybackDashboard } from "./PlaybackDashboard";
+import {
+  ListeningView,
+  ListeningViewModal,
+  recordedListeningTrack,
+} from "./ListeningView";
 
-/** The active Markdown pane owns the controls. Neither engine depends on it. */
+/** The active Markdown pane owns the controls. Playback does not depend on it. */
 export class GlobalMobilePlayerHost {
   private readonly container: HTMLElement;
   private readonly root: Root;
   private readonly mobile: boolean;
   private mountFrame: number | null = null;
+  private disposeMountSettings?: () => void;
 
   constructor(
     player: AudioStore,
-    settings: TTSPluginSettingsStore,
+    private readonly settings: TTSPluginSettingsStore,
     private readonly bridge: ObsidianBridge,
     private readonly app?: App,
   ) {
@@ -57,6 +64,20 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("file-open", this.onWorkspaceChange);
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
+      if (this.mobile) {
+        window.visualViewport?.addEventListener(
+          "resize",
+          this.onWorkspaceChange,
+        );
+        document.addEventListener("transitionend", this.onNavigationTransition);
+      }
+      this.disposeMountSettings = reaction(
+        () => [
+          settings.settings.floatingPlayerPosition,
+          bridge.isExcludedContext,
+        ],
+        () => this.onWorkspaceChange(),
+      );
       this.onWorkspaceChange();
     }
   }
@@ -91,7 +112,7 @@ export class GlobalMobilePlayerHost {
       !view?.file ||
       workspace?.activeLeaf?.view !== view ||
       view.getViewType() !== "markdown" ||
-      this.bridge.isInnermazeContext
+      this.bridge.isExcludedContext
     ) {
       this.container.remove();
       return;
@@ -101,7 +122,12 @@ export class GlobalMobilePlayerHost {
       this.container.remove();
       return;
     }
-    if (this.mobile) {
+    const top =
+      this.mobile && this.settings.settings.floatingPlayerPosition === "top";
+    this.container.dataset.placement = top ? "top" : "bottom";
+    this.container.style.marginTop = "0px";
+    this.container.style.marginBottom = "0px";
+    if (top) {
       if (content.firstElementChild !== this.container)
         content.prepend(this.container);
       this.container.style.marginTop = "0px";
@@ -120,10 +146,46 @@ export class GlobalMobilePlayerHost {
         obstruction - this.container.getBoundingClientRect().top,
       );
       if (gap > 0) this.container.style.marginTop = `${gap}px`;
-    } else if (content.lastElementChild !== this.container) {
-      content.append(this.container);
+    } else {
+      if (content.lastElementChild !== this.container)
+        content.append(this.container);
+      if (this.mobile) {
+        const pane = content.getBoundingClientRect();
+        let bottom = pane.bottom;
+        const doc = content.ownerDocument;
+        const win = doc.defaultView ?? window;
+        for (const nav of Array.from(
+          doc.querySelectorAll<HTMLElement>(".mobile-navbar"),
+        )) {
+          const style = win.getComputedStyle(nav);
+          const bounds = nav.getBoundingClientRect();
+          if (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            style.opacity !== "0" &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            bounds.left < pane.right &&
+            bounds.right > pane.left &&
+            bounds.bottom > pane.top &&
+            bounds.top < pane.bottom &&
+            bounds.top >= pane.top
+          )
+            bottom = Math.min(bottom, bounds.top);
+        }
+        const gap = Math.max(0, Math.ceil(pane.bottom - bottom));
+        if (gap > 0) this.container.style.marginBottom = `${gap}px`;
+      }
     }
   }
+
+  private readonly onNavigationTransition = (event: Event): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".mobile-navbar")
+    )
+      this.onWorkspaceChange();
+  };
 
   private readonly onWorkspaceChange = (): void => {
     this.updateMount();
@@ -139,6 +201,12 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
+    window.visualViewport?.removeEventListener(
+      "resize",
+      this.onWorkspaceChange,
+    );
+    document.removeEventListener("transitionend", this.onNavigationTransition);
+    this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();
     this.container.remove();
@@ -179,25 +247,47 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const selection = React.useRef<ReadingSelectionAnchor>();
   const path = bridge.activeMarkdownPath;
   const visible =
-    bridge.activeViewType === "markdown" &&
-    !!path &&
-    !bridge.isInnermazeContext;
+    bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
   const active =
+    player.activeText?.audio.recording ||
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
-  const prepared =
-    bridge.preparedPlayback?.sourcePath === path
-      ? bridge.preparedPlayback
-      : undefined;
+  const recorded = active?.audio.recording;
+  const canReadNote = !recorded || recorded.path === path;
+  const recordedTrack = React.useMemo(
+    () =>
+      recorded && listening
+        ? recordedListeningTrack(listening.source, listening.path, recorded)
+        : undefined,
+    [recorded, listening],
+  );
+  const canFollowReader = !recorded || !!recordedTrack;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
   );
+  const playlist = active ? bridge.playlistTimeline : undefined;
+  const [, updateClock] = React.useState<number>();
+  React.useEffect(() => {
+    if (!visible || !playlist?.duration) return;
+    return bridge.observePlaylistTime?.(() => {
+      if (document.hidden) return;
+      const time = bridge.playlistTime?.();
+      updateClock(time === undefined ? undefined : Math.floor(time));
+    });
+  }, [bridge, visible, playlist?.duration]);
+  const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
   const timeForSentence = React.useCallback(
-    (index: number) => prepared?.timeForSentence(index),
-    [prepared],
+    (index: number) => playlist?.starts[index],
+    [playlist],
   );
+  const seekTime = playlist?.duration
+    ? (seconds: number) => {
+        bridge.seekPlaylistTime?.(seconds);
+        updateClock(Math.floor(seconds));
+      }
+    : undefined;
   const rate = settings.settings.playbackSpeed;
 
   React.useLayoutEffect(() => {
@@ -206,9 +296,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [path, visible, close]);
 
   React.useLayoutEffect(() => {
-    if (modal.current && (!visible || modal.current.path !== path))
+    if (
+      modal.current &&
+      (!canReadNote || !visible || modal.current.path !== path)
+    )
       modal.current.close();
-  }, [path, visible]);
+  }, [path, visible, canReadNote]);
   React.useEffect(() => () => modal.current?.close(), []);
 
   const openListening = (): void => {
@@ -218,6 +311,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       !view?.file ||
       view.file.path !== path ||
       !visible ||
+      !canReadNote ||
       modal.current
     )
       return;
@@ -250,7 +344,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
 
   if (!visible) return null;
-  const stableState: PlaybackPresentation = active
+  const state: PlaybackPresentation = active
     ? {
         phase: active.error
           ? "failed"
@@ -268,9 +362,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             ? active.audio.chunks.length - 1
             : active.position,
         count: active.audio.chunks.length,
+        elapsed: playlistElapsed,
+        duration: playlist?.duration || undefined,
+        durationIsPartial: playlist ? !playlist.complete : undefined,
+        preparedRanges: playlist?.duration
+          ? [[0, playlist.duration]]
+          : undefined,
+        availableOffline: playlist?.verifiedOffline,
       }
     : idlePlayback;
-  const state = prepared?.presentation ?? stableState;
   const { phase, position, count } = state;
   const show = (
     page: PlaybackDisclosurePage,
@@ -281,8 +381,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
   const jump = (index: number): void => {
     if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    if (prepared) prepared.jump(index);
-    else active?.setPosition(index);
+    active?.setPosition(index);
   };
   const step = (direction: 1 | -1): void => {
     if (position === undefined || count < 1) return;
@@ -291,9 +390,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const cancel =
     phase === "starting" || phase === "waiting" || phase === "seeking";
   const primary = (): void => {
-    if (prepared) {
-      prepared.activatePrimary();
-    } else if (active) {
+    if (active) {
       if (phase === "failed") bridge.retryCurrentSentence();
       else if (cancel || phase === "playing") active.pause();
       else {
@@ -320,8 +417,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           ? "Replay"
           : "Play";
 
-  const minus = adjacentPlaybackRate(rate, -1, !!prepared);
-  const plus = adjacentPlaybackRate(rate, 1, !!prepared);
+  const minus = adjacentPlaybackRate(rate, -1);
+  const plus = adjacentPlaybackRate(rate, 1);
   const panel = disclosure && (
     <PlaybackDisclosure
       anchor={disclosure.anchor}
@@ -329,12 +426,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "engine" ||
-        disclosure.page === "diagnostics" ||
-        (disclosure.page === "speed" &&
-          disclosure.anchor.dataset.disclosure === "more")
-          ? () => show("more")
-          : undefined
+        disclosure.page === "diagnostics"
+          ? () => show("advanced")
+          : ["reading", "prepare", "advanced"].includes(disclosure.page)
+            ? () => show("more")
+            : undefined
       }
     >
       {disclosure.page === "sentence" && (
@@ -365,7 +461,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             </label>
             <button type="submit">Go to sentence</button>
           </form>
-          {prepared && state.duration && (
+          {seekTime && state.duration && (
             <form
               className="tts-v3-sentence-form tts-v3-time-form"
               onSubmit={(event) => {
@@ -383,7 +479,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                   field.reportValidity();
                   return;
                 }
-                closeAndRun(() => prepared.seek(seconds));
+                closeAndRun(() => seekTime(seconds));
               }}
             >
               <label>
@@ -399,6 +495,24 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               </label>
               <button type="submit">Go to time</button>
             </form>
+          )}
+          {seekTime && playlistElapsed !== undefined && (
+            <div className="tts-v3-seek-actions">
+              <button
+                type="button"
+                onClick={() => seekTime(Math.max(0, playlistElapsed - 15))}
+              >
+                −15 sec
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  seekTime(Math.min(state.duration ?? 0, playlistElapsed + 15))
+                }
+              >
+                +15 sec
+              </button>
+            </div>
           )}
         </>
       )}
@@ -433,48 +547,34 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       )}
       {disclosure.page === "more" && (
         <>
-          {(playbackStatus(state) || bridge.preparationProgressLabel?.()) && (
-            <p className="tts-v3-detail">
-              {playbackStatus(state) || bridge.preparationProgressLabel?.()}
-            </p>
-          )}
-          {state.detail && (
-            <p className="tts-v3-detail is-error">{state.detail}</p>
-          )}
           <div className="tts-v3-group">
-            <Option onClick={() => show("speed")} end={playbackRateLabel(rate)}>
-              Playback speed
-            </Option>
-            {listening ? (
-              <Option onClick={() => closeAndRun(() => listening.close())}>
-                Back to note
-              </Option>
-            ) : app && bridge.isMobile() ? (
-              <Option onClick={() => closeAndRun(openListening)}>
+            {!listening && app && bridge.isMobile() && canReadNote && (
+              <Option onClick={() => closeAndRun(openListening)} end="›">
                 Open Listening View
               </Option>
-            ) : null}
-            <Option
-              onClick={
-                listening
-                  ? () => setFollowing(!following)
-                  : actions.toggleAutoscroll
-              }
-              end={
-                (listening ? following : player.autoScrollEnabled)
-                  ? "On"
-                  : "Off"
-              }
-              pressed={listening ? following : player.autoScrollEnabled}
-            >
-              Follow spoken text
-            </Option>
-            {position !== undefined && (
+            )}
+            {(!recorded || (listening && recordedTrack)) && (
+              <Option
+                onClick={
+                  listening
+                    ? () => setFollowing(!following)
+                    : actions.toggleAutoscroll
+                }
+                end={
+                  (listening ? following : player.autoScrollEnabled)
+                    ? "On"
+                    : "Off"
+                }
+                pressed={listening ? following : player.autoScrollEnabled}
+              >
+                Follow spoken text
+              </Option>
+            )}
+            {!listening && !recorded && position !== undefined && (
               <Option
                 onClick={() =>
                   closeAndRun(() => {
-                    if (listening) returnToText();
-                    else if (bridge.jumpToPlayingLine())
+                    if (bridge.jumpToPlayingLine())
                       player.enableAutoScrollAndScrollToCurrent();
                   })
                 }
@@ -482,138 +582,145 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Return to spoken text
               </Option>
             )}
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => bridge.playSelection(selection.current))
-                  }
-                >
-                  Play selection or from cursor
-                </Option>
-                <Option
-                  onClick={() => closeAndRun(() => void bridge.playDocument())}
-                >
-                  Play whole note from start
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(
-                      () => void bridge.playFromHere(selection.current),
-                    )
-                  }
-                >
-                  Play from here to end
-                </Option>
-              </>
-            )}
-            {bridge.hasSavedReading() && (
+            {active && bridge.openSleepTimer && (
               <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.resumeSavedReading())
-                }
+                onClick={() => closeAndRun(() => bridge.openSleepTimer?.())}
+                end={bridge.sleepTimerLabel?.() ?? "Off"}
               >
-                Resume saved reading
+                Sleep Timer
               </Option>
             )}
-            {(phase !== "idle" || bridge.hasSavedReading()) && (
-              <Option
-                onClick={() => closeAndRun(() => void bridge.startOver())}
-              >
-                Start over
-              </Option>
-            )}
-            {phase !== "idle" && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => {
-                    if (prepared) bridge.closePreparedPlayback?.();
-                    else actions.stop();
-                  })
-                }
-              >
-                Stop playback
-              </Option>
-            )}
+            <Option onClick={() => show("reading")} end="›">
+              Read from…
+            </Option>
           </div>
+          <h3 className="tts-v3-section-label">Audio</h3>
+          <div className="tts-v3-group">
+            <Option onClick={() => show("prepare")} end="›">
+              Prepare audio
+            </Option>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("manage"))
+              }
+              end="›"
+            >
+              Audio library
+            </Option>
+            {settings.settings.modelProvider === "speechify" &&
+              bridge.openPronunciationDictionary && (
+                <Option
+                  onClick={() =>
+                    closeAndRun(() => bridge.openPronunciationDictionary?.())
+                  }
+                  end="›"
+                >
+                  Pronunciation dictionary
+                </Option>
+              )}
+          </div>
+          <h3 className="tts-v3-section-label">Settings</h3>
           <div className="tts-v3-group">
             <Option
-              onClick={() => show("engine")}
-              end={
-                bridge.preferredPlaybackEngine === "experimental"
-                  ? "Experimental ›"
-                  : "Stable ›"
-              }
+              onClick={() => closeAndRun(() => bridge.openSettings())}
+              end="›"
             >
-              Playback engine
+              Aloud settings
             </Option>
-            <Option onClick={() => show("diagnostics")} end="›">
-              Playback diagnostics
+            <Option onClick={() => show("advanced")} end="›">
+              Advanced
             </Option>
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("document"))
-                  }
-                >
-                  Prepare entire article
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("selection"))
-                  }
-                >
-                  Prepare selection
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("manage"))
-                  }
-                >
-                  Manage article cache
-                </Option>
-              </>
-            )}
           </div>
         </>
       )}
-      {disclosure.page === "engine" && (
+      {disclosure.page === "reading" && (
         <div className="tts-v3-group">
-          {(["stable", "experimental"] as const).map((engine) => (
-            <label className="tts-v3-option" key={engine}>
-              <span>{engine === "stable" ? "Stable" : "Experimental"}</span>
-              <input
-                type="radio"
-                name="aloud-engine"
-                value={engine}
-                checked={
-                  (bridge.preferredPlaybackEngine ?? "stable") === engine
-                }
-                onChange={() =>
-                  closeAndRun(() => void bridge.setPlaybackEngine?.(engine))
-                }
-              />
-            </label>
-          ))}
-          {!prepared &&
-            active &&
-            bridge.preferredPlaybackEngine === "experimental" && (
+          {!listening && (
+            <>
               <Option
                 onClick={() =>
-                  closeAndRun(() => void bridge.switchToPreparedPlayback?.())
+                  closeAndRun(() => bridge.playSelection(selection.current))
                 }
               >
-                Try prepared playback
+                Play selection or from cursor
+              </Option>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playDocument())}
+              >
+                Play whole note from start
+              </Option>
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.playFromHere(selection.current))
+                }
+              >
+                Play from here to end
+              </Option>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playClipboard())}
+              >
+                Play from clipboard (may use TTS)
+              </Option>
+            </>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.resumeSavedReading())
+              }
+            >
+              Resume last saved reading
+            </Option>
+          )}
+          {(recorded || listening) &&
+            (phase !== "idle" || bridge.hasSavedReading()) && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.startOver())}
+              >
+                Start recording over
               </Option>
             )}
         </div>
       )}
+      {disclosure.page === "prepare" && (
+        <div className="tts-v3-group">
+          <Option
+            onClick={() =>
+              closeAndRun(() => void bridge.openArticleCache("document"))
+            }
+          >
+            Entire note
+          </Option>
+          {!listening && (
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("selection"))
+              }
+            >
+              Selection
+            </Option>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("saved"))
+              }
+            >
+              Last saved reading
+            </Option>
+          )}
+        </div>
+      )}
+      {disclosure.page === "advanced" && (
+        <div className="tts-v3-group">
+          <Option onClick={() => show("diagnostics")} end="›">
+            Playback diagnostics
+          </Option>
+        </div>
+      )}
       {disclosure.page === "diagnostics" && (
         <>
-          {bridge.version && (
-            <p className="tts-v3-detail">Aloud {bridge.version}</p>
-          )}
+          <PlaybackDashboard bridge={bridge} />
           {state.detail && (
             <p className="tts-v3-detail is-error">{state.detail}</p>
           )}
@@ -621,7 +728,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <Option onClick={() => void bridge.copyPlaybackDiagnostics()}>
               Copy playback diagnostics
             </Option>
-            {!prepared && active?.currentChunk && (
+            {active?.currentChunk && (
               <Option
                 onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
               >
@@ -651,20 +758,23 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   );
   const transport = (
     <div className="tts-v3-player" role="group" aria-label="Aloud player">
+      {recorded && (
+        <div className="tts-v3-recording-label" title={recorded.path}>
+          {recorded.path === path
+            ? "Previous recording"
+            : `Playing: ${recorded.path.split("/").pop()?.replace(/\.md$/, "")}`}
+        </div>
+      )}
       <PlaybackTimeline
         key={path}
         state={state}
         sentenceAtTime={
-          prepared && state.duration
-            ? (seconds) => prepared.sentenceAtTime(seconds)
+          playlist?.duration
+            ? (seconds) => playlistSentenceAtTime(playlist, seconds)
             : undefined
         }
         onScrub={listening ? setScrubbing : undefined}
-        seek={
-          prepared && state.duration
-            ? (seconds) => prepared.seek(seconds)
-            : undefined
-        }
+        seek={seekTime}
       />
       <div className="tts-v3-transport">
         <button
@@ -681,9 +791,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           onClick={(event) => show("sentence", event.currentTarget)}
         >
           <small>
-            {settings.settings.chunkType === "paragraph"
-              ? "Paragraph"
-              : "Sentence"}
+            {recorded
+              ? "Chunk"
+              : settings.settings.chunkType === "paragraph"
+                ? "Paragraph"
+                : "Sentence"}
           </small>
           <span>
             {position === undefined ? "—" : `${position + 1}/${count}`}
@@ -702,17 +814,19 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           disabled={position === undefined || position >= count - 1}
           run={() => step(1)}
         />
-        <button
-          type="button"
-          className="tts-v3-speed"
-          data-disclosure="speed"
-          aria-haspopup="dialog"
-          aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
-          onClick={(event) => show("speed", event.currentTarget)}
-        >
-          {playbackRateLabel(rate)}
-        </button>
-        {!listening && more}
+        <div className="tts-v3-secondary-controls">
+          <button
+            type="button"
+            className="tts-v3-speed"
+            data-disclosure="speed"
+            aria-haspopup="dialog"
+            aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+            onClick={(event) => show("speed", event.currentTarget)}
+          >
+            {playbackRateLabel(rate)}
+          </button>
+          {!listening && more}
+        </div>
         <button
           hidden
           data-disclosure="diagnostics"
@@ -729,17 +843,18 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     </div>
   );
   if (!listening) return transport;
+  const highlightPosition =
+    phase === "starting" || phase === "waiting" ? undefined : position;
   return createPortal(
     <ListeningView
       modal={listening}
-      article={prepared ? bridge.preparedArticle : active?.audio}
-      position={
-        phase === "starting" || (!prepared && phase === "waiting")
-          ? undefined
-          : position
+      article={recorded ? recordedTrack : active?.audio}
+      position={canFollowReader ? highlightPosition : undefined}
+      timeForSentence={
+        canFollowReader && state.duration ? timeForSentence : undefined
       }
-      timeForSentence={state.duration ? timeForSentence : undefined}
-      following={following}
+      following={canFollowReader && following}
+      recordedVersion={!!recorded && !recordedTrack}
       setFollowing={setFollowing}
       returnRequest={returnRequest}
       returnToText={returnToText}
@@ -797,7 +912,15 @@ function Option({
       aria-pressed={pressed}
     >
       <span>{children}</span>
-      {end && <span>{end}</span>}
+      {pressed !== undefined ? (
+        <span
+          className="tts-v3-toggle"
+          data-on={pressed ? "" : undefined}
+          aria-hidden="true"
+        />
+      ) : (
+        end && <span>{end}</span>
+      )}
     </button>
   );
 }
