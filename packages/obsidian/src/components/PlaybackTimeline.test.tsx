@@ -40,9 +40,8 @@ describe("Playback scrubber", () => {
     expect(screen.getByText("Chunk progress")).toBeTruthy();
     expect(screen.getByText("Timing unavailable")).toBeTruthy();
     const slider = screen.getByRole("slider");
-    expect(slider).toBeDisabled();
-    expect(slider).toHaveAttribute(
-      "aria-valuetext",
+    expect((slider as HTMLInputElement).disabled).toBe(true);
+    expect(slider.getAttribute("aria-valuetext")).toBe(
       "Chunk 282 of 338; audio timing unavailable",
     );
     const progress = container.querySelector<HTMLElement>(
@@ -72,7 +71,7 @@ describe("Playback scrubber", () => {
         seek={vi.fn()}
       />,
     );
-    expect(screen.getByRole("slider")).toBeDisabled();
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText("Timing unavailable")).toBeTruthy();
     rerender(
       <PlaybackTimeline
@@ -86,7 +85,7 @@ describe("Playback scrubber", () => {
         seek={vi.fn()}
       />,
     );
-    expect(screen.getByRole("slider")).not.toBeDisabled();
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(false);
     expect(screen.getByText("1:15")).toBeTruthy();
     expect(screen.getByText("1:40")).toBeTruthy();
   });
