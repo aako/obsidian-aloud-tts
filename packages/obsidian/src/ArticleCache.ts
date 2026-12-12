@@ -1171,14 +1171,13 @@ export class ArticleCache {
           .flatMap((item) => item.chunks.map((chunk) => chunk.key)),
       );
       // Preserve every key referenced by another saved revision or article.
-      const keys = new Set(
-        job.chunks
-          .map((chunk) => chunk.key)
-          .filter((key) => !shared.has(key)),
-      );
-      const active = this.system.audioStore.activeText;
-      if (active)
+      const keys = new Set<string>();
+      for (const chunk of job.chunks) {
+        if (!shared.has(chunk.key)) keys.add(chunk.key);
+      }
+      if (this.system.audioStore.activeText) {
         throw new Error("Stop playback before deleting article audio.");
+      }
       await this.vault.clearPrepared(new Set([job.id]));
       if (!keys.size) return;
       this.offlineJobs.delete(job);
