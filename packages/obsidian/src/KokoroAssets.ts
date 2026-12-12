@@ -35,21 +35,24 @@ export function kokoroInstallation(
       weight = {
         path: "onnx/model.onnx",
         size: 325532232,
-        sha256: "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
+        sha256:
+          "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
       };
       break;
     case "fp16":
       weight = {
         path: "onnx/model_fp16.onnx",
         size: 163234740,
-        sha256: "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
+        sha256:
+          "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
       };
       break;
     case "q8":
       weight = {
         path: "onnx/model_quantized.onnx",
         size: 92361116,
-        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        sha256:
+          "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
       };
       break;
     default:
@@ -100,7 +103,10 @@ export async function readVerifiedModelAsset(
     if (stat && stat.size > 0 && stat.size !== asset.size)
       return { status: "invalid" };
     const bytes = await adapter.readBinary(path);
-    if (bytes.byteLength !== asset.size || (await audioDigest(bytes)) !== asset.sha256)
+    if (
+      bytes.byteLength !== asset.size ||
+      (await audioDigest(bytes)) !== asset.sha256
+    )
       return { status: "invalid" };
     return { status: "verified", bytes };
   } catch {
