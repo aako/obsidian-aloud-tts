@@ -1,5 +1,9 @@
 import { App, normalizePath } from "obsidian";
-import { AudioCache, hashAudioInputs } from "open-tts";
+import {
+  AudioCache,
+  hashAudioInputs,
+  type AudioPipelineOutcome,
+} from "open-tts";
 import { TTSModelOptions } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
 import { AudioData, MediaFormat } from "open-tts";
@@ -13,6 +17,7 @@ export function configurableAudioCache(
   settings: TTSPluginSettingsStore,
   persistent?: PersistentVaultCache,
   synthesisJournal?: SpeechifySynthesisJournal,
+  recordVaultWrite?: (elapsedMs: number, outcome: AudioPipelineOutcome) => void,
 ): AudioCache & { destroy(): Promise<void> } {
   const legacyVault = obsidianFileVault(app);
   const createCache = (): AudioCache =>
@@ -48,8 +53,25 @@ export function configurableAudioCache(
     }
     const identity = JSON.stringify([folder, key]);
     if (pendingShared.has(identity)) return;
+    const started = Date.now();
+    const report = (outcome: AudioPipelineOutcome): void => {
+      try {
+        recordVaultWrite?.(Math.max(0, Date.now() - started), outcome);
+      } catch {
+        // Diagnostics must not alter cache writes or recovery.
+      }
+    };
+    report("start");
     const queued = Promise.resolve()
-      .then(() => sharedCache.saveAudio(text, options, audio))
+      .then(async () => {
+        try {
+          await sharedCache.saveAudio(text, options, audio);
+          report("ok");
+        } catch (error) {
+          report("error");
+          throw error;
+        }
+      })
       .then(async () => {
         // Only a completed persistent-vault write may retire the journal.
         // Local IndexedDB playback may be evicted or the iCloud write interrupted.
