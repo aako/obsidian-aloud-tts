@@ -131,14 +131,22 @@ export default class TTSPlugin extends Plugin {
         });
     });
     let disableVoice = (_disabled: boolean): void => {};
-    new Setting(modal.contentEl).setName("Audition voice").addDropdown((dropdown) => {
-      disableVoice = (disabled) => { dropdown.setDisabled(disabled); };
-      dropdown.addOption("am_michael", "Michael").addOption("am_onyx", "Onyx").setValue(voice).onChange((value) => {
-        if (value !== "am_michael" && value !== "am_onyx") return;
-        voice = value;
-        showSelection();
+    new Setting(modal.contentEl)
+      .setName("Audition voice")
+      .addDropdown((dropdown) => {
+        disableVoice = (disabled) => {
+          dropdown.setDisabled(disabled);
+        };
+        dropdown
+          .addOption("am_michael", "Michael")
+          .addOption("am_onyx", "Onyx")
+          .setValue(voice)
+          .onChange((value) => {
+            if (value !== "am_michael" && value !== "am_onyx") return;
+            voice = value;
+            showSelection();
+          });
       });
-    });
     showSelection();
     const gpu = "gpu" in navigator;
     modal.contentEl.createEl("p", {
