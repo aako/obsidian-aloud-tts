@@ -114,6 +114,35 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("persists a deduplicated queue without dispatching paid work", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Queued.md",
+      sourcePath: "Queued.md",
+      start: 0,
+      end: text.length,
+    });
+    const estimate = await manager.estimate(job);
+    await manager.queueForLater(job, estimate);
+    await manager.queueForLater(job, estimate);
+    expect(manager.queuedJobs).toEqual([job]);
+    expect(call).not.toHaveBeenCalled();
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    await reopened.load();
+    expect(reopened.queuedJobs.map((item) => item.id)).toEqual([job.id]);
+    expect(call).not.toHaveBeenCalled();
+    await reopened.removeFromQueue(reopened.queuedJobs[0]);
+    expect(reopened.queuedJobs).toHaveLength(0);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {
     let excluded = false;
     const { manager, call } = fixture(() => excluded);
@@ -537,7 +566,7 @@ describe("article pre-caching", () => {
     expect(job.state).toBe("paused");
   });
 
-  it("updates only articles sharing explicitly deleted source chunks", async () => {
+  it("preserves shared source chunks when deleting selected audio", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
     const article = {

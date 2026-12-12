@@ -572,7 +572,12 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const request = this.readingRequest;
     const cache = this.articleCache;
     const completed = cache?.completedJobForReading(opts);
-    if (cache && opts.sourcePath && !completed) {
+    if (
+      cache &&
+      opts.sourcePath &&
+      !completed &&
+      cache.hasHistoricalRecording(opts)
+    ) {
       const job = await cache.prepare(opts);
       if (request !== this.readingRequest || this.isExcludedContext) return;
       if (cache.revisionBaseline(job)) {
@@ -597,6 +602,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         ).open();
         return;
       }
+    } else if (cache && opts.sourcePath && !completed) {
+      // Keep first playback independent from routine manifest persistence.
+      void cache.prepare(opts).catch((error: unknown) => {
+        console.warn("Aloud could not save the article playlist.", error);
+      });
     }
     if (completed) await this.audio.startPlayer(opts, { cacheOnly: true });
     else await this.audio.startPlayer(opts);

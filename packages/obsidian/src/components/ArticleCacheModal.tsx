@@ -59,8 +59,11 @@ export const ArticleCacheView = observer(
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
     const [id, setId] = React.useState(initial?.id ?? "");
+    const selectedId = React.useRef(id);
+    selectedId.current = id;
     const job = manager.jobs.find((item) => item.id === id);
     const [estimate, setEstimate] = React.useState<CacheEstimate>();
+    const [estimatedId, setEstimatedId] = React.useState("");
     const [consent, setConsent] = React.useState(false);
     const [confirmDelete, setConfirmDelete] = React.useState(false);
     const [approveInterrupted, setApproveInterrupted] = React.useState(false);
@@ -141,7 +144,9 @@ export const ArticleCacheView = observer(
     const [checking, setChecking] = React.useState(false);
     const refreshGeneration = React.useRef(0);
     const isRendering = job?.state === "running" || job?.state === "waiting";
+    const estimateCurrent = estimatedId === id && !checking;
     const fullyVerified =
+      estimateCurrent &&
       !!job &&
       job.chunks.length > 0 &&
       estimate?.persistentCached === job.chunks.length;
@@ -157,6 +162,7 @@ export const ArticleCacheView = observer(
       const generation = ++refreshGeneration.current;
       setChecking(true);
       setEstimate(undefined);
+      setEstimatedId("");
       setConsent(false);
       try {
         // An earlier article's async verification must not populate a newer
@@ -165,6 +171,7 @@ export const ArticleCacheView = observer(
         const nextBytes = await manager.vault.getStorageSize();
         if (generation !== refreshGeneration.current) return;
         setEstimate(nextEstimate);
+        setEstimatedId(id);
         setBytes(nextBytes);
       } finally {
         if (generation === refreshGeneration.current) setChecking(false);
@@ -178,6 +185,12 @@ export const ArticleCacheView = observer(
         refreshGeneration.current += 1;
       };
     }, [id]);
+    const queue = manager.jobs
+      .filter((item) => !!item.queue && item.state !== "complete")
+      .sort((a, b) => a.queue!.at - b.queue!.at);
+    const busy = manager.jobs.some((item) =>
+      ["running", "waiting"].includes(item.state),
+    );
     return (
       <div className="tts-cache-panel">
         {version && (
@@ -191,6 +204,34 @@ export const ArticleCacheView = observer(
           iCloud-syncable. Render All creates and verifies missing vault copies.
           Let iCloud download the folder before offline playback.
         </p>
+        {queue.length > 0 && (
+          <section>
+            <h3>Render Queue ({queue.length})</h3>
+            <p>Queued work starts only when you choose Run Next.</p>
+            <ol>
+              {queue.map((item) => (
+                <li key={item.id}>
+                  <button type="button" onClick={() => setId(item.id)}>
+                    {item.path}
+                  </button>{" "}
+                  · {item.queue!.requests} planned requests
+                </li>
+              ))}
+            </ol>
+            <button
+              type="button"
+              disabled={busy || manager.isBusy}
+              onClick={() =>
+                run(async () => {
+                  setId(queue[0].id);
+                  await manager.runNextQueued();
+                })
+              }
+            >
+              Run Next
+            </button>
+          </section>
+        )}
         <label>
           Article{" "}
           <select value={id} onChange={(event) => setId(event.target.value)}>
@@ -221,7 +262,7 @@ export const ArticleCacheView = observer(
             <button disabled={checking} onClick={() => run(refresh)}>
               Verify local + vault cache (no synthesis)
             </button>
-            {estimate && (
+            {estimate && estimateCurrent && (
               <>
                 <p role="status">
                   Verified persistent vault: {estimate.persistentCached}/
@@ -301,6 +342,7 @@ export const ArticleCacheView = observer(
                 onClick={() =>
                   run(async () => {
                     const next = await manager.prepareCurrentRevision(job);
+                    if (selectedId.current !== job.id) return;
                     if (next.id === job.id) await refresh();
                     else setId(next.id);
                   })
@@ -312,7 +354,7 @@ export const ArticleCacheView = observer(
               {onListen && (
                 <button
                   type="button"
-                  disabled={!!estimate?.revision && !fullyVerified}
+                  disabled={!estimateCurrent || (!!estimate?.revision && !fullyVerified)}
                   onClick={() => run(() => onListen(job))}
                 >
                   Listen Now (play from start)
@@ -373,19 +415,20 @@ export const ArticleCacheView = observer(
                 className="tts-cache-render"
                 disabled={
                   !estimate ||
-                  checking ||
+                  !estimateCurrent ||
                   fullyVerified ||
                   (estimate.exceedsBudget && !consent) ||
                   isRendering ||
                   manager.isBusy
                 }
                 onClick={() => {
-                  if (!estimate) return;
+                  if (!estimate || !estimateCurrent) return;
                   const retry = speechify && approveInterrupted;
                   setApproveInterrupted(false);
-                  run(() =>
-                    manager.start(job, consent, undefined, retry, estimate),
-                  );
+                  run(async () => {
+                    await manager.start(job, consent, undefined, retry, estimate);
+                    if (selectedId.current === job.id) await refresh();
+                  });
                 }}
               >
                 {fullyVerified
@@ -396,6 +439,32 @@ export const ArticleCacheView = observer(
                       ? "Retry Failed Render"
                       : "Render All Missing Audio"}
               </button>
+              {job.queue ? (
+                <button
+                  type="button"
+                  disabled={busy || manager.isBusy}
+                  onClick={() => run(() => manager.removeFromQueue(job))}
+                >
+                  Remove from Queue
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={
+                    !estimate ||
+                    !estimateCurrent ||
+                    fullyVerified ||
+                    busy ||
+                    manager.isBusy
+                  }
+                  onClick={() => {
+                    if (estimate && estimateCurrent)
+                      run(() => manager.queueForLater(job, estimate));
+                  }}
+                >
+                  Queue for Later
+                </button>
+              )}
               {isRendering && (
                 <>
                   <button onClick={() => run(() => manager.pause(job))}>

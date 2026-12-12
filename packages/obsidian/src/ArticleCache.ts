@@ -128,7 +128,13 @@ export class ArticleCache {
 
   /** One attempt per reading session/voice; never expand a selection into paid work. */
   async maybeCacheActiveArticle(): Promise<void> {
-    if (this.stopped || this.busy || this.automaticChecking || document.hidden)
+    if (
+      this.stopped ||
+      this.busy ||
+      this.deletingAudio ||
+      this.automaticChecking ||
+      document.hidden
+    )
       return;
     const active = this.system.audioStore.activeText;
     if (
@@ -184,7 +190,9 @@ export class ArticleCache {
         !current() ||
         this.busy ||
         job.state === "complete" ||
-        job.state === "cancelled"
+        job.state === "cancelled" ||
+        !!job.queue ||
+        !!this.revisionBaseline(job)
       )
         return;
       await this.start(job, false, current);
@@ -334,6 +342,16 @@ export class ArticleCache {
     return candidates.find((job) => sameChunkKeys(job, keys));
   }
 
+  hasHistoricalRecording(opts: AudioTextOptions): boolean {
+    return this.jobs.some(
+      (prior) =>
+        prior.path === opts.sourcePath &&
+        prior.start === opts.start &&
+        (opts.start === 0 || prior.end === opts.end) &&
+        prior.chunks.some((chunk) => chunk.state === "cached"),
+    );
+  }
+
   /** A previous recording is evidence of a revision, not of available bytes. */
   revisionBaseline(job: ArticleJob): ArticleJob | undefined {
     const keys = job.chunks.map((chunk) => chunk.key);
@@ -383,7 +401,8 @@ export class ArticleCache {
   }
 
   async load(): Promise<void> {
-    if (this.busy) throw new Error("Wait for the current chunk to finish.");
+    if (this.busy || this.deletingAudio)
+      throw new Error("Wait for the current chunk to finish.");
     this.stopped = false;
     mobx.runInAction(() => {
       this.jobs = [];
@@ -593,6 +612,8 @@ export class ArticleCache {
   }
 
   async prepare(opts: AudioTextOptions): Promise<ArticleJob> {
+    if (this.deletingAudio)
+      throw new Error("Wait for audio deletion to finish.");
     if (!opts.sourcePath)
       throw new Error("Save the note before pre-caching it.");
     if (this.isSourceExcluded(opts.sourcePath))
@@ -746,6 +767,7 @@ export class ArticleCache {
         this.offlineJobs.add(job);
         if (!this.busy && job.state === "paused") {
           job.state = "complete";
+          delete job.queue;
           job.message = "All original chunks verified on this device.";
           indexChanged = true;
         }
@@ -796,6 +818,59 @@ export class ArticleCache {
     };
   }
 
+  get queuedJobs(): ArticleJob[] {
+    return this.jobs
+      .filter((job) => !!job.queue && job.state !== "complete")
+      .sort((a, b) => a.queue!.at - b.queue!.at);
+  }
+
+  /** Queue exact job identity and a bounded estimate; never start on load. */
+  async queueForLater(job: ArticleJob, approval: CacheEstimate): Promise<void> {
+    if (this.busy || this.deletingAudio || !this.jobs.includes(job))
+      throw new Error("Finish current work before queueing this article.");
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const folder = this.vault.folder;
+    const current = await this.estimate(job);
+    if (
+      this.busy ||
+      this.deletingAudio ||
+      this.vault.folder !== folder ||
+      !this.jobs.includes(job) ||
+      this.isSourceExcluded(job.path)
+    )
+      throw new Error("Article context changed. Verify again.");
+    if (
+      current.requests > approval.requests ||
+      current.additionalCharacters > approval.additionalCharacters
+    )
+      throw new Error("Audio availability changed. Verify again.");
+    if (current.persistentCached === job.chunks.length) return;
+    mobx.runInAction(() => {
+      job.queue = {
+        at: job.queue?.at ?? Date.now(),
+        requests: current.requests,
+        additionalCharacters: current.additionalCharacters,
+      };
+    });
+    await this.save(job);
+  }
+
+  async removeFromQueue(job: ArticleJob): Promise<void> {
+    if (this.busy || !this.jobs.includes(job))
+      throw new Error("Finish current work before changing the queue.");
+    mobx.runInAction(() => delete job.queue);
+    await this.save(job);
+  }
+
+  async runNextQueued(): Promise<void> {
+    const job = this.queuedJobs[0];
+    if (!job?.queue) return;
+    // No persisted budget override or retry consent. Revalidate the saved
+    // note, current rendering settings, cache availability and live budget.
+    await this.start(job, false, undefined, false, { ...job.queue });
+  }
+
   async start(
     job: ArticleJob,
     consent = false,
@@ -819,7 +894,7 @@ export class ArticleCache {
         );
       }
     }
-    if (this.busy)
+    if (this.busy || this.deletingAudio)
       throw new Error("Pause the running article job before starting another.");
     this.busy = true;
     const controller = new AbortController();
@@ -1036,6 +1111,7 @@ export class ArticleCache {
       )
         mobx.runInAction(() => {
           job.state = "complete";
+          delete job.queue;
           this.offlineJobs.add(job);
           job.message =
             "All chunks stored in the vault. Let iCloud finish downloading on the other device.";

@@ -19,6 +19,7 @@ export interface ArticleJob {
   state: "paused" | "running" | "waiting" | "cancelled" | "complete" | "failed";
   message: string;
   generation: number;
+  queue?: { at: number; requests: number; additionalCharacters: number };
 }
 
 /** The historical job voice may include a whole-dictionary fingerprint.
@@ -117,7 +118,15 @@ export function validJob(value: unknown): value is ArticleJob {
         ["missing", "cached", "failed"].includes(chunk.state),
     ) &&
     Number.isSafeInteger(job.generation) &&
-    job.generation >= 0
+    job.generation >= 0 &&
+    (job.queue === undefined ||
+      (!!job.queue &&
+        Number.isSafeInteger(job.queue.at) &&
+        job.queue.at >= 0 &&
+        Number.isSafeInteger(job.queue.requests) &&
+        job.queue.requests >= 0 &&
+        Number.isSafeInteger(job.queue.additionalCharacters) &&
+        job.queue.additionalCharacters >= 0))
   );
 }
 
