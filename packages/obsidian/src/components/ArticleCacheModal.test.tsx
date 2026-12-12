@@ -158,7 +158,9 @@ describe("Article Audio Cache UI", () => {
     );
     expect(await screen.findByText(/Recorded version: 2\/2/)).toBeTruthy();
     expect(
-      screen.getByText(/Current settings do not reproduce the saved audio keys/),
+      screen.getByText(
+        /Current settings do not reproduce the saved audio keys/,
+      ),
     ).toBeTruthy();
     expect(screen.getByText("Export Standalone MP3")).toBeTruthy();
     expect(manager.start).not.toHaveBeenCalled();
