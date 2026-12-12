@@ -43,6 +43,24 @@ describe("pluginSettingsStore", () => {
     }
   });
 
+  it("enables automatic Listening View on upgrade and preserves explicit opt-out", async () => {
+    const save = vi.fn(async () => {});
+    const upgraded = await pluginSettingsStore(
+      async () => ({ version: 2 }),
+      save,
+    );
+    expect(upgraded.settings.autoOpenListeningView).toBe(true);
+    await upgraded.updateSettings({ autoOpenListeningView: false });
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ autoOpenListeningView: false }),
+    );
+    const reopened = await pluginSettingsStore(
+      async () => ({ version: 2, autoOpenListeningView: false }),
+      save,
+    );
+    expect(reopened.settings.autoOpenListeningView).toBe(false);
+  });
+
   it("should load default settings when data is undefined", async () => {
     const loadData = async () => undefined;
     const saveData = async (data: unknown) => {};
