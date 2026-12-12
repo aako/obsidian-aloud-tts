@@ -33,9 +33,7 @@ describe("audioProcessing", () => {
     const samples = new Float32Array(24000);
     for (let i = 0; i < samples.length; i++)
       samples[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / 24000);
-    const audio = await convertToPlayableFormat(
-      monoFloatAudio(samples, 24000),
-    );
+    const audio = await convertToPlayableFormat(monoFloatAudio(samples, 24000));
     expect(audio.format).toBe("mp3");
     expect(audio.data.byteLength).toBeGreaterThan(1000);
     expect(new Uint8Array(audio.data)[0]).toBe(255);
