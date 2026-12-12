@@ -13,6 +13,7 @@ import {
 } from "open-tts";
 import { readingFingerprint } from "../ReadingProgress";
 import { recordingAlignmentStatus } from "../ArticleManifest";
+import type { ReaderDiagnosticEvent } from "../ObsidianBridge";
 import { TransportIcon } from "./PlaybackDisclosure";
 import { formatPlaybackTime } from "./PlaybackPresentation";
 
@@ -116,11 +117,12 @@ export class ListeningViewModal extends Modal {
   readonly source: string;
   readonly contentStart: number;
   private subscriptions: ReturnType<Events["on"]>[] = [];
+  private closeReason: ReaderDiagnosticEvent = "reader-close-host";
 
   constructor(
     app: App,
     private readonly origin: MarkdownView,
-    private readonly dismissed: () => void,
+    private readonly dismissed: (reason: ReaderDiagnosticEvent) => void,
   ) {
     super(app);
     this.path = origin.file?.path ?? "";
@@ -148,7 +150,7 @@ export class ListeningViewModal extends Modal {
         workspace.activeLeaf?.view !== this.origin ||
         this.origin.file?.path !== this.path
       )
-        this.close();
+        this.closeWithReason("reader-close-workspace");
     };
     this.subscriptions = [
       workspace.on("active-leaf-change", check),
@@ -157,10 +159,15 @@ export class ListeningViewModal extends Modal {
     ];
   }
 
+  closeWithReason(reason: ReaderDiagnosticEvent): void {
+    this.closeReason = reason;
+    this.close();
+  }
+
   onClose(): void {
     for (const ref of this.subscriptions) this.app.workspace.offref(ref);
     this.subscriptions = [];
-    this.dismissed();
+    this.dismissed(this.closeReason);
   }
 }
 
@@ -199,7 +206,11 @@ export function ListeningView({
   );
   const scroller = React.useRef<HTMLElement>(null);
   const back = React.useRef<HTMLButtonElement>(null);
-  const expectedScroll = React.useRef(0);
+  const touchStart = React.useRef<number>();
+  const mouseScrolling = React.useRef(false);
+  const manualScroll = (): void => {
+    if (following && !document.hidden) setFollowing(false);
+  };
   const lastRequest = React.useRef(returnRequest);
   const shownTitle = paragraphs[0]?.parts
     .map((part) => part.text)
@@ -227,7 +238,6 @@ export function ListeningView({
       return;
     region.scrollTop +=
       bounds.top - viewport.top - Math.min(viewport.height / 4, 96);
-    expectedScroll.current = region.scrollTop;
   }, [position, following, scrubbing, returnRequest, paragraphs]);
 
   const prose = React.useMemo(() => {
@@ -283,7 +293,7 @@ export function ListeningView({
           aria-label="Back to note"
           type="button"
           ref={back}
-          onClick={() => modal.close()}
+          onClick={() => modal.closeWithReason("reader-close-back")}
         >
           <TransportIcon icon="chevron-left" />
         </button>
@@ -307,11 +317,59 @@ export function ListeningView({
         aria-label="Article text"
         ref={scroller}
         tabIndex={0}
-        onScroll={(event) => {
-          const top = event.currentTarget.scrollTop;
-          if (Math.abs(top - expectedScroll.current) < 1) return;
-          expectedScroll.current = top;
-          setFollowing(false);
+        onTouchStart={(event) => {
+          touchStart.current = event.touches[0]?.clientY;
+        }}
+        onTouchMove={(event) => {
+          const y = event.touches[0]?.clientY;
+          if (
+            y !== undefined &&
+            touchStart.current !== undefined &&
+            Math.abs(y - touchStart.current) >= 8
+          )
+            manualScroll();
+        }}
+        onTouchEnd={() => {
+          touchStart.current = undefined;
+        }}
+        onTouchCancel={() => {
+          touchStart.current = undefined;
+        }}
+        onWheel={(event) => {
+          if (event.deltaY) manualScroll();
+        }}
+        onKeyDown={(event) => {
+          if (
+            [
+              "ArrowUp",
+              "ArrowDown",
+              "PageUp",
+              "PageDown",
+              "Home",
+              "End",
+              " ",
+            ].includes(event.key)
+          )
+            manualScroll();
+        }}
+        onPointerDown={(event) => {
+          mouseScrolling.current =
+            event.pointerType === "mouse" &&
+            event.clientX >=
+              event.currentTarget.getBoundingClientRect().left +
+                event.currentTarget.clientWidth;
+        }}
+        onPointerUp={() => {
+          mouseScrolling.current = false;
+        }}
+        onPointerCancel={() => {
+          mouseScrolling.current = false;
+        }}
+        onPointerLeave={() => {
+          mouseScrolling.current = false;
+        }}
+        onScroll={() => {
+          if (mouseScrolling.current) manualScroll();
         }}
       >
         {shownTitle !== modal.title && <h1>{modal.title}</h1>}
