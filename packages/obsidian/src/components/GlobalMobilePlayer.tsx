@@ -325,7 +325,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     [],
   );
 
-  const openListening = (): void => {
+  const clearListening = React.useCallback((): void => {
+    close();
+    setScrubbing(false);
+    setListening(undefined);
+  }, [close]);
+  const openListening = React.useCallback((): void => {
     const view = app?.workspace.getActiveViewOfType(MarkdownView);
     if (
       !app ||
@@ -360,12 +365,35 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       clearListening();
       new Notice("Listening View could not open. The note is still available.");
     }
-  };
-  const clearListening = (): void => {
-    close();
-    setScrubbing(false);
-    setListening(undefined);
-  };
+  }, [app, bridge, canReadNote, clearListening, path, player, visible]);
+
+  // Consume the first playing transition for each track, even if opening is
+  // not appropriate then. Returning from another app must never pop a modal.
+  const playingTrack = player.activeText?.isPlaying ? player.activeText : null;
+  const lastAutoOpenedTrack = React.useRef<typeof playingTrack>(null);
+  const autoOpen = settings.settings.autoOpenListeningView;
+  const mobile = bridge.isMobile();
+  React.useEffect(() => {
+    if (!playingTrack || playingTrack === lastAutoOpenedTrack.current) return;
+    lastAutoOpenedTrack.current = playingTrack;
+    if (
+      autoOpen &&
+      mobile &&
+      visible &&
+      active === playingTrack &&
+      canReadNote &&
+      !document.hidden
+    )
+      openListening();
+  }, [
+    playingTrack,
+    autoOpen,
+    mobile,
+    visible,
+    active,
+    canReadNote,
+    openListening,
+  ]);
 
   const jump = React.useCallback(
     (index: number): void => {
@@ -585,6 +613,20 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             {!listening && app && bridge.isMobile() && canReadNote && (
               <Option onClick={() => closeAndRun(openListening)} end="›">
                 Open Listening View
+              </Option>
+            )}
+            {mobile && (
+              <Option
+                onClick={() => {
+                  void settings
+                    .updateSettings({ autoOpenListeningView: !autoOpen })
+                    .catch(
+                      () => new Notice("Could not save Listening View setting."),
+                    );
+                }}
+                pressed={autoOpen}
+              >
+                Open Listening View automatically
               </Option>
             )}
             {(!recorded || (listening && recordedTrack)) && (
