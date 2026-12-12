@@ -94,6 +94,29 @@ describe("Playback scrubber", () => {
     expect(screen.getByText("1:40")).toBeTruthy();
   });
 
+  it("shows speed-adjusted remaining listening time only for complete timing", () => {
+    const { rerender } = render(
+      <PlaybackTimeline
+        state={{ phase: "playing", elapsed: 1966, duration: 2427, count: 338 }}
+        playbackRate={1.4}
+      />,
+    );
+    expect(screen.getByText("5:29 left")).toBeTruthy();
+    rerender(
+      <PlaybackTimeline
+        state={{
+          phase: "playing",
+          elapsed: 1966,
+          duration: 2427,
+          count: 338,
+          durationIsPartial: true,
+        }}
+        playbackRate={1.4}
+      />,
+    );
+    expect(screen.queryByText("5:29 left")).toBeNull();
+  });
+
   it("previews a touch drag and commits once at the real endpoint", () => {
     const { area, ancestorTouch, point, seek } = fixture();
     fireEvent.touchStart(area, {
