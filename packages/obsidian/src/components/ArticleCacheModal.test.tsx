@@ -58,6 +58,28 @@ function fixture() {
 }
 
 describe("Article Audio Cache UI", () => {
+  it("previews retention without generating or deleting audio", async () => {
+    const { manager, settings } = fixture();
+    const preview = vi.fn().mockReturnValue({
+      days: 90,
+      candidates: [{ id: article.id, path: article.path, activity: 100 }],
+      unknownActivity: 3,
+      protectedCount: 2,
+      reclaimableKeys: 1,
+      estimatedBytes: 1048576,
+    });
+    manager.retentionPreview = preview;
+    manager.deleteAudio = vi.fn();
+    render(<ArticleCacheView manager={manager} settings={settings} />);
+    fireEvent.click(screen.getByText("Retention Preview"));
+    fireEvent.click(screen.getByText("Preview Retention"));
+    expect(await screen.findByText(/1 candidates/)).toBeTruthy();
+    expect(screen.getByText(/approximately 1.0 MB/)).toBeTruthy();
+    expect(preview).toHaveBeenCalledWith(90);
+    expect(manager.deleteAudio).not.toHaveBeenCalled();
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
   it("does not silently select the first job in Manage mode", async () => {
     const { manager, settings } = fixture();
     render(<ArticleCacheView manager={manager} settings={settings} />);
