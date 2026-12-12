@@ -540,7 +540,10 @@ export class ArticleCache {
           index >= input.count
         )
           throw new Error("Recording context changed. No synthesis requested.");
-        return input.read(index);
+        const audio = await input.read(index);
+        if (job.path !== path || this.isSourceExcluded(job.path))
+          throw new Error("Recording context changed. No synthesis requested.");
+        return audio;
       },
     };
   }

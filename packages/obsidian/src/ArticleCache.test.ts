@@ -193,6 +193,30 @@ describe("article pre-caching", () => {
     expect(manager.queuedJobs).toHaveLength(0);
   });
 
+  it("reads historical playback by ordered keys and rechecks exclusions", async () => {
+    let excluded = false;
+    const { manager, call, readNote } = fixture(() => excluded);
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    const source = manager.recordedSource(job);
+    readNote.mockRejectedValue(new Error("Note unavailable"));
+    const read = vi
+      .spyOn(manager.vault, "getAudioByKey")
+      .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
+    expect(await source.read(1)).not.toBeNull();
+    expect(read).toHaveBeenCalledWith(job.chunks[1].key);
+    excluded = true;
+    await expect(source.read(0)).rejects.toThrow("context changed");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {
     let excluded = false;
     const { manager, call } = fixture(() => excluded);

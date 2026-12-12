@@ -39,6 +39,7 @@ export const TTSControlMenuContent = observer(
   }: TTSControlMenuProps): React.ReactElement => {
     const active =
       bridge?.activeMarkdownPath &&
+      !player.activeText?.audio.recording &&
       player.activeText?.audio.sourcePath !== bridge.activeMarkdownPath
         ? null
         : player.activeText;

@@ -235,9 +235,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [path, visible, close]);
 
   React.useLayoutEffect(() => {
-    if (modal.current && (!visible || modal.current.path !== path))
+    if (modal.current && (recorded || !visible || modal.current.path !== path))
       modal.current.close();
-  }, [path, visible]);
+  }, [path, visible, recorded]);
   React.useEffect(() => () => modal.current?.close(), []);
 
   const openListening = (): void => {

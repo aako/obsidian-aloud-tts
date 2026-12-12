@@ -102,6 +102,55 @@ describe("AudioStore", () => {
     expect(provider).not.toHaveBeenCalled();
   });
 
+  test("recorded playback reads exact ordered bytes and cannot synthesize", async () => {
+    const sink = new FakeAudioSink({
+      decodeAudioData: async () =>
+        ({ duration: 10 } as DecodedAudioData),
+    });
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const storage = memoryStorage();
+    const lookup = vi.spyOn(storage, "getAudio");
+    const read = vi.fn(async (index: number) => ({
+      data: new Uint8Array([index + 1]).buffer,
+      format: "mp3" as const,
+    }));
+    store.destroy();
+    store = createStore({ audioSink: sink, storage, textToSpeech: model });
+    const active = await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0 },
+      {
+        recording: { id: "abc", path: "old.md", count: 3, read },
+      },
+    );
+    await vi.waitFor(() => expect(sink.audios.length).toBe(3));
+    expect(sink.audios.map((bytes) => new Uint8Array(bytes)[0])).toEqual([
+      1, 2, 3,
+    ]);
+    expect(active.cacheOnly).toBe(true);
+    expect(active.audio.sourcePath).toBeUndefined();
+    active.onTextChanged(0, "add", "new text");
+    expect(active.audio.chunks.every((chunk) => chunk.text === "")).toBe(true);
+    expect(provider).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  test("missing recorded bytes pause playback rather than synthesizing", async () => {
+    const sink = new FakeAudioSink();
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const read = vi.fn(async () => null);
+    store.destroy();
+    store = createStore({ audioSink: sink, textToSpeech: model });
+    await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0 },
+      { recording: { id: "abc", path: "old.md", count: 2, read } },
+    );
+    await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+    expect(read).toHaveBeenCalledWith(0);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   describe("Active Track", () => {
     async function createActiveTrack(
       {
