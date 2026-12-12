@@ -29,8 +29,9 @@ not a statement about the currently published plugin.
 
 Queue for Later persists an exact article job and its bounded estimate.
 No work starts automatically from the queue at startup. Run Next executes
-one queued job; it revalidates the saved source, rendering identity, local
-budget and available cache. Budget overrides and interrupted-request retry
+one queued job. Run Approved Queue executes the displayed approved jobs in
+order, stopping at the first incomplete, stale or failed job. Both revalidate
+the saved source, rendering identity, local budget and available cache. Budget overrides and interrupted-request retry
 approval do not carry into the queue. Remove from Queue keeps audio. Cancel
 Render removes its queued entry; Pause retains it. Run Next is bound to the
 job shown when the button was pressed.

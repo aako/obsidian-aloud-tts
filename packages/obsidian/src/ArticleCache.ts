@@ -84,6 +84,8 @@ export interface CacheEstimate {
 export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
+  private queueBatch?: AbortController;
+  queueProgress?: { done: number; total: number; currentId: string };
   private stopped = false;
   private verificationGeneration = 0;
   private deletingAudio = false;
@@ -132,7 +134,7 @@ export class ArticleCache {
   async maybeCacheActiveArticle(): Promise<void> {
     if (
       this.stopped ||
-      this.busy ||
+      this.isBusy ||
       this.deletingAudio ||
       this.automaticChecking ||
       document.hidden
@@ -203,7 +205,7 @@ export class ArticleCache {
     }
   }
   get isBusy(): boolean {
-    return this.busy;
+    return this.busy || !!this.queueProgress;
   }
 
   private matchesReading(job: ArticleJob, active: ActiveAudioText): boolean {
@@ -412,6 +414,7 @@ export class ArticleCache {
     mobx.makeObservable<this, "busy">(this, {
       jobs: mobx.observable,
       busy: mobx.observable,
+      queueProgress: mobx.observable.ref,
       isBusy: mobx.computed,
     });
   }
@@ -922,7 +925,7 @@ export class ArticleCache {
 
   /** Queue exact job identity and a bounded estimate; never start on load. */
   async queueForLater(job: ArticleJob, approval: CacheEstimate): Promise<void> {
-    if (this.busy || this.deletingAudio || !this.jobs.includes(job))
+    if (this.isBusy || this.deletingAudio || !this.jobs.includes(job))
       throw new Error("Finish current work before queueing this article.");
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
@@ -954,13 +957,14 @@ export class ArticleCache {
   }
 
   async removeFromQueue(job: ArticleJob): Promise<void> {
-    if (this.busy || this.deletingAudio || !this.jobs.includes(job))
+    if (this.isBusy || this.deletingAudio || !this.jobs.includes(job))
       throw new Error("Finish current work before changing the queue.");
     mobx.runInAction(() => delete job.queue);
     await this.save(job);
   }
 
   async runNextQueued(expectedId?: string): Promise<void> {
+    if (this.isBusy) throw new Error("A render is already running.");
     const job = this.queuedJobs[0];
     if (expectedId !== undefined && job?.id !== expectedId) {
       throw new Error("Queue changed. Select Run Next again.");
@@ -971,12 +975,64 @@ export class ArticleCache {
     await this.start(job, false, undefined, false, { ...job.queue });
   }
 
+  /** One explicit batch, with a fixed snapshot of approved queue entries. */
+  async runQueuedBatch(expectedIds: readonly string[]): Promise<void> {
+    if (this.isBusy || this.stopped || this.deletingAudio)
+      throw new Error("A render is already running or unavailable.");
+    const jobs = this.queuedJobs;
+    if (
+      jobs.length !== expectedIds.length ||
+      jobs.some((job, index) => job.id !== expectedIds[index])
+    )
+      throw new Error("Queue changed. Review it before starting.");
+    if (!jobs.length) return;
+    const plan = jobs.map((job) => ({ job, approval: { ...job.queue! } }));
+    const controller = new AbortController();
+    this.queueBatch = controller;
+    try {
+      for (const [index, entry] of plan.entries()) {
+        if (controller.signal.aborted || this.stopped) break;
+        const { job, approval } = entry;
+        mobx.runInAction(() => {
+          this.queueProgress = {
+            done: index,
+            total: plan.length,
+            currentId: job.id,
+          };
+        });
+        if (job.state === "complete" && !job.queue) continue;
+        if (
+          !this.jobs.includes(job) ||
+          !job.queue ||
+          job.queue.at !== approval.at ||
+          job.queue.requests !== approval.requests ||
+          job.queue.additionalCharacters !== approval.additionalCharacters
+        )
+          throw new Error("Queue approval changed. Review before continuing.");
+        await this.start(job, false, undefined, false, approval, controller);
+        if (controller.signal.aborted || this.stopped) break;
+        if (job.state !== "complete")
+          throw new Error("Queue stopped: " + job.message);
+      }
+    } finally {
+      this.queueBatch = undefined;
+      mobx.runInAction(() => (this.queueProgress = undefined));
+    }
+  }
+
+  stopQueuedBatch(): void {
+    if (!this.queueBatch) return;
+    this.queueBatch.abort();
+    this.requestController?.abort();
+  }
+
   async start(
     job: ArticleJob,
     consent = false,
     automatic?: () => boolean,
     retryInterruptedSpeechify = false,
     approved?: Pick<CacheEstimate, "requests" | "additionalCharacters">,
+    batch?: AbortController,
   ): Promise<void> {
     if (this.stopped || !this.jobs.includes(job)) {
       throw new Error("Select a current article job.");
@@ -997,7 +1053,7 @@ export class ArticleCache {
         );
       }
     }
-    if (this.busy || this.deletingAudio)
+    if (this.busy || this.deletingAudio || (this.queueBatch && this.queueBatch !== batch))
       throw new Error("Pause the running article job before starting another.");
     mobx.runInAction(() => (this.busy = true));
     const controller = new AbortController();
@@ -1251,6 +1307,7 @@ export class ArticleCache {
     if (!this.jobs.includes(job) || this.renderingJob !== job) {
       throw new Error("This article is not the active render.");
     }
+    this.queueBatch?.abort();
     this.requestController?.abort();
     mobx.runInAction(() => {
       if (cancel) delete job.queue;
@@ -1358,6 +1415,7 @@ export class ArticleCache {
     this.stopped = true;
     this.liveKeys = undefined;
     this.stopAutomaticCaching();
+    this.stopQueuedBatch();
     this.requestController?.abort();
     this.loader.destroy();
     await this.writes;

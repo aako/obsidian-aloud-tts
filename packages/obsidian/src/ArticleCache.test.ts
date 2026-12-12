@@ -193,6 +193,34 @@ describe("article pre-caching", () => {
     expect(manager.queuedJobs).toHaveLength(0);
   });
 
+  it("runs an explicitly approved queue in order and stops at a stale job", async () => {
+    const { manager, call, readNote } = fixture();
+    managers.push(manager);
+    const jobs = [];
+    for (const path of ["First.md", "Second.md", "Third.md"]) {
+      const job = await manager.prepare({
+        text,
+        filename: path,
+        sourcePath: path,
+        start: 0,
+        end: text.length,
+      });
+      await manager.queueForLater(job, await manager.estimate(job));
+      jobs.push(job);
+    }
+    const [first, second, third] = jobs;
+    readNote.mockImplementation(async (path?: string) =>
+      path === second.path ? "Changed note." : text,
+    );
+    await expect(manager.runQueuedBatch(jobs.map((job) => job.id))).rejects.toThrow("Article changed");
+    expect(first.state).toBe("complete");
+    expect(second.state).toBe("failed");
+    expect(third.state).toBe("paused");
+    expect(manager.queuedJobs).toEqual([second, third]);
+    expect(manager.isBusy).toBe(false);
+    expect(call).toHaveBeenCalledTimes(first.chunks.length);
+  });
+
   it("reads historical playback by ordered keys and rechecks exclusions", async () => {
     let excluded = false;
     const { manager, call, readNote } = fixture(() => excluded);

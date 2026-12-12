@@ -33,7 +33,14 @@ export class ArticleCacheModal extends Modal {
         manager={this.manager}
         settings={this.settings}
         initial={this.selected}
-        onListen={this.onListen}
+        onListen={
+          this.onListen
+            ? async (job) => {
+                await this.onListen!(job);
+                this.close();
+              }
+            : undefined
+        }
         version={this.version}
         onRecordedListen={
           this.onRecordedListen
@@ -184,6 +191,13 @@ export const ArticleCacheView = observer(
       google || speechify || settings.settings.modelProvider === "azure";
     const [checking, setChecking] = React.useState(false);
     const refreshGeneration = React.useRef(0);
+    const mounted = React.useRef(true);
+    React.useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
     const isRendering = job?.state === "running" || job?.state === "waiting";
     const estimateCurrent = estimatedId === id && !checking;
     const fullyVerified =
@@ -285,10 +299,10 @@ export const ArticleCacheView = observer(
           iCloud-syncable. Render All creates and verifies missing vault copies.
           Let iCloud download the folder before offline playback.
         </p>
-        {queue.length > 0 && (
+        {(queue.length > 0 || manager.queueProgress) && (
           <section>
             <h3>Render Queue ({queue.length})</h3>
-            <p>Queued work starts only when you choose Run Next.</p>
+            <p>Queued work starts only with your explicit approval.</p>
             <ol>
               {queue.map((item) => (
                 <li key={item.id}>
@@ -305,7 +319,7 @@ export const ArticleCacheView = observer(
             </ol>
             <button
               type="button"
-              disabled={busy || manager.isBusy || exportingMp3}
+              disabled={busy || manager.isBusy || exportingMp3 || !queue.length}
               onClick={() =>
                 run(async () => {
                   const next = queue[0];
@@ -316,6 +330,31 @@ export const ArticleCacheView = observer(
             >
               Run Next
             </button>
+            <button
+              type="button"
+              disabled={busy || manager.isBusy || exportingMp3 || !queue.length}
+              onClick={() => run(() => manager.runQueuedBatch(queue.map((item) => item.id)))}
+            >
+              Run Approved Queue
+            </button>
+            {manager.queueProgress && (
+              <>
+                <progress
+                  aria-label="Queue progress"
+                  max={manager.queueProgress.total}
+                  value={manager.queueProgress.done}
+                />
+                <p role="status">
+                  {manager.queueProgress.done}/{manager.queueProgress.total} jobs complete.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => manager.stopQueuedBatch()}
+                >
+                  Stop Queue
+                </button>
+              </>
+            )}
           </section>
         )}
         <label>
@@ -619,6 +658,36 @@ export const ArticleCacheView = observer(
                       ? "Retry Failed Render"
                       : "Render All Missing Audio"}
               </button>
+              {onListen && estimate?.revision && !fullyVerified && (
+                <button
+                  type="button"
+                  disabled={
+                    !estimateCurrent ||
+                    (estimate.exceedsBudget && !consent) ||
+                    busy ||
+                    manager.isBusy ||
+                    exportingMp3 ||
+                    approveInterrupted
+                  }
+                  onClick={() => {
+                    const generation = refreshGeneration.current;
+                    run(async () => {
+                      await manager.start(job, consent, undefined, false, estimate);
+                      if (
+                        !mounted.current ||
+                        selectedId.current !== job.id ||
+                        generation !== refreshGeneration.current
+                      )
+                        return;
+                      if (job.state !== "complete")
+                        throw new Error("Revision was not completed. " + job.message);
+                      await onListen(job);
+                    });
+                  }}
+                >
+                  Render and Listen to Revision
+                </button>
+              )}
               {job.queue ? (
                 <button
                   type="button"
