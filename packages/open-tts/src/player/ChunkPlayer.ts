@@ -318,17 +318,7 @@ export class ChunkPlayer {
       } else if (transitionType === "chunk-complete") {
         // The watcher can race pause/seek/backgrounding events. Never mark
         // unread text complete unless the playing media clock is at its end.
-        if (
-          !hasReachedChunkEnd(
-            this.system.audioSink.currentTime,
-            this.activeAudioText.currentChunk?.timelineEndSeconds,
-            this.activeAudioText.isPlaying,
-            this.system.audioSink.isPlaying,
-            this.system.audioSink.isPlaybackStalled,
-          )
-        ) {
-          continue;
-        }
+        if (!this.hasCurrentChunkCompleted()) continue;
         this.activeAudioText.goToNext();
         if (this.activeAudioText.position === -1) {
           this.system.audioSink.pause();
@@ -419,10 +409,36 @@ export class ChunkPlayer {
     ).thenCancellable<"position-changed">((x) => "position-changed");
   }
 
-  _whenCurrentChunkDonePlaying(): CancellablePromise<"chunk-complete"> {
-    return whenCurrentChunkDonePlaying(this.system).thenCancellable(
-      () => "chunk-complete",
+  private hasCurrentChunkCompleted(): boolean {
+    const active = this.activeAudioText;
+    const chunk = active.currentChunk;
+    const sink = this.system.audioSink;
+    if (!this._shouldBeActive() || !chunk) return false;
+    if (
+      hasReachedChunkEnd(
+        sink.currentTime,
+        chunk.timelineEndSeconds,
+        active.isPlaying,
+        sink.isPlaying,
+        sink.isPlaybackStalled,
+      )
+    )
+      return true;
+    // A waiting event at the final native boundary is not an underrun.
+    // Never use this exception for an intermediate chunk or stale mapping.
+    return (
+      active.position === active.audio.chunks.length - 1 &&
+      this._chunkHasCurrentEpochTimeline(chunk) &&
+      !this.appendState.pending &&
+      !this.appendState.failure &&
+      sink.hasReachedWaitingBoundary?.(chunk.timelineEndSeconds!) === true
     );
+  }
+
+  _whenCurrentChunkDonePlaying(): CancellablePromise<"chunk-complete"> {
+    return whenCurrentChunkDonePlaying(this.system, () =>
+      this.hasCurrentChunkCompleted(),
+    ).thenCancellable(() => "chunk-complete");
   }
 
   _whenSeeked(): CancellablePromise<"seeked"> {
@@ -500,6 +516,7 @@ export async function seekChunkWithDeadline(
 
 const whenCurrentChunkDonePlaying = (
   system: AudioSystem,
+  hasCompleted: () => boolean,
 ): CancellablePromise<void> => {
   const active = system.audioStore.activeText;
   const settings = system.settings;
@@ -520,17 +537,7 @@ const whenCurrentChunkDonePlaying = (
     }
     const currentTime = audioSink.currentTime;
     const remaining = chunkEnd - currentTime;
-    if (
-      hasReachedChunkEnd(
-        currentTime,
-        chunkEnd,
-        active.isPlaying,
-        audioSink.isPlaying,
-        audioSink.isPlaybackStalled,
-      )
-    ) {
-      return CancellablePromise.resolve();
-    }
+    if (hasCompleted()) return CancellablePromise.resolve();
     // Recheck periodically using media time, never wall-clock time.
     // A stalled media clock must remain on the same spoken chunk.
     const speed = settings.playbackSpeed;

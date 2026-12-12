@@ -2,6 +2,38 @@ import { describe, expect, it, vi } from "vitest";
 import { WebAudioSink } from "./WebAudioSink";
 
 describe("HTML audio rejection recovery", () => {
+  it("recognizes only an exact waiting boundary, not a premature stall", () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    Object.defineProperty(element, "paused", { value: false });
+    Object.defineProperty(element, "readyState", { value: 2 });
+    const source = {
+      updating: false,
+      buffered: { length: 1, start: () => 0, end: () => 10 },
+    };
+    const sink = new WebAudioSink(element, source as unknown as SourceBuffer);
+    element.currentTime = 9;
+    element.dispatchEvent(new Event("play"));
+    element.dispatchEvent(new Event("waiting"));
+    element.currentTime = 10;
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    element.currentTime = 9;
+    element.dispatchEvent(new Event("playing"));
+    element.currentTime = 10;
+    element.dispatchEvent(new Event("waiting"));
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(true);
+    expect(sink.hasReachedWaitingBoundary(10.5)).toBe(false);
+    source.updating = true;
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    source.updating = false;
+    element.dispatchEvent(new Event("seeked"));
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    sink.pause();
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    sink.destroy();
+  });
+
   it("coalesces pending Play requests and cancels them on Pause", async () => {
     const element = document.createElement("audio");
     let rejectPlay: (error: Error) => void = () => undefined;

@@ -86,6 +86,8 @@ export interface AudioSink {
   ): void;
   /** Native output reported waiting/stalled; playback intent may still be true. */
   readonly isPlaybackStalled?: boolean;
+  /** Native waiting began at the exact retained end of the requested media. */
+  hasReachedWaitingBoundary?(endSeconds: number): boolean;
 
   /** Safe, user-visible notification for a stopped playback pipeline. */
   onPlaybackFailure?: (error: unknown) => void;
