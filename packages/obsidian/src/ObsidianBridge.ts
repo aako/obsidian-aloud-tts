@@ -286,7 +286,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   exportAudio: (text: string, replaceSelection: boolean) => Promise<void> =
     async (text, replaceSelection) => {
-      if (this.isExcludedContext) return;
+      if (this.isExcludedContext || this.audio.exportProgress) return;
       if (!text.trim()) {
         new Notice("No text to export");
         return;
@@ -302,6 +302,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 
       const editor = view?.editor;
+      const replacedText = replaceSelection
+        ? (editor?.getSelection() ?? "")
+        : "";
       const finalReplacement = `![[${filename}]]\n`;
       const loadingReplacement = `<loading file="${filename}" />\n`;
       if (editor) {
@@ -364,7 +367,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       } catch (ex) {
         console.error("Couldn't export audio!", ex);
         new Notice("Failed to export audio");
-        removeLoadingState("");
+        removeLoadingState(replacedText);
       }
     };
 

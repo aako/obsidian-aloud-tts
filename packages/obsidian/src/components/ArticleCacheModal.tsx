@@ -192,9 +192,9 @@ export const ArticleCacheView = observer(
     const busy = manager.jobs.some((item) =>
       ["running", "waiting"].includes(item.state),
     );
+    const search = query.toLowerCase();
     const visibleJobs = manager.jobs.filter(
-      (item) =>
-        item.id === id || item.path.toLowerCase().includes(query.toLowerCase()),
+      (item) => item.id === id || item.path.toLowerCase().includes(search),
     );
     return (
       <div className="tts-cache-panel">
@@ -219,7 +219,7 @@ export const ArticleCacheView = observer(
                   <button type="button" onClick={() => setId(item.id)}>
                     {item.path}
                   </button>{" "}
-                  · {item.queue!.requests} planned requests
+                  ({item.queue!.requests} requests)
                 </li>
               ))}
             </ol>
@@ -298,10 +298,13 @@ export const ArticleCacheView = observer(
                 )}
                 {estimate.revision && (
                   <p>
-                    Revision: {estimate.revision.compatibleCached} compatible
-                    cached chunks, {estimate.revision.changedCached} changed
-                    chunks already cached, {estimate.revision.changedMissing}{" "}
-                    changed chunks missing. Previous recordings are retained.
+                    Compatible cached: {estimate.revision.compatibleCached}.
+                    <br />
+                    Changed cached: {estimate.revision.changedCached}.
+                    <br />
+                    Changed missing: {estimate.revision.changedMissing}.
+                    <br />
+                    Previous recordings are retained.
                   </p>
                 )}
                 <p>
@@ -317,13 +320,13 @@ export const ArticleCacheView = observer(
             )}
             {metered && (
               <p>
-                Locally tracked this UTC month:{" "}
-                {serviceGate.used.toLocaleString()} {serviceName} characters.
-                Estimated remaining local allowance:{" "}
-                {Math.max(0, budget - serviceGate.used).toLocaleString()}. This is
-                not provider billing; requests on other devices/apps and prior
-                usage are unknown. Attempts and retries are counted
-                conservatively. Generate on one device at a time.
+                Locally tracked: {serviceGate.used.toLocaleString()}{" "}
+                {serviceName} characters this UTC month.
+                <br />
+                Local allowance remaining:{" "}
+                {Math.max(0, budget - serviceGate.used).toLocaleString()}.
+                <br />
+                Not provider billing. Generate on one device at a time.
               </p>
             )}
             {estimate?.exceedsBudget && (

@@ -355,7 +355,8 @@ export class ArticleCache {
   /** A previous recording is evidence of a revision, not of available bytes. */
   revisionBaseline(job: ArticleJob): ArticleJob | undefined {
     const keys = job.chunks.map((chunk) => chunk.key);
-    return [...this.jobs].reverse().find(
+    const candidates = [...this.jobs].reverse();
+    return candidates.find(
       (prior) =>
         prior.id !== job.id &&
         prior.path === job.path &&
@@ -1158,8 +1159,9 @@ export class ArticleCache {
       throw new Error(
         "Wait for the current chunk to finish before deleting audio.",
       );
-    if (!this.jobs.includes(job))
+    if (!this.jobs.includes(job)) {
       throw new Error("Select an existing article before deleting audio.");
+    }
     this.deletingAudio = true;
     this.verificationGeneration++;
     try {

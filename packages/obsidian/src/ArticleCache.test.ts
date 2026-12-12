@@ -143,6 +143,25 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("runs a queued job only on explicit request and clears its completed entry", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Queued.md",
+      sourcePath: "Queued.md",
+      start: 0,
+      end: text.length,
+    });
+    const estimate = await manager.estimate(job);
+    await manager.queueForLater(job, estimate);
+    expect(call).not.toHaveBeenCalled();
+    await manager.runNextQueued();
+    expect(call).toHaveBeenCalledTimes(estimate.requests);
+    expect(job.state).toBe("complete");
+    expect(manager.queuedJobs).toHaveLength(0);
+  });
+
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {
     let excluded = false;
     const { manager, call } = fixture(() => excluded);
