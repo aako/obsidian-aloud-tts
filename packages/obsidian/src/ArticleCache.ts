@@ -1053,7 +1053,11 @@ export class ArticleCache {
         );
       }
     }
-    if (this.busy || this.deletingAudio || (this.queueBatch && this.queueBatch !== batch))
+    if (
+      this.busy ||
+      this.deletingAudio ||
+      (this.queueBatch && this.queueBatch !== batch)
+    )
       throw new Error("Pause the running article job before starting another.");
     mobx.runInAction(() => (this.busy = true));
     const controller = new AbortController();

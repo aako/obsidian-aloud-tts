@@ -240,7 +240,9 @@ describe("article pre-caching", () => {
     readNote.mockImplementation(async (path?: string) =>
       path === second.path ? "Changed note." : text,
     );
-    await expect(manager.runQueuedBatch(jobs.map((job) => job.id))).rejects.toThrow("Article changed");
+    await expect(
+      manager.runQueuedBatch(jobs.map((job) => job.id)),
+    ).rejects.toThrow("Article changed");
     expect(first.state).toBe("complete");
     expect(second.state).toBe("failed");
     expect(third.state).toBe("paused");

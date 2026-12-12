@@ -631,7 +631,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
                   baseline.chunks.length,
                 );
         const revisionPosition =
-          opts.resumeChunkIndex ?? migrateRecordedPosition(baseline, job, previousPosition);
+          opts.resumeChunkIndex ??
+          migrateRecordedPosition(baseline, job, previousPosition);
         this.audio.closePlayer();
         new Notice("Audio changed. Review the estimate before rendering.");
         new ArticleCacheModal(

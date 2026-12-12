@@ -333,7 +333,9 @@ export const ArticleCacheView = observer(
             <button
               type="button"
               disabled={busy || manager.isBusy || exportingMp3 || !queue.length}
-              onClick={() => run(() => manager.runQueuedBatch(queue.map((item) => item.id)))}
+              onClick={() =>
+                run(() => manager.runQueuedBatch(queue.map((item) => item.id)))
+              }
             >
               Run Approved Queue
             </button>
@@ -345,12 +347,10 @@ export const ArticleCacheView = observer(
                   value={manager.queueProgress.done}
                 />
                 <p role="status">
-                  {manager.queueProgress.done}/{manager.queueProgress.total} jobs complete.
+                  {manager.queueProgress.done}/{manager.queueProgress.total}{" "}
+                  jobs complete.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => manager.stopQueuedBatch()}
-                >
+                <button type="button" onClick={() => manager.stopQueuedBatch()}>
                   Stop Queue
                 </button>
               </>
@@ -672,7 +672,13 @@ export const ArticleCacheView = observer(
                   onClick={() => {
                     const generation = refreshGeneration.current;
                     run(async () => {
-                      await manager.start(job, consent, undefined, false, estimate);
+                      await manager.start(
+                        job,
+                        consent,
+                        undefined,
+                        false,
+                        estimate,
+                      );
                       if (
                         !mounted.current ||
                         selectedId.current !== job.id ||
@@ -680,7 +686,9 @@ export const ArticleCacheView = observer(
                       )
                         return;
                       if (job.state !== "complete")
-                        throw new Error("Revision was not completed. " + job.message);
+                        throw new Error(
+                          "Revision was not completed. " + job.message,
+                        );
                       await onListen(job);
                     });
                   }}
