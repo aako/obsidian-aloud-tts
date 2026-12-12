@@ -243,7 +243,9 @@ export class ChunkPlayer {
           };
           this.system.audioSink.pause();
           this.system.audioSink.onPlaybackFailure?.(
-            new Error("Could not rebuild the audio buffer. Try playback again."),
+            new Error(
+              "Could not rebuild the audio buffer. Try playback again.",
+            ),
           );
         }
       }
