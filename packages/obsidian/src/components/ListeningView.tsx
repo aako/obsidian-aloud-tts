@@ -288,7 +288,8 @@ export function ListeningView({
                   onKeyDown={
                     canSeek
                       ? (event) => {
-                          if (event.key !== "Enter" && event.key !== " ") return;
+                          if (event.key !== "Enter" && event.key !== " ")
+                            return;
                           event.preventDefault();
                           event.stopPropagation();
                           seek();
