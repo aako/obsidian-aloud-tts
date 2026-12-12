@@ -22,8 +22,16 @@ export class WebAudioSink implements AudioSink {
   private _sourceBuffer: SourceBuffer;
   private _objectUrl: string | undefined;
   _isPlaying = false;
-  private readonly onAppForeground = (): void => {
-    this.recordPlaybackEvent("foreground");
+  private readonly onAppForeground = (event: Event): void => {
+    this.recordPlaybackEvent(
+      event.type === "visibilitychange"
+        ? document.hidden
+          ? "visibility-hidden"
+          : "visibility-visible"
+        : event.type === "pageshow"
+          ? "page-show"
+          : "window-focus",
+    );
     // Visibility/focus/pageshow can arrive in bursts. Only a real background
     // transition invalidates elapsed foreground time; repeated visible events
     // must not keep extending the deadline of a frozen seek.
