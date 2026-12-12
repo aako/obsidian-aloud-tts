@@ -386,7 +386,9 @@ describe("article pre-caching", () => {
     });
     await manager.verifyRecording(job);
     expect(job.chunks.every((chunk) => chunk.start === undefined)).toBe(true);
-    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(true);
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(
+      true,
+    );
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -412,7 +414,9 @@ describe("article pre-caching", () => {
     await expect(
       manager.verifyRecording(job, () => controller.abort(), controller.signal),
     ).rejects.toThrow();
-    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(true);
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(
+      true,
+    );
     expect(adapter.write).not.toHaveBeenCalled();
     expect(call).not.toHaveBeenCalled();
   });
