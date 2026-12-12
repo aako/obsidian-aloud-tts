@@ -34,7 +34,7 @@ Keep bookmarks independently of audio persistence.
 The initial full-precision option is the Apache-2.0 ONNX Community Kokoro
 v1.0 FP32 export, 325,532,232 bytes. FP16 (163,234,740 bytes) and Q8
 (92,361,116 bytes) are explicit alternatives. Each installation contains exactly one selected weight and the
-522,240-byte Michael audition voice. The published FP32 and voice pointer
+522,240-byte selected audition voice (Michael or Onyx). The published FP32 and voice pointer
 histories both identify commit 4685882, matching the existing pinned
 revision 468588286ebb2dd77c25b9771e5d165896538cce. The exact full-revision
 URLs were not independently retrievable in this check; no download is
@@ -61,6 +61,31 @@ Sources:
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/main/onnx/model_fp16.onnx
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blame/main/voices/am_michael.bin
 - https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/468588286ebb2dd77c25b9771e5d165896538cce/onnx/model_quantized.onnx
+
+## Desktop staging for the isolated test vault
+
+The repository's scripts/install_kokoro_assets.py reads the same pinned
+asset manifest as the plugin. It defaults to a read-only preview; --apply
+streams only the selected model and voice from the pinned revision, verifies
+size and SHA-256, and publishes without overwriting existing files.
+Temporary download files are staged in ~/Work/Temp. Publication uses a
+hard link on a supported local filesystem. If the vault is on another
+filesystem or hard links are unsupported, the verified file is retained
+for manual import and the installer stops. Do not use multiple devices
+to install concurrently. The tool does not install an inference runtime.
+
+From the repository root, for an existing isolated test vault:
+
+    python3 scripts/install_kokoro_assets.py "/path/to/test vault" --precision fp32 --voice am_onyx
+
+Add --apply only after reviewing the paths. Other supported voices and
+precisions are explicit choices. The inspector can verify either voice
+independently of model precision. Source for Onyx:
+https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/blob/main/voices/am_onyx.bin
+
+On iOS, keep the chosen vault folder downloaded, and verify the files
+before attempting inference. The desktop installer has not been run
+against a real iCloud vault; offline fixture tests exercise its safety.
 
 ## Integration gate
 
