@@ -324,6 +324,99 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("recovers missing recorded timing and exact source offsets in one verification", async () => {
+    const { manager, adapter, call, readNote } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const frame = new Uint8Array(288);
+    frame.set([255, 243, 164, 192]);
+    const read = vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: frame.buffer,
+      format: "mp3",
+    });
+    for (const chunk of job.chunks) chunk.state = "cached";
+    vi.mocked(adapter.write).mockClear();
+    const progress = vi.fn();
+    expect(await manager.verifyRecording(job, progress)).toEqual({
+      available: job.chunks.length,
+      total: job.chunks.length,
+    });
+    const expected = buildTrack(opts, "sentence").chunks;
+    expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
+      expected.map(({ start, end }) => ({ start, end })),
+    );
+    expect(job.chunks.map((chunk) => chunk.duration)).toEqual(
+      expected.map(() => 576 / 24000),
+    );
+    expect(read).toHaveBeenCalledTimes(job.chunks.length);
+    expect(readNote).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith(
+      job.chunks.length,
+      job.chunks.length,
+    );
+    expect(adapter.write).toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+    vi.mocked(adapter.write).mockClear();
+    await manager.verifyRecording(job);
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(readNote).toHaveBeenCalledOnce();
+  });
+
+  it("does not guess offsets when the saved audio keys differ", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    job.chunks[0].key = "abcdef";
+    vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: new ArrayBuffer(4),
+      format: "mp3",
+    });
+    await manager.verifyRecording(job);
+    expect(job.chunks.every((chunk) => chunk.start === undefined)).toBe(true);
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not commit partial metadata when verification is cancelled", async () => {
+    const { manager, adapter, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    const frame = new Uint8Array(288);
+    frame.set([255, 243, 164, 192]);
+    for (const chunk of job.chunks) chunk.state = "cached";
+    vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: frame.buffer,
+      format: "mp3",
+    });
+    vi.mocked(adapter.write).mockClear();
+    const controller = new AbortController();
+    await expect(
+      manager.verifyRecording(job, () => controller.abort(), controller.signal),
+    ).rejects.toThrow();
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(true);
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("reads historical playback by ordered keys and rechecks exclusions", async () => {
     let excluded = false;
     const { manager, call, readNote } = fixture(() => excluded);
