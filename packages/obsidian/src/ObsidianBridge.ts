@@ -635,7 +635,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           job,
           async (selected) => {
             if (request !== this.readingRequest || this.isExcludedContext)
-              throw new Error("Reading context changed. Open the review again.");
+              throw new Error(
+                "Reading context changed. Open the review again.",
+              );
             const next = await cache.playbackOptions(selected);
             if (
               request !== this.readingRequest ||
@@ -663,7 +665,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           this.version,
           async (selected) => {
             if (request !== this.readingRequest || this.isExcludedContext)
-              throw new Error("Reading context changed. Open the review again.");
+              throw new Error(
+                "Reading context changed. Open the review again.",
+              );
             await this.playRecordedVersion(
               selected,
               selected.id === baseline.id ? previousPosition : undefined,
