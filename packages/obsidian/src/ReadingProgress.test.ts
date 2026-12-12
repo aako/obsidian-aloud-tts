@@ -130,6 +130,8 @@ describe("durable progress", () => {
     const track = mobx.observable({ audio, position: 0, isPlaying: true });
     mobx.runInAction(() => {
       player.activeText = track as unknown as AudioStore["activeText"];
+    });
+    mobx.runInAction(() => {
       track.position = 2;
     });
     await progress.stop();

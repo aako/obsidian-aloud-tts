@@ -621,7 +621,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         const previousPosition =
           cache.completedJobForActiveReading()?.id === baseline.id
             ? Math.max(0, previous?.position ?? 0)
-            : undefined;
+            : baseline.fingerprint === job.fingerprint &&
+                baseline.chunkType === job.chunkType &&
+                baseline.chunks.length === job.chunks.length
+              ? opts.resumeChunkIndex
+              : undefined;
         this.audio.closePlayer();
         new Notice("Audio changed. Review the estimate before rendering.");
         new ArticleCacheModal(
@@ -630,21 +634,41 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           this.settings,
           job,
           async (selected) => {
+            if (request !== this.readingRequest || this.isExcludedContext)
+              throw new Error("Reading context changed. Open the review again.");
             const next = await cache.playbackOptions(selected);
-            await this.playSavedReading({
-              ...next,
-              resumeChunkIndex:
-                selected.id === job.id
-                  ? opts.resumeChunkIndex
-                  : this.progress?.positionFor(next),
-            });
+            if (
+              request !== this.readingRequest ||
+              this.isExcludedContext ||
+              cache.completedJobForReading(next)?.id !== selected.id ||
+              isVaultFileExcluded(
+                this.app,
+                this.settings.settings.contextExclusions,
+                selected.path,
+              )
+            )
+              throw new Error("Verify the selected revision before listening.");
+            this.cancelPendingReading();
+            await this.audio.startPlayer(
+              {
+                ...next,
+                resumeChunkIndex:
+                  selected.id === job.id
+                    ? opts.resumeChunkIndex
+                    : this.progress?.positionFor(next),
+              },
+              { cacheOnly: true },
+            );
           },
           this.version,
-          (selected) =>
-            this.playRecordedVersion(
+          async (selected) => {
+            if (request !== this.readingRequest || this.isExcludedContext)
+              throw new Error("Reading context changed. Open the review again.");
+            await this.playRecordedVersion(
               selected,
               selected.id === baseline.id ? previousPosition : undefined,
-            ),
+            );
+          },
         ).open();
         return;
       }
