@@ -481,6 +481,59 @@ export class ArticleCache {
     return this.options(job);
   }
 
+  /** Historical recordings use their ordered keys, never current synthesis. */
+  private recordedInput(job: ArticleJob) {
+    if (!this.jobs.includes(job) || !job.chunks.length)
+      throw new Error("Select an existing recording.");
+    const folder = this.vault.folder;
+    const generation = this.verificationGeneration;
+    const keys = job.chunks.map((chunk) => chunk.key);
+    const verify = async (): Promise<void> => {
+      if (
+        this.stopped ||
+        this.deletingAudio ||
+        !this.jobs.includes(job) ||
+        this.vault.folder !== folder ||
+        this.verificationGeneration !== generation ||
+        !sameChunkKeys(job, keys)
+      )
+        throw new Error("Recorded audio context changed. Try again.");
+    };
+    return {
+      count: keys.length,
+      read: async (index: number) => {
+        await verify();
+        const audio = await this.vault.getAudioByKey(keys[index]);
+        await verify();
+        return audio;
+      },
+      decode: (data: ArrayBuffer) => this.system.audioSink.decodeAudioData(data),
+      verify,
+    };
+  }
+
+  async verifyRecording(
+    job: ArticleJob,
+    progress: (done: number, total: number) => void = () => undefined,
+    signal?: AbortSignal,
+  ): Promise<{ available: number; total: number }> {
+    const input = this.recordedInput(job);
+    let available = 0;
+    for (let index = 0; index < input.count; index++) {
+      signal?.throwIfAborted();
+      try {
+        if (await input.read(index)) available++;
+      } catch {
+        // An unreadable chunk is not verified. Context failures remain fatal.
+        await input.verify();
+      }
+      progress(index + 1, input.count);
+    }
+    signal?.throwIfAborted();
+    await input.verify();
+    return { available, total: input.count };
+  }
+
   /** Export verified persistent audio without changing the active player. */
   async exportStandaloneMp3(
     job: ArticleJob,
@@ -493,7 +546,7 @@ export class ArticleCache {
     return exportStandaloneMp3(
       this.vault.adapter,
       job.path,
-      await this.verifiedInput(job),
+      this.recordedInput(job),
       directory,
       reencode,
       progress,
@@ -558,9 +611,7 @@ export class ArticleCache {
   }
 
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
-    if (job.state !== "complete")
-      throw new Error("Finish caching all chunks before exporting.");
-    const input = await this.verifiedInput(job);
+    const input = this.recordedInput(job);
     const parts: ArrayBuffer[] = [];
     for (let index = 0; index < input.count; index++) {
       const cached = await input.read(index);

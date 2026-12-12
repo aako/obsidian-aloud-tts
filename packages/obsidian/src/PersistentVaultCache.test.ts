@@ -88,6 +88,21 @@ describe("existing persistent audio verification", () => {
     return { cache, text, settings, data, read, write, readBinary, file };
   }
 
+  it("verifies historical keys and rejects unsafe paths", async () => {
+    const f = await fixture();
+    const key = hashAudioInputs(f.text, f.settings, "mp3");
+    const audio = await f.cache.getAudioByKey(key);
+    expect(audio?.verifiedCacheKey).toBe(key);
+    expect(audio?.data).toEqual(f.data);
+    expect(await f.cache.getAudioByKey("abc")).toBeNull();
+    await expect(f.cache.getAudioByKey("../unsafe")).rejects.toThrow(
+      "Invalid cache reference",
+    );
+    f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    await expect(f.cache.getAudioByKey(key)).rejects.toThrow("corrupt");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
   it("looks up existing metadata once", async () => {
     const f = await fixture();
     const audio = { data: f.data, format: "mp3" as const };

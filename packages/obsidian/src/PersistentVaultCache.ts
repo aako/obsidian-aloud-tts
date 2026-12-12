@@ -245,6 +245,19 @@ export class PersistentVaultCache implements AudioCache {
     return this.readVerifiedAudio(folder, key, saved.value, format);
   }
 
+  /** Read a recorded identity without consulting current text or voice settings. */
+  async getAudioByKey(key: string): Promise<AudioData | null> {
+    if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
+    const folder = this.folder;
+    const saved = await readSnapshot(
+      this.adapter,
+      `${folder}/${key}`,
+      referenceFor(key),
+    );
+    if (!saved) return null;
+    return this.readVerifiedAudio(folder, key, saved.value, "mp3");
+  }
+
   /** Verify the exact reference already resolved by the caller. */
   private async readVerifiedAudio(
     folder: string,
