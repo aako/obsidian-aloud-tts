@@ -789,7 +789,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   );
   const transport = (
     <div className="tts-v3-player" role="group" aria-label="Aloud player">
-      {recorded && (
+      {recorded && (!listening || recorded.path !== path) && (
         <div className="tts-v3-recording-label" title={recorded.path}>
           {recorded.path === path
             ? "Previous recording"
@@ -799,6 +799,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       <PlaybackTimeline
         key={path}
         state={state}
+        playbackRate={rate}
         sentenceAtTime={
           playlist?.duration
             ? (seconds) => playlistSentenceAtTime(playlist, seconds)
@@ -884,6 +885,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       timeForSentence={
         canFollowReader && state.duration ? timeForSentence : undefined
       }
+      seekSentence={active && canFollowReader ? jump : undefined}
       following={canFollowReader && following}
       recordedVersion={!!recorded && !recordedTrack}
       alignmentMessage={alignmentMessage}
