@@ -760,7 +760,19 @@ export default class TTSPlugin extends Plugin {
     );
     this.progress.start();
     this.articleCache?.startAutomaticCaching();
-    this.mediaSession = new AloudMediaSession(this.player, audio);
+    this.mediaSession = new AloudMediaSession(this.player, audio, {
+      positionState: () => {
+        const timeline = this.bridge.playlistTimeline;
+        const position = this.bridge.playlistTime();
+        if (!timeline?.complete || position === undefined) return undefined;
+        return {
+          duration: timeline.duration,
+          position,
+          playbackRate: this.settings.settings.playbackSpeed,
+        };
+      },
+      seek: (seconds) => this.bridge.seekPlaylistTime(seconds),
+    });
     this.mediaSession.start();
   }
 }
