@@ -71,7 +71,9 @@ describe("Playback scrubber", () => {
         seek={vi.fn()}
       />,
     );
-    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(
+      true,
+    );
     expect(screen.getByText("Timing unavailable")).toBeTruthy();
     rerender(
       <PlaybackTimeline
@@ -85,7 +87,9 @@ describe("Playback scrubber", () => {
         seek={vi.fn()}
       />,
     );
-    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole("slider") as HTMLInputElement).disabled).toBe(
+      false,
+    );
     expect(screen.getByText("1:15")).toBeTruthy();
     expect(screen.getByText("1:40")).toBeTruthy();
   });
