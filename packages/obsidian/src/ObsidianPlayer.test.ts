@@ -176,7 +176,10 @@ describe("ObsidianPlayer", () => {
       expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start"]);
       release?.();
       await cache.destroy();
-      expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start", "ok"]);
+      expect(record.mock.calls.map((entry) => entry[1])).toEqual([
+        "start",
+        "ok",
+      ]);
     });
 
     it("does not block local playback on slow or failing shared-cache writes", async () => {
