@@ -11,7 +11,6 @@ export class TTSSettingTab extends PluginSettingTab {
   settings: TTSPluginSettingsStore;
   mainPlayer: AudioStore;
   miniPlayer: AudioStore;
-  wasPlaying: boolean = false;
   containerRoot: Root | null = null;
   private readonly installedVersion: string;
 
@@ -28,7 +27,6 @@ export class TTSSettingTab extends PluginSettingTab {
   }
 
   display(): void {
-    this.wasPlaying = this.mainPlayer.activeText?.isPlaying || false;
     const containerEl = this.containerEl;
     containerEl.empty();
     this.containerRoot = createRoot(containerEl);
@@ -47,9 +45,6 @@ export class TTSSettingTab extends PluginSettingTab {
     super.hide();
     this.containerRoot?.unmount();
     this.containerRoot = null;
-    if (this.wasPlaying) {
-      this.mainPlayer.activeText?.play();
-    }
   }
 }
 

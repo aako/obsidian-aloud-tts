@@ -720,6 +720,7 @@ export default class TTSPlugin extends Plugin {
           this.settings.settings.contextExclusions,
           path,
         ),
+      (job) => this.progress?.lastRecordingActivity(job),
     );
     try {
       await this.articleCache.load();

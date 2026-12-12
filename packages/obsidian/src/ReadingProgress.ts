@@ -253,6 +253,20 @@ export class ReadingProgress {
     await pending;
   }
 
+  lastRecordingActivity(job: {
+    id: string;
+    path: string;
+    start: number;
+    end: number;
+    fingerprint: string;
+  }): number | undefined {
+    const key = readingKey(job.path, job.start, job.end, job.fingerprint);
+    const live = this.state.readings[key]?.updatedAt;
+    const recorded = this.state.recordings?.[job.id]?.updatedAt;
+    if (live === undefined && recorded === undefined) return undefined;
+    return Math.max(live ?? 0, recorded ?? 0);
+  }
+
   positionForRecording(id: string, count: number): number | undefined {
     const saved = this.state.recordings?.[id];
     return saved && saved.chunk < count ? saved.chunk : undefined;

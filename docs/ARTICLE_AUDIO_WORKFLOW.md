@@ -70,6 +70,10 @@ Delete Selected Audio removes only keys not referenced by another recorded
 article or revision in the loaded cache index. Stop playback before deleting.
 It does not delete legacy audio or bookmarks. Pin Recording persists a
 manual deletion guard; unpin before explicitly deleting that recording.
-Persistent audio does not expire automatically. This is not a distributed
+Retention Preview estimates age using saved listening checkpoints and protects
+unknown activity, pins, queued jobs, the active note/recording and shared keys.
+It is metadata-only and does not remove files. The checkpoint timestamp is
+not an exact measure of audible listening. Persistent audio does not expire
+automatically. This is not a distributed
 lock or a pin-aware quota policy: operate on one device at a time and ensure
 the cache index has synchronized before deleting.

@@ -11,6 +11,7 @@ import {
 } from "open-tts";
 import { ArticleCache, ArticleJob, CacheEstimate } from "../ArticleCache";
 import { cacheFolder } from "../PersistentVaultCache";
+import type { RetentionPreview } from "../ArticleRetention";
 
 export class ArticleCacheModal extends Modal {
   private root?: Root;
@@ -26,7 +27,7 @@ export class ArticleCacheModal extends Modal {
     super(app);
   }
   onOpen(): void {
-    this.titleEl.setText("Article Audio Cache");
+    this.titleEl.setText("Audio Library");
     this.root = createRoot(this.contentEl);
     this.root.render(
       <ArticleCacheView
@@ -78,6 +79,8 @@ export const ArticleCacheView = observer(
     // selected silently, especially when destructive actions are available.
     const [id, setId] = React.useState(initial?.id ?? "");
     const [query, setQuery] = React.useState("");
+    const [retentionDays, setRetentionDays] = React.useState(90);
+    const [retention, setRetention] = React.useState<RetentionPreview>();
     const selectedId = React.useRef(id);
     selectedId.current = id;
     const job = manager.jobs.find((item) => item.id === id);
@@ -757,6 +760,51 @@ export const ArticleCacheView = observer(
             </button>
           </>
         )}
+        <details>
+          <summary>Retention Preview</summary>
+          <p>Preview old recordings using saved listening checkpoints. No files are removed.</p>
+          <label>
+            Days since last recorded activity{" "}
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              value={retentionDays}
+              onChange={(event) => {
+                setRetentionDays(Number(event.target.value));
+                setRetention(undefined);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || manager.isBusy}
+            onClick={() => run(async () => setRetention(manager.retentionPreview(retentionDays)))}
+          >
+            Preview Retention
+          </button>
+          {retention && (
+            <>
+              <p role="status">
+                {retention.candidates.length} candidates · {retention.reclaimableKeys} unshared chunks · approximately {(retention.estimatedBytes / 1048576).toFixed(1)} MB.
+              </p>
+              <p>{retention.unknownActivity} recordings with unknown activity kept; {retention.protectedCount} pinned, queued or active recordings protected.</p>
+              <p>Estimate from this device’s loaded index, not a verified deletion plan. Refresh after syncing.</p>
+              <ul>
+                {retention.candidates.map((item) => (
+                  <li key={item.id}>
+                    <button type="button" onClick={() => selectJob(item.id)}>
+                      {item.path}
+                    </button>{" "}
+                    · {new Date(item.activity).toLocaleDateString()}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </details>
+        <details>
+          <summary>Advanced storage and budget</summary>
         <p>
           Persistent vault folder usage on this device (including prepared
           copies): {(bytes / 1048576).toFixed(1)} MB (not the local playback
@@ -851,6 +899,7 @@ export const ArticleCacheView = observer(
           Save Cache Settings
         </button>
         {error && <p role="alert">{error}</p>}
+        </details>
       </div>
     );
   },

@@ -1,4 +1,5 @@
 import * as mobx from "mobx";
+import { previewRetention, type RetentionPreview } from "./ArticleRetention";
 import { relocatedVaultPath } from "./util/VaultPathRelocation";
 import {
   type ArticleJob,
@@ -416,6 +417,8 @@ export class ArticleCache {
     readonly vault: PersistentVaultCache,
     private readNote: (path: string) => Promise<string>,
     private isSourceExcluded: (path: string) => boolean = () => false,
+    private lastActivity: (job: ArticleJob) => number | undefined = () =>
+      undefined,
   ) {
     this.loader = new ChunkLoader({ system });
     mobx.makeObservable<this, "busy">(this, {
@@ -1327,6 +1330,17 @@ export class ArticleCache {
         "Stops after the current chunk. Completed audio is retained.";
     });
     await this.save(job);
+  }
+
+  retentionPreview(days: number): RetentionPreview {
+    const active = this.system.audioStore.activeText;
+    return previewRetention(
+      this.jobs,
+      days,
+      this.lastActivity,
+      active?.audio.recording?.id,
+      active?.audio.recording?.path ?? active?.audio.sourcePath,
+    );
   }
 
   async setPinned(job: ArticleJob, pinned: boolean): Promise<void> {
