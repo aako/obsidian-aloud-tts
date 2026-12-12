@@ -587,11 +587,24 @@ export class ArticleCache {
     signal?: AbortSignal,
   ): Promise<{ available: number; total: number }> {
     const input = this.recordedInput(job);
+    const path = job.path;
+    const fingerprint = job.fingerprint;
+    const start = job.start;
+    const end = job.end;
+    const chunkType = job.chunkType;
+    const durations = new Map<number, number>();
     let available = 0;
     for (let index = 0; index < input.count; index++) {
       signal?.throwIfAborted();
       try {
-        if (await input.read(index)) available++;
+        const audio = await input.read(index);
+        if (audio) {
+          available++;
+          if (!validDuration(job.chunks[index].duration)) {
+            const duration = codedDuration(audio);
+            if (validDuration(duration)) durations.set(index, duration);
+          }
+        }
       } catch {
         // An unreadable chunk is not verified. Context failures remain fatal.
         await input.verify();
@@ -599,7 +612,78 @@ export class ArticleCache {
       progress(index + 1, input.count);
     }
     signal?.throwIfAborted();
+
+    // Recover missing offsets only if the current source reproduces every
+    // original ordered audio key. A matching chunk count alone is not proof.
+    let spans: ReturnType<typeof buildTrack>["chunks"] | undefined;
+    if (
+      job.chunks.some(
+        (chunk) => chunk.start === undefined || chunk.end === undefined,
+      ) &&
+      !this.isSourceExcluded(path)
+    ) {
+      try {
+        const text = (await this.readNote(path)).slice(start, end);
+        if (readingFingerprint(text) === fingerprint) {
+          const chunks = buildTrack(
+            { filename: path, sourcePath: path, text, start, end },
+            chunkType,
+          ).chunks;
+          const options = this.system.ttsModel.convertToOptions(
+            this.system.settings,
+          );
+          const keys = chunks.map((chunk) =>
+            hashAudioInputs(chunk.text, options, "mp3"),
+          );
+          if (sameChunkKeys(job, keys)) spans = chunks;
+        }
+      } catch {
+        // Missing or edited text must not prevent historical audio verification.
+      }
+    }
+
     await input.verify();
+    signal?.throwIfAborted();
+    if (
+      job.path !== path ||
+      job.fingerprint !== fingerprint ||
+      job.start !== start ||
+      job.end !== end ||
+      job.chunkType !== chunkType
+    )
+      throw new Error("Recorded audio context changed. Try again.");
+
+    let changed = false;
+    mobx.runInAction(() => {
+      for (const [index, duration] of durations) {
+        const chunk = job.chunks[index];
+        if (chunk.state === "cached" && !validDuration(chunk.duration)) {
+          chunk.duration = duration;
+          changed = true;
+        }
+      }
+      if (
+        spans &&
+        !this.isSourceExcluded(path) &&
+        spans.every(
+          (span, index) =>
+            (job.chunks[index].start === undefined ||
+              job.chunks[index].start === span.start) &&
+            (job.chunks[index].end === undefined ||
+              job.chunks[index].end === span.end),
+        )
+      ) {
+        for (const [index, span] of spans.entries()) {
+          const chunk = job.chunks[index];
+          if (chunk.start === undefined || chunk.end === undefined) {
+            chunk.start = span.start;
+            chunk.end = span.end;
+            changed = true;
+          }
+        }
+      }
+    });
+    if (changed) await this.save(job);
     return { available, total: input.count };
   }
 
