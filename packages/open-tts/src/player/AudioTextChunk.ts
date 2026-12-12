@@ -25,6 +25,16 @@ export interface RecordedAudioSource {
   id: string;
   path: string;
   count: number;
+  /** Optional saved text mapping; never used to generate or load audio. */
+  alignment?: {
+    readonly start: number;
+    readonly end: number;
+    readonly fingerprint: string;
+    readonly chunks: readonly {
+      readonly start?: number;
+      readonly end?: number;
+    }[];
+  };
   read(index: number): Promise<AudioData | null>;
 }
 
