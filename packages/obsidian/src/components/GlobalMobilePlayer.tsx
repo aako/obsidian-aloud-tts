@@ -62,7 +62,10 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
       if (this.mobile) {
-        window.visualViewport?.addEventListener("resize", this.onWorkspaceChange);
+        window.visualViewport?.addEventListener(
+          "resize",
+          this.onWorkspaceChange,
+        );
         document.addEventListener("transitionend", this.onNavigationTransition);
       }
       this.disposeMountSettings = reaction(
@@ -195,7 +198,10 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
-    window.visualViewport?.removeEventListener("resize", this.onWorkspaceChange);
+    window.visualViewport?.removeEventListener(
+      "resize",
+      this.onWorkspaceChange,
+    );
     document.removeEventListener("transitionend", this.onNavigationTransition);
     this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);

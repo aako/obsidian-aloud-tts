@@ -698,7 +698,6 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           opts.resumeChunkIndex ??
           migrateRecordedPosition(baseline, job, previousPosition);
         this.audio.closePlayer();
-        new Notice("Audio changed. Review the estimate before rendering.");
         new ArticleCacheModal(
           this.app,
           cache,
@@ -744,6 +743,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
               selected.id === baseline.id ? previousPosition : undefined,
             );
           },
+          true,
         ).open();
         return;
       }

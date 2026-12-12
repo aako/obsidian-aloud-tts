@@ -23,17 +23,20 @@ export class ArticleCacheModal extends Modal {
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
     private onRecordedListen?: (job: ArticleJob) => Promise<void>,
+    private revisionReview = false,
   ) {
     super(app);
   }
   onOpen(): void {
-    this.titleEl.setText("Audio Library");
+    this.titleEl.setText(this.revisionReview ? "Recording Changed" : "Audio Library");
     this.root = createRoot(this.contentEl);
     this.root.render(
       <ArticleCacheView
         manager={this.manager}
         settings={this.settings}
         initial={this.selected}
+        revisionReview={this.revisionReview}
+        onDismiss={() => this.close()}
         onListen={
           this.onListen
             ? async (job) => {
@@ -67,6 +70,8 @@ export const ArticleCacheView = observer(
     onListen,
     onRecordedListen,
     version,
+    revisionReview = false,
+    onDismiss,
   }: {
     manager: ArticleCache;
     settings: TTSPluginSettingsStore;
@@ -74,6 +79,8 @@ export const ArticleCacheView = observer(
     onListen?: (job: ArticleJob) => Promise<void>;
     onRecordedListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
+    revisionReview?: boolean;
+    onDismiss?: () => void;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
@@ -193,6 +200,8 @@ export const ArticleCacheView = observer(
     const metered =
       google || speechify || settings.settings.modelProvider === "azure";
     const [checking, setChecking] = React.useState(false);
+    const [reviewWorking, setReviewWorking] = React.useState(false);
+    const reviewLock = React.useRef(false);
     const refreshGeneration = React.useRef(0);
     const mounted = React.useRef(true);
     React.useEffect(() => {
@@ -262,7 +271,7 @@ export const ArticleCacheView = observer(
         // An earlier article's async verification must not populate a newer
         // selection after a slow iCloud read finishes.
         const nextEstimate = job ? await manager.estimate(job) : undefined;
-        const nextBytes = await manager.vault.getStorageSize();
+        const nextBytes = revisionReview ? 0 : await manager.vault.getStorageSize();
         if (generation !== refreshGeneration.current) return;
         setEstimate(nextEstimate);
         setEstimatedId(id);
@@ -289,6 +298,85 @@ export const ArticleCacheView = observer(
     const visibleJobs = manager.jobs.filter(
       (item) => item.id === id || item.path.toLowerCase().includes(search),
     );
+    if (revisionReview && job && baseline) {
+      const reasons = [
+        job.fingerprint !== baseline.fingerprint || job.end !== baseline.end
+          ? "Note text or selection changed."
+          : "",
+        job.chunkType !== baseline.chunkType ? "Chunking changed." : "",
+        job.voice !== baseline.voice ? "Voice or pronunciation settings changed." : "",
+      ].filter(Boolean);
+      const currentEstimate = estimateCurrent ? estimate : undefined;
+      const locked = reviewWorking || busy || manager.isBusy;
+      const act = (operation: () => Promise<unknown>): void => {
+        if (reviewLock.current) return;
+        reviewLock.current = true;
+        setReviewWorking(true);
+        run(async () => {
+          try {
+            await operation();
+          } finally {
+            reviewLock.current = false;
+            if (mounted.current) setReviewWorking(false);
+          }
+        });
+      };
+      return (
+        <div className="tts-cache-panel">
+          <p>{job.path.split("/").pop()}</p>
+          <p>{reasons.join(" ") || "The saved audio chunk identities differ."}</p>
+          <p>Your previous recording is kept. Nothing is rendered until you approve it.</p>
+          {onRecordedListen && (
+            <button type="button" disabled={locked} onClick={() => act(() => onRecordedListen(baseline))}>
+              Continue with Existing Recording
+            </button>
+          )}
+          <p>Use the previous audio without synthesis. Missing saved chunks may prevent playback.</p>
+          {checking && (
+            <><progress aria-label="Checking existing audio" /><p role="status">Checking cached audio…</p></>
+          )}
+          {currentEstimate && (
+            <>
+              <p role="status">
+                {currentEstimate.cached}/{job.chunks.length} chunks available on this device.
+                {" "}{currentEstimate.requests} new requests · {currentEstimate.additionalCharacters.toLocaleString()} additional characters.
+              </p>
+              {currentEstimate.revision && (
+                <p>{currentEstimate.revision.compatibleCached} unchanged cached · {currentEstimate.revision.changedCached} changed cached · {currentEstimate.revision.changedMissing} changed missing.</p>
+              )}
+              {currentEstimate.exceedsBudget && <p>Exceeds your local budget. Review in Audio Library before rendering.</p>}
+              {onListen && (
+                <button type="button" disabled={locked || currentEstimate.exceedsBudget}
+                  onClick={() => act(async () => {
+                    if (!fullyVerified || job.state !== "complete")
+                      await manager.start(job, false, undefined, false, currentEstimate);
+                    if (!mounted.current) return;
+                    if (job.state !== "complete")
+                      throw new Error("Revision was not completed. " + job.message);
+                    await onListen(job);
+                  })}>
+                  {currentEstimate.requests ? "Render and Listen" : "Listen to Current Version (no synthesis)"}
+                </button>
+              )}
+              <button type="button" disabled={locked || !!job.queue || fullyVerified} onClick={() => act(async () => {
+                await manager.queueForLater(job, currentEstimate);
+                if (mounted.current) onDismiss?.();
+              })}> {job.queue ? "Already Queued" : "Queue for Later"}</button>
+            </>
+          )}
+          {isRendering && (
+            <>
+              <progress aria-label="Render progress" max={Math.max(1, job.chunks.length)} value={job.chunks.filter((chunk) => chunk.state === "cached").length} />
+              <p role="status">{job.message}</p>
+              <button type="button" onClick={() => run(() => manager.pause(job))}>Pause Render</button>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {!checking && !currentEstimate && !locked && <button type="button" onClick={() => run(refresh)}>Check Audio Again</button>}
+          <button type="button" disabled={reviewWorking} onClick={onDismiss}>Cancel</button>
+        </div>
+      );
+    }
     return (
       <div className="tts-cache-panel">
         {version && (

@@ -168,7 +168,9 @@ describe("global phone dock", () => {
       app,
     );
     try {
-      const dock = content.querySelector<HTMLElement>(".tts-global-mobile-host");
+      const dock = content.querySelector<HTMLElement>(
+        ".tts-global-mobile-host",
+      );
       expect(dock?.style.marginBottom).toBe("80px");
       nav.style.display = "none";
       handlers.get("layout-change")?.();

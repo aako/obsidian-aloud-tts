@@ -58,6 +58,32 @@ function fixture() {
 }
 
 describe("Article Audio Cache UI", () => {
+  it("offers a focused revision review before a slow estimate finishes", async () => {
+    const { manager, settings } = fixture();
+    const previous = { ...article, id: "old", fingerprint: "old" };
+    manager.jobs = [article, previous];
+    manager.revisionBaseline = vi.fn().mockReturnValue(previous);
+    vi.mocked(manager.estimate).mockImplementation(() => new Promise(() => {}));
+    const listen = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        initial={article}
+        revisionReview
+        onRecordedListen={listen}
+      />,
+    );
+    expect(screen.getByText("Note text or selection changed.")).toBeTruthy();
+    expect(screen.getByLabelText("Checking existing audio")).toBeTruthy();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByText("Delete Selected Audio")).toBeNull();
+    fireEvent.click(screen.getByText("Continue with Existing Recording"));
+    await waitFor(() => expect(listen).toHaveBeenCalledWith(previous));
+    expect(manager.start).not.toHaveBeenCalled();
+    expect(manager.vault.getStorageSize).not.toHaveBeenCalled();
+  });
+
   it("previews retention without generating or deleting audio", async () => {
     const { manager, settings } = fixture();
     const preview = vi.fn().mockReturnValue({
