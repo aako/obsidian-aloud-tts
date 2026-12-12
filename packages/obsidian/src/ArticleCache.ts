@@ -11,6 +11,8 @@ import {
   codedDuration,
   validJob,
   nextPreparationIndex,
+  recordingAlignmentStatus,
+  type RecordingAlignmentStatus,
 } from "./ArticleManifest";
 
 export type { ArticleJob, ArticlePlaylistTimeline } from "./ArticleManifest";
@@ -585,7 +587,11 @@ export class ArticleCache {
     job: ArticleJob,
     progress: (done: number, total: number) => void = () => undefined,
     signal?: AbortSignal,
-  ): Promise<{ available: number; total: number }> {
+  ): Promise<{
+    available: number;
+    total: number;
+    alignment: RecordingAlignmentStatus;
+  }> {
     const input = this.recordedInput(job);
     const path = job.path;
     const fingerprint = job.fingerprint;
@@ -616,15 +622,19 @@ export class ArticleCache {
     // Recover missing offsets only if the current source reproduces every
     // original ordered audio key. A matching chunk count alone is not proof.
     let spans: ReturnType<typeof buildTrack>["chunks"] | undefined;
-    if (
-      job.chunks.some(
-        (chunk) => chunk.start === undefined || chunk.end === undefined,
-      ) &&
-      !this.isSourceExcluded(path)
-    ) {
+    let source: string | undefined;
+    let identityMismatch = false;
+    if (!this.isSourceExcluded(path)) {
       try {
-        const text = (await this.readNote(path)).slice(start, end);
-        if (readingFingerprint(text) === fingerprint) {
+        source = await this.readNote(path);
+        const text = source.slice(start, end);
+        if (
+          recordingAlignmentStatus(
+            source,
+            { start, end, fingerprint, chunks: job.chunks },
+            input.count,
+          ) === "missing-offsets"
+        ) {
           const chunks = buildTrack(
             { filename: path, sourcePath: path, text, start, end },
             chunkType,
@@ -636,6 +646,7 @@ export class ArticleCache {
             hashAudioInputs(chunk.text, options, "mp3"),
           );
           if (sameChunkKeys(job, keys)) spans = chunks;
+          else identityMismatch = true;
         }
       } catch {
         // Missing or edited text must not prevent historical audio verification.
@@ -684,7 +695,22 @@ export class ArticleCache {
       }
     });
     if (changed) await this.save(job);
-    return { available, total: input.count };
+    const alignment =
+      source === undefined || this.isSourceExcluded(path)
+        ? "source-unavailable"
+        : recordingAlignmentStatus(
+            source,
+            { start, end, fingerprint, chunks: job.chunks },
+            input.count,
+          );
+    return {
+      available,
+      total: input.count,
+      alignment:
+        alignment === "missing-offsets" && identityMismatch
+          ? "identity-mismatch"
+          : alignment,
+    };
   }
 
   /** Export verified persistent audio without changing the active player. */
