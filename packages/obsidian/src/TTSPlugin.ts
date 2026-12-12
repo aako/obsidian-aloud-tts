@@ -660,6 +660,8 @@ export default class TTSPlugin extends Plugin {
     );
     const audio = await WebAudioSink.create(Platform.isMobile ? 20 : 60);
     audio.onPlaybackFailure = (error: unknown): void => {
+      const active = this.player?.activeText;
+      audio.captureInterruption(active?.position, active?.audio.chunks.length);
       const name = error instanceof Error ? error.name : "UnknownError";
       console.warn("Aloud audio: playback could not resume", {
         name,
