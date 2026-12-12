@@ -617,7 +617,8 @@ export const ArticleCacheView = observer(
             {recordedResult !== undefined && recordedCheck && (
               <p role="status">
                 Recorded version: {recordedResult}/{recordedCheck.total} chunks
-                verified. Independent of current text and voice.
+                verified. Independent of current text and voice. Timing and
+                text alignment metadata recovered where verifiable.
               </p>
             )}
             <button disabled={checking} onClick={() => run(refresh)}>
