@@ -1,6 +1,7 @@
 import { App, Plugin, PluginSettingTab } from "obsidian";
 import { parseExclusions } from "../ContextExclusions";
 import * as React from "react";
+import { observer } from "mobx-react-lite";
 import { Root, createRoot } from "react-dom/client";
 import { AudioStore } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
@@ -66,6 +67,7 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
   return (
     <details>
       <summary>Advanced</summary>
+      <ArticleRenderSetting store={store} />
       <h3>Exclusions</h3>
       <p>Any matching rule excludes the note or view.</p>
       <p>Use one rule per line. End folder paths with a slash.</p>
@@ -107,3 +109,43 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
     </details>
   );
 }
+
+const ArticleRenderSetting = observer(function ArticleRenderSetting({
+  store,
+}: {
+  store: TTSPluginSettingsStore;
+}) {
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState("");
+  return (
+    <section>
+      <h3>Background article rendering</h3>
+      <label>
+        <input
+          type="checkbox"
+          checked={store.settings.autoRenderArticle === true}
+          disabled={saving}
+          onChange={async (event) => {
+            const enabled = event.currentTarget.checked;
+            setSaving(true);
+            setError("");
+            try {
+              await store.updateSettings({ autoRenderArticle: enabled });
+            } catch {
+              setError("Could not save setting. Check settings before restarting.");
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
+        Prepare entire articles while listening
+      </label>
+      <p>
+        Off by default. May use provider credits beyond the part you listen to.
+        Uses configured provider limits; stopping or switching readings stops
+        background work. Ordinary playback and manual rendering are unaffected.
+      </p>
+      <p role="status">{error}</p>
+    </section>
+  );
+});

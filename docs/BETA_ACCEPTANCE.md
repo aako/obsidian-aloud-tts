@@ -43,11 +43,15 @@ must fail without generating replacement audio when using recorded playback.
 | Historical recording | Reads saved chunk keys; current voice/text changes do not synthesize |
 | Pin and retention preview | Protected/shared references retained; preview deletes nothing |
 | Restart plugin | Bookmarks, pins and queue survive; queue stays idle |
-| Inspect system voices (optional feasibility check) | Report lists host-exposed voices without synthesis; see SYSTEM_VOICES.md |
+| Background rendering disabled | Ordinary playback works; no automatic full-article render job |
 
 ## Explicitly approved generation only
 
-With a disposable note and a separately agreed provider allowance, verify
+With a disposable note and a separately agreed provider allowance, enable
+Advanced > Prepare entire articles while listening only for the opt-in test.
+Verify turning it off stops further automatic work while preserving already
+completed audio. Ordinary foreground playback still requires provider access
+for missing chunks. Then verify
 that a changed pronunciation estimates only necessary new chunks, that
 Continue with Existing Recording requests no synthesis, and that Render and
 Listen activates only a complete verified revision. Test queue order, stop,

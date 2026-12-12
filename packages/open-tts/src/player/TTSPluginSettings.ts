@@ -14,6 +14,7 @@ export type TTSPluginSettings = {
   cacheDurationMillis: number;
   persistentCacheFolder: string;
   persistentCacheMaxMB: number;
+  autoRenderArticle: boolean;
   azureMonthlyBudget: number;
   googleChirpMonthlyBudget: number;
   speechifyMonthlyBudget: number;
@@ -264,6 +265,7 @@ export const DEFAULT_SETTINGS: TTSPluginSettings = {
   cacheType: "local",
   persistentCacheFolder: "_Aloud Audio Cache",
   persistentCacheMaxMB: 1024,
+  autoRenderArticle: false,
   azureMonthlyBudget: 450000,
   googleChirpMonthlyBudget: 900000,
   speechifyPronunciations: "",
@@ -456,6 +458,7 @@ const parsePluginSettings = (toParse: unknown): TTSPluginSettings => {
   if (data.version < 2) {
     data = migrateToVersion2(data);
   }
+  data.autoRenderArticle = data.autoRenderArticle === true;
   return data;
 };
 

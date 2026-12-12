@@ -47,6 +47,11 @@ Fish Audio, Inworld and Polly. Availability depends on your provider,
 credentials and model. Provider-specific behavior has not all been tested
 on physical iOS devices.
 
+The cloud beta does not expose experimental local synthesis commands. Local
+inference experiments remain separate and are not part of this release.
+Full-article background rendering is opt-in under Advanced; regular playback
+still generates the chunks it needs.
+
 You supply your own API credentials. Cloud synthesis sends the text to the
 selected service, and may cost money. Aloud's local budget and request
 estimates are not the provider's invoice. Do not enable paid generation in

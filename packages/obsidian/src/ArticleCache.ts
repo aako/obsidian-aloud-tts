@@ -152,6 +152,7 @@ export class ArticleCache {
       this.isBusy ||
       this.deletingAudio ||
       this.automaticChecking ||
+      this.system.settings.autoRenderArticle !== true ||
       document.hidden ||
       this.usesTemporaryAudio()
     )
@@ -185,6 +186,7 @@ export class ArticleCache {
     const path = active.audio.sourcePath;
     const current = (): boolean =>
       !this.stopped &&
+      this.system.settings.autoRenderArticle === true &&
       this.system.audioStore.activeText === active &&
       active.position >= 0 &&
       active.audio.sourcePath === path &&

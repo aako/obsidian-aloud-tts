@@ -1,14 +1,4 @@
 import { TTSCodeMirror } from "./TTSCodemirror";
-import { systemVoiceReport } from "./SystemVoiceCapabilities";
-import {
-  DEFAULT_KOKORO_PRECISION,
-  DEFAULT_KOKORO_VOICE,
-  kokoroInstallation,
-  type KokoroPrecision,
-  type KokoroVoice,
-  verifyModelAsset,
-} from "./KokoroAssets";
-import { probeKokoroRuntime, type ProbeGPU } from "./KokoroRuntimeProbe";
 import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
@@ -82,7 +72,6 @@ export default class TTSPlugin extends Plugin {
   private mediaSession?: AloudMediaSession;
   private readingHighlight?: ReadingViewHighlight;
   private articleCache?: ArticleCache;
-  private checkingKokoroAssets = false;
 
   get player(): AudioStore {
     return this.system.audioStore;
@@ -90,180 +79,6 @@ export default class TTSPlugin extends Plugin {
 
   get audio(): AudioSink {
     return this.system.audioSink;
-  }
-
-  private openKokoroAssetReport(): void {
-    const modal = new Modal(this.app);
-    modal.titleEl.setText("Kokoro Asset Check");
-    modal.contentEl.createEl("p", {
-      text: "Read-only verification of the proposed weight and one audition voice. No model download or inference is installed. Reading iCloud files may cause the OS to download them.",
-    });
-    let precision: KokoroPrecision = DEFAULT_KOKORO_PRECISION;
-    let voice: KokoroVoice = DEFAULT_KOKORO_VOICE;
-    const folder = modal.contentEl.createEl("p");
-    const output = modal.contentEl.createEl("pre");
-    const progress = modal.contentEl.createEl("progress");
-    const showSelection = (): void => {
-      const installation = kokoroInstallation(precision, voice);
-      folder.setText(installation.folder);
-      progress.max = installation.assets.length;
-      progress.value = 0;
-      output.setText(
-        `Selected assets: ${(installation.assets.reduce((sum, asset) => sum + asset.size, 0) / 1_000_000).toFixed(1)} MB. Runtime not included.`,
-      );
-    };
-    const modelSetting = new Setting(modal.contentEl)
-      .setName("Model precision")
-      .setDesc("Verify only the selected model. No automatic fallback.");
-    let disableSelection = (_disabled: boolean): void => {};
-    modelSetting.addDropdown((dropdown) => {
-      disableSelection = (disabled) => {
-        dropdown.setDisabled(disabled);
-      };
-      dropdown
-        .addOption("fp32", "FP32 (full precision)")
-        .addOption("fp16", "FP16 (half precision)")
-        .addOption("q8", "Q8 (8-bit)")
-        .setValue(precision)
-        .onChange((value) => {
-          if (value !== "fp32" && value !== "fp16" && value !== "q8") return;
-          precision = value;
-          showSelection();
-        });
-    });
-    let disableVoice = (_disabled: boolean): void => {};
-    new Setting(modal.contentEl)
-      .setName("Audition voice")
-      .addDropdown((dropdown) => {
-        disableVoice = (disabled) => {
-          dropdown.setDisabled(disabled);
-        };
-        dropdown
-          .addOption("am_michael", "Michael")
-          .addOption("am_onyx", "Onyx")
-          .setValue(voice)
-          .onChange((value) => {
-            if (value !== "am_michael" && value !== "am_onyx") return;
-            voice = value;
-            showSelection();
-          });
-      });
-    showSelection();
-    const gpu = "gpu" in navigator;
-    modal.contentEl.createEl("p", {
-      text: `Host API exposure: WebGPU ${gpu ? "present" : "absent"}; WebAssembly ${typeof WebAssembly !== "undefined" ? "present" : "absent"}. Neither proves inference works.`,
-    });
-    new Setting(modal.contentEl).addButton((button) =>
-      button.setButtonText("Verify Local Files").onClick(async () => {
-        if (
-          this.checkingKokoroAssets ||
-          this.player.activeText ||
-          this.player.exportProgress ||
-          this.articleCache?.isBusy
-        ) {
-          new Notice(
-            "Stop playback and rendering before verifying model files.",
-          );
-          return;
-        }
-        this.checkingKokoroAssets = true;
-        const installation = kokoroInstallation(precision, voice);
-        button.setDisabled(true);
-        disableSelection(true);
-        disableVoice(true);
-        progress.value = 0;
-        const lines: string[] = [];
-        try {
-          for (const asset of installation.assets) {
-            output.setText([...lines, `Checking ${asset.path}…`].join("\n"));
-            const status = await verifyModelAsset(
-              this.app.vault.adapter,
-              installation.folder,
-              asset,
-            );
-            lines.push(`${asset.path}: ${status}`);
-            progress.value += 1;
-          }
-          output.setText(
-            [...lines, "Runtime and tokenizer not verified."].join("\n"),
-          );
-        } catch {
-          output.setText("Asset check failed. No files changed.");
-        } finally {
-          this.checkingKokoroAssets = false;
-          disableSelection(false);
-          disableVoice(false);
-          button.setDisabled(false);
-        }
-      }),
-    );
-    const runtimeProgress = modal.contentEl.createEl("progress");
-    runtimeProgress.max = 2;
-    runtimeProgress.value = 0;
-    const runtimeOutput = modal.contentEl.createEl("pre");
-    new Setting(modal.contentEl).addButton((button) =>
-      button.setButtonText("Probe Runtime").onClick(async () => {
-        if (
-          this.checkingKokoroAssets ||
-          this.player.activeText ||
-          this.player.exportProgress ||
-          this.articleCache?.isBusy
-        ) {
-          new Notice("Stop playback and rendering before probing the runtime.");
-          return;
-        }
-        this.checkingKokoroAssets = true;
-        button.setDisabled(true);
-        runtimeProgress.value = 0;
-        runtimeOutput.setText("Checking WASM and WebGPU…");
-        try {
-          const report = await probeKokoroRuntime(
-            (navigator as Navigator & { gpu?: ProbeGPU }).gpu,
-            typeof WebAssembly === "undefined" ? undefined : WebAssembly,
-            (done) => (runtimeProgress.value = done),
-          );
-          runtimeOutput.setText(
-            JSON.stringify(report, null, 2) +
-              "\nNo model loaded. Adapter limits are not total available memory.",
-          );
-        } catch {
-          runtimeOutput.setText("Runtime probe failed.");
-        } finally {
-          this.checkingKokoroAssets = false;
-          button.setDisabled(false);
-        }
-      }),
-    );
-    modal.open();
-  }
-
-  private openSystemVoiceReport(): void {
-    const modal = new Modal(this.app);
-    modal.titleEl.setText("System Voice Availability");
-    modal.contentEl.createEl("p", {
-      text: "Experimental capability check only. This does not play audio, change settings or request synthesis.",
-    });
-    const actions = new Setting(modal.contentEl);
-    const output = modal.contentEl.createEl("pre");
-    const refresh = (): void => {
-      const report = systemVoiceReport(window.speechSynthesis);
-      output.setText(JSON.stringify(report, null, 2));
-    };
-    actions.addButton((button) =>
-      button.setButtonText("Refresh").onClick(refresh),
-    );
-    actions.addButton((button) =>
-      button.setButtonText("Copy Report").onClick(async () => {
-        try {
-          await navigator.clipboard.writeText(output.textContent ?? "");
-          new Notice("System voice report copied.");
-        } catch {
-          new Notice("Could not copy report. Select the report text instead.");
-        }
-      }),
-    );
-    modal.open();
-    refresh();
   }
 
   private openPronunciationDictionary(): void {
@@ -481,18 +296,6 @@ export default class TTSPlugin extends Plugin {
         if (!checking) this.openPronunciationDictionary();
         return true;
       },
-    });
-
-    this.addCommand({
-      id: "inspect-system-voices",
-      name: "Advanced: Inspect system voices",
-      callback: () => this.openSystemVoiceReport(),
-    });
-
-    this.addCommand({
-      id: "inspect-kokoro-assets",
-      name: "Advanced: Inspect Kokoro assets",
-      callback: () => this.openKokoroAssetReport(),
     });
 
     // Editor action button - always present, behavior differs by platform

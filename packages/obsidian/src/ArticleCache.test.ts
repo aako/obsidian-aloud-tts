@@ -686,7 +686,10 @@ describe("article pre-caching", () => {
         bufferedAheadSeconds: 10,
         isPlaybackStalled: false,
       };
-      Object.assign(manager.system.settings, { playbackSpeed: 1 });
+      Object.assign(manager.system.settings, {
+        playbackSpeed: 1,
+        autoRenderArticle: true,
+      });
       Object.assign(manager.system, { audioSink: sink });
       Object.assign(manager.system.audioStore, {
         activeText: { audio: selected, isPlaying: true, position: 0 },
@@ -700,10 +703,19 @@ describe("article pre-caching", () => {
       await manager.maybeCacheActiveArticle();
       expect(start).not.toHaveBeenCalled();
       sink.bufferedAheadSeconds = 65;
+      Object.assign(manager.system.settings, { autoRenderArticle: false });
+      await manager.maybeCacheActiveArticle();
+      expect(start).not.toHaveBeenCalled();
+      expect(manager.jobs).toHaveLength(0);
+      Object.assign(manager.system.settings, { autoRenderArticle: true });
       await manager.maybeCacheActiveArticle();
       await manager.maybeCacheActiveArticle();
       expect(start).toHaveBeenCalledOnce();
       expect(manager.jobs).toHaveLength(1);
+      const keepGoing = start.mock.calls[0][2];
+      expect(keepGoing?.()).toBe(true);
+      Object.assign(manager.system.settings, { autoRenderArticle: false });
+      expect(keepGoing?.()).toBe(false);
     } finally {
       hidden.mockRestore();
     }

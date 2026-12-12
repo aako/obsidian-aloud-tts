@@ -28,6 +28,21 @@ describe("pluginSettingsStore", () => {
     expect(before).toHaveBeenCalledTimes(2);
   });
 
+  it("requires explicit opt-in for full article background rendering", async () => {
+    for (const [value, expected] of [
+      [undefined, false],
+      ["true", false],
+      [false, false],
+      [true, true],
+    ] as const) {
+      const store = await pluginSettingsStore(
+        async () => ({ version: 2, autoRenderArticle: value }),
+        async () => {},
+      );
+      expect(store.settings.autoRenderArticle).toBe(expected);
+    }
+  });
+
   it("should load default settings when data is undefined", async () => {
     const loadData = async () => undefined;
     const saveData = async (data: unknown) => {};
