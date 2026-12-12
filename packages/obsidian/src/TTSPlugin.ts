@@ -84,18 +84,30 @@ export default class TTSPlugin extends Plugin {
     const original = this.settings.settings.speechifyPronunciations ?? "";
     const modal = new Modal(this.app);
     modal.titleEl.setText("Speechify Pronunciation Dictionary");
-    modal.contentEl.createEl("p", {
-      text: "One rule per line: word = spoken text, word = ipa: /phonetic transcription/, or word = alias: spoken text. Add word = lang: fr-FR to use a language for the entire matching chunk. Keep Simba 3.2 selected: only chunks with matching IPA or language rules use Simba 3.5. Aliases use spelling substitutions on 3.2. Matches ignore case. Your note is unchanged.",
-    });
+    // Keep actions above the editor, where the phone keyboard is less likely
+    // to obscure them. Obsidian owns the scrollable modal and keyboard inset.
+    const actions = new Setting(modal.contentEl);
     const input = modal.contentEl.createEl("textarea");
     input.value = original;
-    input.rows = 8;
+    input.rows = this.bridge.isMobile() ? 4 : 8;
     input.style.width = "100%";
     input.setAttribute("aria-label", "Pronunciation rules");
     modal.contentEl.createEl("p", {
-      text: "Saving stops playback. Resume your reading to hear the correction. Only changed spoken text needs new audio, which may use your Speechify allowance.",
+      text: "One rule per line. Matches ignore case. Your note is unchanged.",
     });
-    new Setting(modal.contentEl).addButton((button) =>
+    modal.contentEl.createEl("pre", {
+      text: "word = spoken text\nword = ipa: /phonetic transcription/\nword = alias: spoken text\nword = lang: fr-FR",
+    });
+    modal.contentEl.createEl("p", {
+      text: "Language rules apply to the entire matching chunk. On Simba 3.2, matching IPA or language rules use 3.5; aliases use spelling substitutions.",
+    });
+    modal.contentEl.createEl("p", {
+      text: "Saving stops playback. Resume your reading to hear the correction. Changed audio may use your Speechify allowance.",
+    });
+    actions.addButton((button) =>
+      button.setButtonText("Cancel").onClick(() => modal.close()),
+    );
+    actions.addButton((button) =>
       button
         .setButtonText("Save")
         .setCta()
