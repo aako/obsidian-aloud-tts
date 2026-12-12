@@ -691,15 +691,18 @@ export const ArticleCacheView = observer(
               </>
             )}
             {metered && (
-              <p>
-                Locally tracked: {serviceGate.used.toLocaleString()}{" "}
-                {serviceName} characters this UTC month.
-                <br />
-                Local allowance remaining:{" "}
-                {Math.max(0, budget - serviceGate.used).toLocaleString()}.
-                <br />
-                Not provider billing. Generate on one device at a time.
-              </p>
+              <details>
+                <summary>Provider usage and allowance</summary>
+                <p>
+                  Locally tracked: {serviceGate.used.toLocaleString()}{" "}
+                  {serviceName} characters this UTC month.
+                  <br />
+                  Local allowance remaining:{" "}
+                  {Math.max(0, budget - serviceGate.used).toLocaleString()}.
+                  <br />
+                  Not provider billing. Generate on one device at a time.
+                </p>
+              </details>
             )}
             {estimate?.exceedsBudget && (
               <label>
