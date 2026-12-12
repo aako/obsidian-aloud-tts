@@ -18,12 +18,19 @@
 - User reported that Listening View may have disappeared or become unavailable. Screenshot shows the reader open, Follow spoken text off. This does not establish a modal dismissal cause. Inspect workspace/visibility transitions and follow-state changes; do not weaken note exclusions or remove lifecycle guards blindly.
 - Fresh streaming and short hidden synthesis are demonstrated with one self-recovering interruption. Fresh-stream locked skips, replay without further synthesis, full completion, cross-device vault hydration and extended background operation remain unverified. No additional device testing requested today.
 
-## Next steps
+## Candidate implementation
 
 Keep the tested native transport and buffering policy unchanged unless new evidence warrants changes.
 
-- PR #66 improves historical alignment feedback and prioritizes cache-only listening in the library. Further interface polish is pending.
-- The Lock Screen screenshot shows missing time labels and progress. The Media Session controller currently publishes metadata and play/pause/next/previous handlers but does not publish article position state. Investigate feature-detected setPositionState and seekto using the existing complete article timeline and playlist seek mapping. Never expose a rolling buffer's local clock as article time, or replace the proven next/previous handlers with untested ones. Host support and physical device acceptance required.
+- PR #66 improves historical alignment feedback, prioritizes cache-only listening in the library, and collapses routine provider accounting without removing safety approvals.
+- Listening View distinguishes touch, wheel, keyboard and mouse scrollbar gestures from incidental layout scroll events. Diagnostics retain the last 40 reader lifecycle/follow events with fixed event names, timestamp and hidden flag. Workspace/context closure guards remain unchanged until a real dismissal trace establishes their cause. Native visibility, focus and pageshow events now have distinct labels.
+- Tap or keyboard-activate verified text to seek using the existing sentence navigation. Unaligned text remains noninteractive. Full timelines show speed-adjusted remaining listening time; partial timing does not invent a total. Avoid duplicate recording label in Listening View.
+- Fresh synthesis saves locally before an asynchronous verified persistent write. The manifest append callback only records audio already carrying a verified key, explaining why a fresh stream can show an incomplete index. Rename the count to Indexed vault chunks and record separate bounded vault-write start/ok/error events. No new disk scan or inferred manifest timing; live index reconciliation remains a separate task.
+- Feature-detected Media Session position state and seekto use the existing complete article timeline and playlist seek mapping. Incomplete/invalid timelines clear our published position state; unsupported hosts keep existing transport. No polling or rolling native media time masquerading as article time. The original Next/Previous actions are unchanged. Physical iOS host support and behavior remain to be verified.
 - Test a short fresh article with explicit synthesis approval: startup, continuous foreground playback, lock/unlock, pause/resume, modest skips among available chunks, then boundary crossing while more chunks are generated. Check ledger delta, cache reuse, and diagnostics for stalls or failures. Avoid intentional request retries if a provider operation is ambiguous.
 
-The published ios.61 release is unchanged. No new release is authorized by this field report.
+## Release and acceptance
+
+The ios.62 candidate manifest and exact branch/version publication gate are prepared. PR #66 is a stacked successor to #65, based on the frozen ios.61 release. Do not merge stacked PRs independently. Require full exact-head CI before manual publication. Preserve settings and audio; roll back to ios.61 if needed. No new release is authorized by this field report.
+
+On the next normal listening session (not a required exhaustive QA exercise), check following after app switches, explicit tap-to-seek, complete article time and remaining-time labels, and optional system scrubber. If the reader disappears, capture the new reader event history before restarting Obsidian. No new synthesis is needed to verify these interface changes with existing recordings. Native floating X provenance, legacy alignment where keys cannot be reproduced, actual live manifest reconciliation, cross-device hydration, and extended fresh streaming remain outstanding.
