@@ -132,7 +132,9 @@ const ArticleRenderSetting = observer(function ArticleRenderSetting({
             try {
               await store.updateSettings({ autoRenderArticle: enabled });
             } catch {
-              setError("Could not save setting. Check settings before restarting.");
+              setError(
+                "Could not save setting. Check settings before restarting.",
+              );
             } finally {
               setSaving(false);
             }
