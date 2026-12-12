@@ -684,6 +684,8 @@ export default class TTSPlugin extends Plugin {
       this.settings,
       persistent,
       speechifyJournal,
+      (elapsedMs, outcome) =>
+        audio.recordPipelineTiming("vault-write", elapsedMs, outcome),
     );
     this.cache = cache;
     this.system = createAudioSystem({
