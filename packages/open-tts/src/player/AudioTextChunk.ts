@@ -20,6 +20,14 @@ export interface AudioTextOptions {
   resumeChunkIndex?: number;
 }
 
+/** Immutable ordered recording; only verified original audio may be read. */
+export interface RecordedAudioSource {
+  id: string;
+  path: string;
+  count: number;
+  read(index: number): Promise<AudioData | null>;
+}
+
 /** Container for lazily loaded TTS that's text has been chunked for faster streaming of output and seeking of position by chunk */
 export interface AudioText {
   id: string;
@@ -30,6 +38,7 @@ export interface AudioText {
   sourceStart?: number;
   sourceEnd?: number;
   sourceFingerprint?: string;
+  recording?: RecordedAudioSource;
   chunks: AudioTextChunk[];
 }
 
@@ -96,6 +105,7 @@ export class AudioTextChunk {
       setLoading: action,
       setLoaded: action,
       setDecodedAudioData: action,
+      setTimeline: action,
       evictAudioData: action,
       invalidateTimeline: action,
       releaseDecodedAudio: action,
@@ -153,8 +163,19 @@ export class AudioTextChunk {
     timelineStartSeconds: number,
     timelineEpoch: number,
   ) {
-    const duration = decodedAudio.duration;
     this.decodedAudio = decodedAudio;
+    this.setTimeline(
+      decodedAudio.duration,
+      timelineStartSeconds,
+      timelineEpoch,
+    );
+  }
+
+  setTimeline(
+    duration: number,
+    timelineStartSeconds: number,
+    timelineEpoch: number,
+  ): void {
     this.duration = duration;
     this.timelineEpoch = timelineEpoch;
     this.timelineStartSeconds = timelineStartSeconds;

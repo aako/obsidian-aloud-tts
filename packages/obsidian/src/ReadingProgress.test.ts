@@ -97,6 +97,58 @@ describe("durable progress", () => {
       }),
     ).toBe(true);
   });
+  it("keeps recorded-version checkpoints separate from live note bookmarks", async () => {
+    const storage = new Map<string, string>();
+    const adapter = {
+      read: vi.fn(async (path: string) => storage.get(path)),
+      exists: vi.fn(async (path: string) => storage.has(path)),
+      write: vi.fn(async (path: string, data: string) => {
+        storage.set(path, data);
+      }),
+    } as unknown as DataAdapter;
+    const app = { vault: { configDir: ".obsidian" } } as unknown as App;
+    const player = mobx.observable({
+      activeText: null as unknown,
+    }) as unknown as AudioStore;
+    const settings = {
+      settings: { chunkType: "sentence" },
+    } as unknown as TTSPluginSettingsStore;
+    const progress = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud-ios-fork",
+    );
+    await progress.load();
+    progress.start();
+    const audio = {
+      ...buildTrack(opts, "sentence"),
+      sourcePath: undefined,
+      recording: { id: "abc", path: "Old.md", count: 4 },
+    };
+    const track = mobx.observable({ audio, position: 0, isPlaying: true });
+    mobx.runInAction(() => {
+      player.activeText = track as unknown as AudioStore["activeText"];
+    });
+    mobx.runInAction(() => {
+      track.position = 2;
+    });
+    await progress.stop();
+    const restored = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud-ios-fork",
+    );
+    await restored.load();
+    expect(restored.positionForRecording("abc", 4)).toBe(1);
+    expect(restored.positionForRecording("abc", 1)).toBeUndefined();
+    expect(restored.latest).toBeUndefined();
+    expect(restored.positionFor(opts)).toBeUndefined();
+  });
+
   it("preserves a saved bookmark after a note move and reload", async () => {
     const storage = new Map<string, string>();
     const adapter = {
@@ -162,7 +214,7 @@ describe("durable progress", () => {
     expect(restored.positionFor(opts)).toBeUndefined();
   });
 
-  it("shares prepared checkpoints with stable playback", async () => {
+  it("loads existing version-one bookmarks without a second checkpoint writer", async () => {
     const storage = new Map<string, string>();
     const adapter = {
       read: vi.fn(async (path: string) => {
@@ -187,7 +239,24 @@ describe("durable progress", () => {
       settings,
       "aloud-ios-fork",
     );
-    await progress.savePreparedPosition(opts, 2, "sentence");
+    const saved = record(2, readingFingerprint("Third sentence. "));
+    const key = readingKey(
+      saved.path,
+      saved.start,
+      saved.end,
+      saved.fingerprint,
+    );
+    storage.set(
+      ".obsidian/plugins/aloud-ios-fork/reading-progress.a.json",
+      JSON.stringify({
+        version: 1,
+        generation: 1,
+        latestKey: key,
+        readings: { [key]: saved },
+      }),
+    );
+    await progress.load();
+    expect(progress.positionFor(opts)).toBe(2);
     const restored = new ReadingProgress(
       app,
       adapter,
@@ -196,14 +265,6 @@ describe("durable progress", () => {
       "aloud-ios-fork",
     );
     await restored.load();
-    expect(restored.positionFor(opts)).toBe(2);
-    await expect(
-      restored.savePreparedPosition(opts, 99, "sentence"),
-    ).rejects.toThrow("Invalid prepared");
-    player.activeText = { audio: buildTrack(opts) } as AudioStore["activeText"];
-    await expect(
-      restored.savePreparedPosition(opts, 0, "sentence"),
-    ).rejects.toThrow("Stable playback");
     expect(restored.positionFor(opts)).toBe(2);
   });
 
