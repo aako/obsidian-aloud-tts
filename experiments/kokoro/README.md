@@ -28,3 +28,16 @@ Measure audio corruption, sustained speed, memory pressure, heat and
 battery on an actual iPhone before enabling a provider. Do not distribute
 runtime binaries until transitive licenses (including phonemizer/eSpeak)
 and required notices are reviewed.
+
+## CPU baseline (verified 2026-12-12)
+
+Run 48998397197 at c780304 completed successfully. Model/tokenizer load
+1227.87 ms. Four passages totaled 16.0 seconds of valid non-silent
+24 kHz output in 7.286 seconds (2.20x real time). Individual speeds
+2.07x–2.29x. Post-generation process RSS reached 1.346 GB; this is not a
+peak measurement. Artifact 16626009266 contains the WAVs and report.
+The small config and tokenizer file hashes from this run are now pinned
+and subsequent runs verify them. The new browser experiment uses a Vite
+bundle, localhost-only assets, Chromium, explicit FP32 WASM with one
+thread and a request-blocking Playwright route. It is not a WebKit or
+Obsidian test. Browser audio uses the staged verified files, no CDN.

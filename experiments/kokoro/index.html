@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aloud Kokoro browser experiment</title></head>
+<body>
+<h1>Aloud Kokoro browser experiment</h1>
+<p>Fixed passages, local staged FP32 model and Onyx voice. No external inference.</p>
+<button id="run" type="button">Run FP32 WASM</button>
+<progress id="progress" max="4" value="0"></progress>
+<pre id="report" role="status"></pre>
+<div id="samples"></div>
+<script type="module" src="/browser.mjs"></script>
+</body>
+</html>
