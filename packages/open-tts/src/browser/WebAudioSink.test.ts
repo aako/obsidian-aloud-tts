@@ -154,7 +154,11 @@ describe("HTML audio rejection recovery", () => {
         end += 4;
       }),
     };
-    const sink = new WebAudioSink(element, source as unknown as SourceBuffer, 20);
+    const sink = new WebAudioSink(
+      element,
+      source as unknown as SourceBuffer,
+      20,
+    );
     const failure = vi.fn();
     sink.onPlaybackFailure = failure;
     try {
@@ -163,7 +167,10 @@ describe("HTML audio rejection recovery", () => {
         end: 164,
       });
       expect(operations).toEqual(["remove", "append", "remove", "append"]);
-      expect(source.remove.mock.calls).toEqual([[0, 80], [80, 95]]);
+      expect(source.remove.mock.calls).toEqual([
+        [0, 80],
+        [80, 95],
+      ]);
       expect(failure).not.toHaveBeenCalled();
       expect(element.currentTime).toBe(100);
     } finally {
@@ -185,7 +192,11 @@ describe("HTML audio rejection recovery", () => {
         throw new DOMException("full", "QuotaExceededError");
       }),
     };
-    const sink = new WebAudioSink(element, source as unknown as SourceBuffer, 20);
+    const sink = new WebAudioSink(
+      element,
+      source as unknown as SourceBuffer,
+      20,
+    );
     try {
       await expect(sink.appendMedia(new ArrayBuffer(1))).rejects.toMatchObject({
         name: "QuotaExceededError",

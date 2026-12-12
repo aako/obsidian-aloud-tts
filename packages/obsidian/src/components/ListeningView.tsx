@@ -273,7 +273,10 @@ export function ListeningView({
       >
         {shownTitle !== modal.title && <h1>{modal.title}</h1>}
         {recordedVersion && (
-          <p role="status">Previous recording. Text may differ; spoken-text tracking is unavailable.</p>
+          <p role="status">
+            Previous recording. Text may differ; spoken-text tracking is
+            unavailable.
+          </p>
         )}
         {prose}
       </article>

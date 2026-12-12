@@ -601,8 +601,7 @@ export class WebAudioSink implements AudioSink {
       const currentTime = this._audio.currentTime;
       const bufferStart = buffered.start(0);
       const removeEnd = currentTime - keepBehind;
-      if (!Number.isFinite(removeEnd) || removeEnd <= bufferStart)
-        return false;
+      if (!Number.isFinite(removeEnd) || removeEnd <= bufferStart) return false;
       this._sourceBuffer.remove(bufferStart, removeEnd);
       await onceBuffUpdateEnd(this._sourceBuffer);
       return (

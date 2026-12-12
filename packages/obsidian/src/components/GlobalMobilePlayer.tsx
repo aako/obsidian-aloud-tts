@@ -285,7 +285,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [path, visible, close]);
 
   React.useLayoutEffect(() => {
-    if (modal.current && (!canReadNote || !visible || modal.current.path !== path))
+    if (
+      modal.current &&
+      (!canReadNote || !visible || modal.current.path !== path)
+    )
       modal.current.close();
   }, [path, visible, canReadNote]);
   React.useEffect(() => () => modal.current?.close(), []);
@@ -818,7 +821,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       modal={listening}
       article={active?.audio}
       position={recorded ? undefined : highlightPosition}
-      timeForSentence={!recorded && state.duration ? timeForSentence : undefined}
+      timeForSentence={
+        !recorded && state.duration ? timeForSentence : undefined
+      }
       following={!recorded && following}
       recordedVersion={!!recorded}
       setFollowing={setFollowing}
