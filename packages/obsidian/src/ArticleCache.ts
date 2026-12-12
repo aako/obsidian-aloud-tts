@@ -999,31 +999,39 @@ export class ArticleCache {
       throw new Error(
         "Wait for the current chunk to finish before deleting audio.",
       );
+    if (!this.jobs.includes(job))
+      throw new Error("Select an existing article before deleting audio.");
     this.deletingAudio = true;
-    this.offlineJobs.clear();
     this.verificationGeneration++;
     try {
-      const keys = new Set(job.chunks.map((chunk) => chunk.key));
-      const affected = new Set(
+      const shared = new Set(
         this.jobs
-          .filter((item) => item.chunks.some((chunk) => keys.has(chunk.key)))
-          .map((item) => item.id),
+          .filter((item) => item !== job)
+          .flatMap((item) => item.chunks.map((chunk) => chunk.key)),
       );
-      affected.add(job.id);
-      await this.vault.clearPrepared(affected);
+      // Preserve every key referenced by another saved revision or article.
+      const keys = new Set(
+        job.chunks
+          .map((chunk) => chunk.key)
+          .filter((key) => !shared.has(key)),
+      );
+      const active = this.system.audioStore.activeText;
+      if (active)
+        throw new Error("Stop playback before deleting article audio.");
+      await this.vault.clearPrepared(new Set([job.id]));
+      if (!keys.size) return;
+      this.offlineJobs.delete(job);
       await this.vault.removeChunks([...keys]);
       mobx.runInAction(() => {
-        for (const item of this.jobs)
-          for (const chunk of item.chunks)
-            if (keys.has(chunk.key)) {
-              chunk.state = "missing";
-              chunk.size = 0;
-              chunk.duration = undefined;
-              item.state = "paused";
-            }
+        for (const chunk of job.chunks)
+          if (keys.has(chunk.key)) {
+            chunk.state = "missing";
+            chunk.size = 0;
+            chunk.duration = undefined;
+            job.state = "paused";
+          }
       });
-      for (const item of this.jobs)
-        if (affected.has(item.id)) await this.save(item);
+      await this.save(job);
     } finally {
       this.deletingAudio = false;
     }

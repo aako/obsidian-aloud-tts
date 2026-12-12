@@ -63,6 +63,7 @@ describe("global phone dock", () => {
   it("places the note dock below a floating phone header, not under the status bar", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
+    await settings.updateSettings({ floatingPlayerPosition: "top" });
     const noteRoot = document.createElement("div");
     noteRoot.innerHTML =
       '<div class="view-header"></div><div class="view-content"><div class="markdown-preview-view"></div></div>';
@@ -125,7 +126,7 @@ describe("global phone dock", () => {
     }
   });
 
-  it("mounts above the active note and detaches for a file picker without stopping audio", async () => {
+  it("honors dock position and detaches for a file picker without stopping audio", async () => {
     const player = samplePlayer(true);
     const bridge = phoneBridge();
     const settings = await createTestSettingsStore();
@@ -167,10 +168,12 @@ describe("global phone dock", () => {
       // The dock must be BELOW the view header/status inset, not its sibling.
       expect(noteRoot.firstElementChild?.className).toBe("view-header");
       expect(container?.parentElement).toBe(content);
-      expect(content?.firstElementChild).toBe(container);
-      expect(container?.nextElementSibling?.className).toBe(
+      expect(content?.lastElementChild).toBe(container);
+      expect(container?.previousElementSibling?.className).toBe(
         "markdown-preview-view",
       );
+      await settings.updateSettings({ floatingPlayerPosition: "top" });
+      expect(content?.firstElementChild).toBe(container);
       expect(
         document.body.querySelector(":scope > .tts-global-mobile-host"),
       ).toBeNull();

@@ -533,13 +533,17 @@ describe("article pre-caching", () => {
     const clear = vi.spyOn(manager.vault, "clearPrepared");
     clear.mockResolvedValue(undefined);
     await manager.deleteAudio(first);
-    expect(remove).toHaveBeenCalledWith(first.chunks.map((chunk) => chunk.key));
-    expect(clear).toHaveBeenCalledWith(new Set([first.id, shared.id]));
-    expect(first.state).toBe("paused");
-    expect(shared.state).toBe("paused");
+    expect(remove).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledWith(new Set([first.id]));
+    expect(first.state).toBe("complete");
+    expect(shared.state).toBe("complete");
     expect(other.state).toBe("complete");
     expect(other.generation).toBe(generation);
     expect(other.chunks.every((chunk) => chunk.state === "cached")).toBe(true);
+    await manager.deleteAudio(other);
+    expect(remove).toHaveBeenCalledWith(other.chunks.map((chunk) => chunk.key));
+    expect(other.state).toBe("paused");
+    expect(shared.state).toBe("complete");
     expect(call).not.toHaveBeenCalled();
   });
 

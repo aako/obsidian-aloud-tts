@@ -2,6 +2,7 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
+import { reaction } from "mobx";
 import { MarkdownView, Notice, type App } from "obsidian";
 import {
   type AudioStore,
@@ -33,10 +34,11 @@ export class GlobalMobilePlayerHost {
   private readonly root: Root;
   private readonly mobile: boolean;
   private mountFrame: number | null = null;
+  private disposeMountSettings?: () => void;
 
   constructor(
     player: AudioStore,
-    settings: TTSPluginSettingsStore,
+    private readonly settings: TTSPluginSettingsStore,
     private readonly bridge: ObsidianBridge,
     private readonly app?: App,
   ) {
@@ -59,6 +61,10 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("file-open", this.onWorkspaceChange);
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
+      this.disposeMountSettings = reaction(
+        () => [settings.settings.floatingPlayerPosition, bridge.isExcludedContext],
+        () => this.onWorkspaceChange(),
+      );
       this.onWorkspaceChange();
     }
   }
@@ -103,7 +109,11 @@ export class GlobalMobilePlayerHost {
       this.container.remove();
       return;
     }
-    if (this.mobile) {
+    const top =
+      this.mobile && this.settings.settings.floatingPlayerPosition === "top";
+    this.container.dataset.placement = top ? "top" : "bottom";
+    this.container.style.marginTop = "0px";
+    if (top) {
       if (content.firstElementChild !== this.container)
         content.prepend(this.container);
       this.container.style.marginTop = "0px";
@@ -141,6 +151,7 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
+    this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();
     this.container.remove();

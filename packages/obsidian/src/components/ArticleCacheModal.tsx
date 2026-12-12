@@ -384,9 +384,8 @@ export const ArticleCacheView = observer(
                 checked={confirmDelete}
                 onChange={(event) => setConfirmDelete(event.target.checked)}
               />
-              Delete this article's persistent audio, including chunks shared
-              with other jobs. Legacy .tts audio and reading checkpoints are
-              preserved.
+              Delete unshared persistent audio for this article. Audio used by
+              other articles or revisions, legacy audio and bookmarks are kept.
             </label>
             <button
               disabled={!confirmDelete}
