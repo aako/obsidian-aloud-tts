@@ -12,6 +12,7 @@ import {
   type RecordedAudioSource,
 } from "open-tts";
 import { readingFingerprint } from "../ReadingProgress";
+import { recordingAlignmentStatus } from "../ArticleManifest";
 import { TransportIcon } from "./PlaybackDisclosure";
 import { formatPlaybackTime } from "./PlaybackPresentation";
 
@@ -46,37 +47,14 @@ export function recordedListeningTrack(
   if (
     recording.path !== path ||
     !alignment ||
-    !Number.isSafeInteger(alignment.start) ||
-    !Number.isSafeInteger(alignment.end) ||
-    alignment.start < 0 ||
-    alignment.end > source.length ||
-    alignment.end <= alignment.start ||
-    !recording.count ||
-    alignment.chunks.length !== recording.count ||
-    readingFingerprint(source.slice(alignment.start, alignment.end)) !==
-      alignment.fingerprint
+    recordingAlignmentStatus(source, alignment, recording.count) !== "aligned"
   )
     return undefined;
-
-  const chunks: ListeningTrack["chunks"][number][] = [];
-  let previousEnd = alignment.start;
-  for (const span of alignment.chunks) {
-    const { start, end } = span;
-    if (
-      start === undefined ||
-      end === undefined ||
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      start < previousEnd ||
-      end <= start ||
-      end > alignment.end
-    )
-      return undefined;
-    const rawText = source.slice(start, end);
-    if (!cleanMarkup(rawText).trim()) return undefined;
-    chunks.push({ start, end, rawText });
-    previousEnd = end;
-  }
+  const chunks = alignment.chunks.map(({ start, end }) => ({
+    start: start!,
+    end: end!,
+    rawText: source.slice(start, end),
+  }));
   return {
     sourceStart: alignment.start,
     sourceEnd: alignment.end,
@@ -193,6 +171,7 @@ export function ListeningView({
   timeForSentence,
   following,
   recordedVersion = false,
+  alignmentMessage,
   setFollowing,
   returnRequest,
   returnToText,
@@ -206,6 +185,7 @@ export function ListeningView({
   timeForSentence?: (index: number) => number | undefined;
   following: boolean;
   recordedVersion?: boolean;
+  alignmentMessage?: string;
   setFollowing: (follow: boolean) => void;
   returnRequest: number;
   returnToText: () => void;
@@ -336,9 +316,8 @@ export function ListeningView({
       >
         {shownTitle !== modal.title && <h1>{modal.title}</h1>}
         {recordedVersion && (
-          <p role="status">
-            Previous recording. Text may differ; spoken-text tracking is
-            unavailable.
+          <p className="setting-item-description" role="status">
+            Text tracking unavailable. {alignmentMessage}
           </p>
         )}
         {prose}
