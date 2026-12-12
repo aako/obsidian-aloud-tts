@@ -6,7 +6,11 @@ import {
   type Events,
   type MarkdownView,
 } from "obsidian";
-import { cleanMarkup, type AudioText } from "open-tts";
+import {
+  cleanMarkup,
+  type AudioText,
+  type RecordedAudioSource,
+} from "open-tts";
 import { readingFingerprint } from "../ReadingProgress";
 import { TransportIcon } from "./PlaybackDisclosure";
 import { formatPlaybackTime } from "./PlaybackPresentation";
@@ -22,11 +26,70 @@ interface ListeningParagraph {
   parts: ListeningPart[];
 }
 
+type ListeningTrack = Pick<
+  AudioText,
+  "sourceStart" | "sourceEnd" | "sourceFingerprint"
+> & {
+  chunks: readonly Pick<
+    AudioText["chunks"][number],
+    "start" | "end" | "rawText"
+  >[];
+};
+
+/** Historical speech is independent of the current synthesis configuration. */
+export function recordedListeningTrack(
+  source: string,
+  path: string,
+  recording: RecordedAudioSource,
+): ListeningTrack | undefined {
+  const alignment = recording.alignment;
+  if (
+    recording.path !== path ||
+    !alignment ||
+    !Number.isSafeInteger(alignment.start) ||
+    !Number.isSafeInteger(alignment.end) ||
+    alignment.start < 0 ||
+    alignment.end > source.length ||
+    alignment.end <= alignment.start ||
+    !recording.count ||
+    alignment.chunks.length !== recording.count ||
+    readingFingerprint(source.slice(alignment.start, alignment.end)) !==
+      alignment.fingerprint
+  )
+    return undefined;
+
+  const chunks: ListeningTrack["chunks"][number][] = [];
+  let previousEnd = alignment.start;
+  for (const span of alignment.chunks) {
+    const { start, end } = span;
+    if (
+      start === undefined ||
+      end === undefined ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < previousEnd ||
+      end <= start ||
+      end > alignment.end
+    )
+      return undefined;
+    const rawText = source.slice(start, end);
+    if (!cleanMarkup(rawText).trim()) return undefined;
+    chunks.push({ start, end, rawText });
+    previousEnd = end;
+  }
+  return {
+    sourceStart: alignment.start,
+    sourceEnd: alignment.end,
+    sourceFingerprint: alignment.fingerprint,
+    chunks,
+  };
+}
+
 /** Keep paragraph layout and use exact source offsets, including repeated text. */
 export function listeningParagraphs(
   source: string,
   contentStart: number,
-  track: AudioText | undefined,
+  track: ListeningTrack | undefined,
 ): ListeningParagraph[] {
   const spans =
     track?.sourceStart != null &&
@@ -138,7 +201,7 @@ export function ListeningView({
   transport,
 }: {
   modal: ListeningViewModal;
-  article?: AudioText;
+  article?: ListeningTrack;
   position?: number;
   timeForSentence?: (index: number) => number | undefined;
   following: boolean;
