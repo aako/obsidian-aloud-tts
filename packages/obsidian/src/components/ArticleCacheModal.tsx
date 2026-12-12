@@ -636,9 +636,7 @@ export const ArticleCacheView = observer(
               other articles or revisions, legacy audio and bookmarks are kept.
             </label>
             <button
-              disabled={
-                !confirmDelete || job.pinned || busy || manager.isBusy
-              }
+              disabled={!confirmDelete || job.pinned || busy || manager.isBusy}
               onClick={() =>
                 run(async () => {
                   await manager.deleteAudio(job);

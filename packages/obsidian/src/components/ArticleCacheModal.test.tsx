@@ -88,9 +88,7 @@ describe("Article Audio Cache UI", () => {
 
   it("verifies old audio even when the current article cannot be estimated", async () => {
     const { manager, settings } = fixture();
-    vi.mocked(manager.estimate).mockRejectedValue(
-      new Error("Article changed"),
-    );
+    vi.mocked(manager.estimate).mockRejectedValue(new Error("Article changed"));
     render(
       <ArticleCacheView
         manager={manager}

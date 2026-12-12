@@ -514,7 +514,8 @@ export class ArticleCache {
         await verify();
         return audio;
       },
-      decode: (data: ArrayBuffer) => this.system.audioSink.decodeAudioData(data),
+      decode: (data: ArrayBuffer) =>
+        this.system.audioSink.decodeAudioData(data),
       verify,
     };
   }
