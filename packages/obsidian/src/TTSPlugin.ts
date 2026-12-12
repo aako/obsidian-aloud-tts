@@ -763,7 +763,7 @@ export default class TTSPlugin extends Plugin {
     this.mediaSession = new AloudMediaSession(this.player, audio, {
       positionState: () => {
         const timeline = this.bridge.playlistTimeline;
-        const position = this.bridge.playlistTime();
+        const position = this.bridge.playlistTime?.();
         if (!timeline?.complete || position === undefined) return undefined;
         return {
           duration: timeline.duration,
@@ -771,7 +771,7 @@ export default class TTSPlugin extends Plugin {
           playbackRate: this.settings.settings.playbackSpeed,
         };
       },
-      seek: (seconds) => this.bridge.seekPlaylistTime(seconds),
+      seek: (seconds) => this.bridge.seekPlaylistTime?.(seconds),
     });
     this.mediaSession.start();
   }
