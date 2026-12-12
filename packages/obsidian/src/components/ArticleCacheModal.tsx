@@ -762,7 +762,10 @@ export const ArticleCacheView = observer(
         )}
         <details>
           <summary>Retention Preview</summary>
-          <p>Preview old recordings using saved listening checkpoints. No files are removed.</p>
+          <p>
+            Preview old recordings using saved listening checkpoints. No files
+            are removed.
+          </p>
           <label>
             Days since last recorded activity{" "}
             <input
@@ -779,17 +782,30 @@ export const ArticleCacheView = observer(
           <button
             type="button"
             disabled={busy || manager.isBusy}
-            onClick={() => run(async () => setRetention(manager.retentionPreview(retentionDays)))}
+            onClick={() =>
+              run(async () =>
+                setRetention(manager.retentionPreview(retentionDays)),
+              )
+            }
           >
             Preview Retention
           </button>
           {retention && (
             <>
               <p role="status">
-                {retention.candidates.length} candidates · {retention.reclaimableKeys} unshared chunks · approximately {(retention.estimatedBytes / 1048576).toFixed(1)} MB.
+                {retention.candidates.length} candidates ·{" "}
+                {retention.reclaimableKeys} unshared chunks · approximately{" "}
+                {(retention.estimatedBytes / 1048576).toFixed(1)} MB.
               </p>
-              <p>{retention.unknownActivity} recordings with unknown activity kept; {retention.protectedCount} pinned, queued or active recordings protected.</p>
-              <p>Estimate from this device’s loaded index, not a verified deletion plan. Refresh after syncing.</p>
+              <p>
+                {retention.unknownActivity} recordings with unknown activity
+                kept; {retention.protectedCount} pinned, queued or active
+                recordings protected.
+              </p>
+              <p>
+                Estimate from this device’s loaded index, not a verified
+                deletion plan. Refresh after syncing.
+              </p>
               <ul>
                 {retention.candidates.map((item) => (
                   <li key={item.id}>
@@ -805,101 +821,102 @@ export const ArticleCacheView = observer(
         </details>
         <details>
           <summary>Advanced storage and budget</summary>
-        <p>
-          Persistent vault folder usage on this device (including prepared
-          copies): {(bytes / 1048576).toFixed(1)} MB (not the local playback
-          cache).
-        </p>
-        <button
-          type="button"
-          onClick={() =>
-            run(async () => {
-              await manager.clearPreparedCopies();
-              setBytes(await manager.vault.getStorageSize());
-            })
-          }
-        >
-          Clear Prepared Copies
-        </button>
-        <p>
-          Removes the assembled copies. Keeps the original chunks and bookmarks.
-        </p>
-        <label>
-          Cache Folder{" "}
-          <input
-            value={folder}
-            onChange={(event) => setFolder(event.target.value)}
-          />
-        </label>
-        <p>
-          Changing the folder leaves previous files in place. Switch back to
-          access them.
-        </p>
-        <label>
-          Persistent Cache Limit (MB){" "}
-          <input
-            type="number"
-            min="1"
-            value={limit}
-            onChange={(event) => setLimit(Number(event.target.value))}
-          />
-        </label>
-        {metered && (
+          <p>
+            Persistent vault folder usage on this device (including prepared
+            copies): {(bytes / 1048576).toFixed(1)} MB (not the local playback
+            cache).
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              run(async () => {
+                await manager.clearPreparedCopies();
+                setBytes(await manager.vault.getStorageSize());
+              })
+            }
+          >
+            Clear Prepared Copies
+          </button>
+          <p>
+            Removes the assembled copies. Keeps the original chunks and
+            bookmarks.
+          </p>
           <label>
-            Local Monthly {serviceName} Character Budget{" "}
+            Cache Folder{" "}
             <input
-              type="number"
-              min="0"
-              value={budget}
-              onChange={(event) => setBudget(Number(event.target.value))}
+              value={folder}
+              onChange={(event) => setFolder(event.target.value)}
             />
           </label>
-        )}
-        <button
-          onClick={() =>
-            run(async () => {
-              if (
-                manager.isBusy ||
-                manager.jobs.some((item) =>
-                  ["running", "waiting"].includes(item.state),
+          <p>
+            Changing the folder leaves previous files in place. Switch back to
+            access them.
+          </p>
+          <label>
+            Persistent Cache Limit (MB){" "}
+            <input
+              type="number"
+              min="1"
+              value={limit}
+              onChange={(event) => setLimit(Number(event.target.value))}
+            />
+          </label>
+          {metered && (
+            <label>
+              Local Monthly {serviceName} Character Budget{" "}
+              <input
+                type="number"
+                min="0"
+                value={budget}
+                onChange={(event) => setBudget(Number(event.target.value))}
+              />
+            </label>
+          )}
+          <button
+            onClick={() =>
+              run(async () => {
+                if (
+                  manager.isBusy ||
+                  manager.jobs.some((item) =>
+                    ["running", "waiting"].includes(item.state),
+                  )
                 )
-              )
-                throw new Error(
-                  "Pause and finish the current chunk before changing settings.",
-                );
-              if (
-                !Number.isFinite(limit) ||
-                limit < 1 ||
-                !Number.isSafeInteger(budget) ||
-                budget < 0
-              )
-                throw new Error(
-                  "Enter a positive size limit and a non-negative whole character budget.",
-                );
-              const next = cacheFolder(folder);
-              await settings.updateSettings({
-                persistentCacheFolder: next,
-                persistentCacheMaxMB: limit,
-                azureMonthlyBudget:
-                  metered && !google && !speechify
+                  throw new Error(
+                    "Pause and finish the current chunk before changing settings.",
+                  );
+                if (
+                  !Number.isFinite(limit) ||
+                  limit < 1 ||
+                  !Number.isSafeInteger(budget) ||
+                  budget < 0
+                )
+                  throw new Error(
+                    "Enter a positive size limit and a non-negative whole character budget.",
+                  );
+                const next = cacheFolder(folder);
+                await settings.updateSettings({
+                  persistentCacheFolder: next,
+                  persistentCacheMaxMB: limit,
+                  azureMonthlyBudget:
+                    metered && !google && !speechify
+                      ? budget
+                      : settings.settings.azureMonthlyBudget,
+                  googleChirpMonthlyBudget: google
                     ? budget
-                    : settings.settings.azureMonthlyBudget,
-                googleChirpMonthlyBudget: google
-                  ? budget
-                  : settings.settings.googleChirpMonthlyBudget,
-                speechifyMonthlyBudget: speechify
-                  ? budget
-                  : settings.settings.speechifyMonthlyBudget,
-              });
-              await manager.load();
-              setRetention(undefined);
-              selectJob("");
-              setBytes(await manager.vault.getStorageSize());
-            })
-          }
-        >
-          Save Cache Settings
-        </button>
+                    : settings.settings.googleChirpMonthlyBudget,
+                  speechifyMonthlyBudget: speechify
+                    ? budget
+                    : settings.settings.speechifyMonthlyBudget,
+                });
+                await manager.load();
+                setRetention(undefined);
+                selectJob("");
+                setBytes(await manager.vault.getStorageSize());
+              })
+            }
+          >
+            Save Cache Settings
+          </button>
         </details>
         {error && <p role="alert">{error}</p>}
       </div>
