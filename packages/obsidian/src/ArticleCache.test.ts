@@ -341,14 +341,22 @@ describe("article pre-caching", () => {
       data: frame.buffer,
       format: "mp3",
     });
-    for (const chunk of job.chunks) chunk.state = "cached";
+    const expected = buildTrack(opts, "sentence").chunks;
+    expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
+      expected.map(({ start, end }) => ({ start, end })),
+    );
+    // Simulate manifests written before offsets were saved during preparation.
+    for (const chunk of job.chunks) {
+      chunk.state = "cached";
+      delete chunk.start;
+      delete chunk.end;
+    }
     vi.mocked(adapter.write).mockClear();
     const progress = vi.fn();
     expect(await manager.verifyRecording(job, progress)).toEqual({
       available: job.chunks.length,
       total: job.chunks.length,
     });
-    const expected = buildTrack(opts, "sentence").chunks;
     expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
       expected.map(({ start, end }) => ({ start, end })),
     );
@@ -379,6 +387,10 @@ describe("article pre-caching", () => {
       start: 0,
       end: text.length,
     });
+    for (const chunk of job.chunks) {
+      delete chunk.start;
+      delete chunk.end;
+    }
     job.chunks[0].key = "abcdef";
     vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
       data: new ArrayBuffer(4),
