@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildTrack } from "open-tts";
-import { listeningParagraphs } from "./ListeningView";
+import { buildTrack, readingFingerprint } from "open-tts";
+import { listeningParagraphs, recordedListeningTrack } from "./ListeningView";
 
 const frontmatter = "---\nstatus: draft\n---\n";
 const line = "This is enough text to form a complete sentence.";
@@ -51,5 +51,59 @@ describe("Listening View source mapping", () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[0].parts[0].position).toBe(0);
     expect(blocks[1].parts[0].position).toBe(1);
+  });
+});
+
+describe("Historical recording alignment", () => {
+  const recording = {
+    id: "recorded",
+    path: "Article.md",
+    count: 1,
+    read: async () => null,
+    alignment: {
+      start: selectedStart,
+      end: note.length,
+      fingerprint: readingFingerprint(line),
+      chunks: [{ start: selectedStart, end: note.length }],
+    },
+  };
+
+  it("maps a saved selection independently of current voice or dictionary", () => {
+    const aligned = recordedListeningTrack(note, "Article.md", recording);
+    expect(aligned).toBeDefined();
+    const [first, second] = listeningParagraphs(
+      note,
+      frontmatter.length,
+      aligned,
+    );
+    expect(first.parts.every((part) => part.position === undefined)).toBe(true);
+    expect(second.parts[0].position).toBe(0);
+  });
+
+  it("rejects edited text and a different file", () => {
+    expect(
+      recordedListeningTrack(
+        note.replace(/sentence\.$/, "passage."),
+        "Article.md",
+        recording,
+      ),
+    ).toBeUndefined();
+    expect(recordedListeningTrack(note, "Other.md", recording)).toBeUndefined();
+  });
+
+  it("does not guess missing or invalid saved chunk boundaries", () => {
+    for (const chunks of [
+      [{}],
+      [{ start: selectedStart - 1, end: note.length }],
+      [{ start: selectedStart, end: note.length + 1 }],
+      [],
+    ]) {
+      expect(
+        recordedListeningTrack(note, "Article.md", {
+          ...recording,
+          alignment: { ...recording.alignment, chunks },
+        }),
+      ).toBeUndefined();
+    }
   });
 });
