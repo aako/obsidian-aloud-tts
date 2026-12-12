@@ -149,6 +149,36 @@ describe("ObsidianPlayer", () => {
       expect(localWrites).toEqual(["shared:First sentence."]);
     });
 
+    it("reports actual shared-vault completion separately from the local save", async () => {
+      const settingsStore = await createTestSettingsStore();
+      let release: (() => void) | undefined;
+      const persistent = {
+        saveAudio: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              release = resolve;
+            }),
+        ),
+      };
+      const record = vi.fn();
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+        undefined,
+        record,
+      );
+      await cache.saveAudio(
+        "Hello.",
+        { model: "test", voice: "reader" },
+        { data: new ArrayBuffer(4), format: "mp3" },
+      );
+      expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start"]);
+      release?.();
+      await cache.destroy();
+      expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start", "ok"]);
+    });
+
     it("does not block local playback on slow or failing shared-cache writes", async () => {
       const settingsStore = await createTestSettingsStore();
       let release: ((value: void) => void) | undefined;
