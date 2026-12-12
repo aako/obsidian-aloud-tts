@@ -835,6 +835,8 @@ export class ArticleCache {
       (chunk) => ({
         key: hashAudioInputs(chunk.text, options, "mp3"),
         size: 0,
+        start: chunk.start,
+        end: chunk.end,
         state: "missing" as const,
       }),
     );
