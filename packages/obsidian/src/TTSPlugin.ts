@@ -193,7 +193,10 @@ export default class TTSPlugin extends Plugin {
     // add right click menu to play selection
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, view) => {
-        if (this.bridge.isExcludedContext || this.bridge.isFileExcluded?.(view.file))
+        if (
+          this.bridge.isExcludedContext ||
+          this.bridge.isFileExcluded?.(view.file)
+        )
           return;
         menu.addItem((item) => {
           item

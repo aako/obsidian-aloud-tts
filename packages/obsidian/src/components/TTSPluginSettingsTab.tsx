@@ -55,7 +55,9 @@ export class TTSSettingTab extends PluginSettingTab {
 
 function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
   const [draft, setDraft] = React.useState(
-    store.settings.contextExclusions ?? "",
+    typeof store.settings.contextExclusions === "string"
+      ? store.settings.contextExclusions
+      : "",
   );
   const [message, setMessage] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -68,7 +70,11 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
         Use one rule per line. Any matching rule excludes the context.
         Folder paths end with a slash; string properties use double quotes.
       </p>
-      <pre>{'path: Private/\npath: Example.md\nproperty: aloud_disabled = true\nview: custom-player'}</pre>
+      <pre>
+        {
+          "path: Private/\npath: Example.md\nproperty: aloud_disabled = true\nview: custom-player"
+        }
+      </pre>
       <textarea
         aria-label="Exclusion rules"
         rows={5}
@@ -90,7 +96,9 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
             setMessage("Exclusions saved.");
           } catch (error) {
             setMessage(
-              error instanceof Error ? error.message : "Could not save exclusions.",
+              error instanceof Error
+                ? error.message
+                : "Could not save exclusions.",
             );
           } finally {
             setSaving(false);

@@ -274,7 +274,7 @@ describe("ObsidianBridge", () => {
   });
   it("recognizes configured frontmatter exclusion and reacts across Markdown notes", async () => {
     const excluded = Object.assign(new TFile(), {
-      path: "Voice Archive/Notes/recording.md",
+      path: "Private/recording.md",
     });
     const ordinary = Object.assign(new TFile(), { path: "Articles/read.md" });
     let file = excluded;
@@ -305,6 +305,12 @@ describe("ObsidianBridge", () => {
     const bridge = new ObsidianBridgeImpl(app, player, settings);
     expect(bridge.isExcludedContext).toBe(true);
     expect(bridge.activeMarkdownPath).toBe(excluded.path);
+    await settings.updateSettings({ contextExclusions: "" });
+    expect(bridge.isExcludedContext).toBe(false);
+    await settings.updateSettings({
+      contextExclusions: "property: private_audio = true",
+    });
+    expect(bridge.isExcludedContext).toBe(true);
     file = ordinary;
     metadataChanged?.(ordinary);
     expect(bridge.isExcludedContext).toBe(false);

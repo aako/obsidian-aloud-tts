@@ -219,7 +219,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.app.metadataCache?.on("changed", this._onMetadataChanged);
     this.disposeExclusions = mobx.reaction(
       () => this.settings.settings.contextExclusions,
-      () => this._syncActiveViewType(),
+      () => {
+        this._syncActiveViewType();
+        this.articleCache?.stopExcludedWork?.();
+      },
     );
   }
   isMobile: () => boolean = () => {
@@ -434,6 +437,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   };
 
   private readonly _onMetadataChanged = (file: TFile): void => {
+    this.articleCache?.stopExcludedWork?.();
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (
       view?.file?.path === file.path ||
@@ -448,19 +452,19 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const file = view?.file;
     this.activeMarkdownPath = file?.path ?? null;
-    const frontmatter = file
-      ? this.app.metadataCache?.getFileCache(file)?.frontmatter
-      : undefined;
     const activeFile =
       file ??
       (this.app.workspace.activeLeaf?.view as PdfFileView | undefined)?.file;
+    const frontmatter = activeFile
+      ? this.app.metadataCache?.getFileCache?.(activeFile)?.frontmatter
+      : undefined;
     const wasExcluded = this.isExcludedContext;
     this.isExcludedContext =
       matchesExclusion(this.settings.settings.contextExclusions, {
         viewType: this.activeViewType,
         path: activeFile?.path,
         frontmatter,
-      }) || this.isFileExcluded(activeFile ?? null);
+      });
     const playingPath = this.audio.activeText?.audio.sourcePath;
     if (
       (this.isExcludedContext && !wasExcluded) ||
@@ -480,13 +484,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   };
 
   isFileExcluded(file: TFile | null): boolean {
-    return !!file &&
+    return (
+      !!file &&
       isVaultFileExcluded(
         this.app,
         this.settings.settings.contextExclusions,
         file.path,
         file,
-      );
+      )
+    );
   }
 
   setListeningViewOpen(open: boolean): void {
@@ -512,8 +518,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   };
 
   async playClipboard(): Promise<void> {
+    if (this.isExcludedContext) return;
+    const request = this.readingRequest;
     try {
       const text = await navigator.clipboard.readText();
+      if (request !== this.readingRequest) return;
       if (!text.trim()) {
         new Notice("No text found in clipboard");
         return;
@@ -1044,9 +1053,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
               : window
             ).getSelection(),
           );
+    const request = this.readingRequest;
     try {
       const source = await this.app.vault.read(file);
-      if (this.isExcludedContext || this.isFileExcluded(file)) return;
+      if (
+        request !== this.readingRequest ||
+        this.isExcludedContext ||
+        this.isFileExcluded(file)
+      )
+        return;
       if (!source.trim()) return;
       const selected = selection
         ? exactReadingViewSourceRange(source, selection)
@@ -1114,6 +1129,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       new Notice("Focus a note first to play the complete document.");
       return;
     }
+    const request = this.readingRequest;
     try {
       // Preserve unsaved edits in Source Mode, but use the saved note itself
       // when Reading View has no active CodeMirror editor.
@@ -1121,7 +1137,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         isMarkdownReadingView(view) && view.file
           ? await this.app.vault.read(view.file)
           : view.editor.getValue();
-      if (!text.trim()) return;
+      if (request !== this.readingRequest || !text.trim()) return;
       await this.playSavedReading({
         text,
         filename: view.file?.path ?? "Untitled",
@@ -1141,6 +1157,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   ): Promise<void> {
     if (!this.articleCache || (this.isExcludedContext && scope !== "manage"))
       return;
+    const request = this.readingRequest;
     try {
       let opts: AudioTextOptions | undefined;
       const current = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -1197,7 +1214,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           sourcePath: view.file.path,
         };
       }
-      if (scope !== "manage" && !opts) return;
+      if (
+        scope !== "manage" &&
+        (!opts || request !== this.readingRequest || this.isExcludedContext)
+      )
+        return;
       const job = opts
         ? await this.articleCache.prepare(opts)
         : selectCurrentArticleCacheJob(
@@ -1245,10 +1266,16 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       return;
     }
 
+    const request = this.readingRequest;
     try {
       new Notice("Loading PDF text");
       const text = await this.readPdfText(file);
-      if (this.isExcludedContext || this.isFileExcluded(file)) return;
+      if (
+        request !== this.readingRequest ||
+        this.isExcludedContext ||
+        this.isFileExcluded(file)
+      )
+        return;
       this.playDetached(text, file.path);
     } catch (ex) {
       console.error("Failed to load PDF text", ex);

@@ -12,7 +12,7 @@ import { PersistentVaultCache } from "./PersistentVaultCache";
 const text =
   "A sufficiently long opening sentence about persistent reading. Another long sentence about offline listening.";
 
-function fixture() {
+function fixture(isSourceExcluded: (path: string) => boolean = () => false) {
   const files = new Map<string, string>();
   const folders = new Set<string>();
   const adapter = {
@@ -68,7 +68,7 @@ function fixture() {
   );
   vi.spyOn(vault, "saveAudio").mockResolvedValue(undefined);
   const readNote = vi.fn(async () => text);
-  const manager = new ArticleCache(system, vault, readNote);
+  const manager = new ArticleCache(system, vault, readNote, isSourceExcluded);
   return { manager, adapter, call, files, cached, readNote };
 }
 
@@ -78,6 +78,26 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("blocks excluded articles before preparing or dispatching synthesis", async () => {
+    let excluded = false;
+    const { manager, call } = fixture(() => excluded);
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Private.md",
+      sourcePath: "Private.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    excluded = true;
+    await expect(manager.prepare(opts)).rejects.toThrow("excluded");
+    await expect(manager.start(job)).rejects.toThrow("excluded");
+    expect(call).not.toHaveBeenCalled();
+    excluded = false;
+    expect(await manager.prepare(opts)).toBe(job);
+  });
+
   it("reuses a complete Speechify article when only unrelated rules change", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);

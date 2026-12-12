@@ -942,12 +942,14 @@ export class ArticleCache {
         if (processed.size % 10 === 0) await this.save(job);
       }
       if (
-        (this.isSourceExcluded(job.path) || (automatic && !automatic())) &&
+        (controller.signal.aborted ||
+          this.isSourceExcluded(job.path) ||
+          (automatic && !automatic())) &&
         ["running", "waiting"].includes(job.state)
       )
         mobx.runInAction(() => {
           job.state = "paused";
-          job.message = "Reading session changed. Completed audio is retained.";
+          job.message = "Reading stopped. Completed audio is retained.";
         });
       if (
         processed.size === chunks.length &&

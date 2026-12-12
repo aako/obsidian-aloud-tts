@@ -89,18 +89,19 @@ export function isVaultFileExcluded(
   path: string,
   file?: TFile | null,
 ): boolean {
+  if (input === undefined || input === "") return false;
   const source =
     file ?? (app.vault?.getAbstractFileByPath?.(path) as TFile | undefined);
-  const viewType = path.endsWith(".md")
+  const viewType = path?.endsWith(".md")
     ? "markdown"
-    : path.endsWith(".pdf")
+    : path?.endsWith(".pdf")
       ? "pdf"
       : undefined;
   return matchesExclusion(input, {
     viewType,
     path,
     frontmatter: source
-      ? app.metadataCache?.getFileCache(source)?.frontmatter
+      ? app.metadataCache?.getFileCache?.(source)?.frontmatter
       : undefined,
   });
 }
