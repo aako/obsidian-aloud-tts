@@ -1746,3 +1746,95 @@ body.is-mobile .tts-listening-host.modal-container .modal-close-button,
     grid-column: 1 / -1;
   }
 }
+
+/* Use host colors and spacing throughout the Aloud-only settings surfaces. */
+.tts-cache-panel,
+.tts-aloud-settings {
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+}
+.tts-cache-panel > h3.tts-cache-section-label,
+.tts-cache-review-update > h3 {
+  font-size: var(--font-ui-medium, 16px);
+  font-weight: var(--font-semibold, 600);
+  margin: 24px 0 8px;
+}
+.tts-cache-panel > label:has(> :is(input[type="search"], select)) {
+  display: grid;
+  gap: 8px;
+}
+.tts-cache-panel > label > :is(input[type="search"], select) {
+  width: 100%;
+  min-width: 0;
+}
+.tts-cache-actions {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-cache-panel button {
+  min-height: 44px;
+  text-align: center;
+  justify-content: center;
+}
+.tts-cache-panel .tts-cache-actions > p {
+  flex-basis: 100%;
+}
+.tts-cache-panel > details {
+  margin-block: 14px;
+}
+.tts-cache-panel > details > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: var(--font-medium, 500);
+}
+.tts-cache-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tts-cache-review > :is(p, h3),
+.tts-cache-review-update > p {
+  margin: 0;
+}
+.tts-cache-review > button,
+.tts-cache-review-update > button {
+  width: 100%;
+}
+.tts-cache-review .tts-cache-note-title {
+  font-size: var(--font-ui-medium, 16px);
+  text-align: center;
+}
+.tts-cache-review-update {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-cache-review-update > h3 {
+  margin: 0;
+}
+.tts-cache-panel progress {
+  width: 100%;
+  accent-color: var(--interactive-accent);
+}
+.tts-aloud-settings > .setting-group {
+  margin-block: 20px;
+}
+.tts-aloud-settings > .setting-group > .setting-items {
+  padding-inline: 12px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-aloud-settings > details {
+  margin-block: 20px;
+}
+.tts-aloud-settings > details > summary {
+  font-weight: var(--font-semibold, 600);
+  padding-block: 12px;
+}

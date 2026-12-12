@@ -328,8 +328,8 @@ export const ArticleCacheView = observer(
         });
       };
       return (
-        <div className="tts-cache-panel">
-          <p>{job.path.split("/").pop()}</p>
+        <div className="tts-cache-panel tts-cache-review">
+          <h3 className="tts-cache-note-title">{job.path.split("/").pop()?.replace(/\.md$/, "")}</h3>
           <p>
             {reasons.join(" ") || "The saved audio chunk identities differ."}
           </p>
@@ -340,6 +340,7 @@ export const ArticleCacheView = observer(
           {onRecordedListen && (
             <button
               type="button"
+              className="mod-cta"
               disabled={locked}
               onClick={() => act(() => onRecordedListen(baseline))}
             >
@@ -357,7 +358,8 @@ export const ArticleCacheView = observer(
             </>
           )}
           {currentEstimate && (
-            <>
+            <section className="tts-cache-review-update">
+              <h3>Update recording</h3>
               <p role="status">
                 {currentEstimate.cached}/{job.chunks.length} chunks available on
                 this device. {currentEstimate.requests} new requests ·{" "}
@@ -418,7 +420,7 @@ export const ArticleCacheView = observer(
                 {" "}
                 {job.queue ? "Already Queued" : "Queue for Later"}
               </button>
-            </>
+            </section>
           )}
           {isRendering && (
             <>
@@ -457,12 +459,15 @@ export const ArticleCacheView = observer(
             Aloud v{version}
           </p>
         )}
-        <p>
-          Listening caches audio locally first; the separate vault save can
-          finish later or fail. Only verified persistent vault audio is
-          iCloud-syncable. Render All creates and verifies missing vault copies.
-          Let iCloud download the folder before offline playback.
-        </p>
+        <details className="tts-cache-help">
+          <summary>About stored audio</summary>
+          <p>
+            Listening caches audio locally first; the separate vault save can
+            finish later or fail. Only verified persistent vault audio is
+            iCloud-syncable. Render All creates and verifies missing vault copies.
+            Let iCloud download the folder before offline playback.
+          </p>
+        </details>
         {(queue.length > 0 || manager.queueProgress) && (
           <section>
             <h3>Render Queue ({queue.length})</h3>
@@ -570,6 +575,7 @@ export const ArticleCacheView = observer(
                 }
               />
             )}
+            <h3 className="tts-cache-section-label">Recording</h3>
             <button
               type="button"
               disabled={busy || manager.isBusy}
@@ -691,6 +697,7 @@ export const ArticleCacheView = observer(
                 Active or invalid recovery records remain blocked.
               </label>
             )}
+            <h3 className="tts-cache-section-label">Listen and update</h3>
             <div className="tts-cache-actions">
               <button
                 type="button"
@@ -736,6 +743,9 @@ export const ArticleCacheView = observer(
                   Listen Now (play from start)
                 </button>
               )}
+            </div>
+            <h3 className="tts-cache-section-label">Export</h3>
+            <div className="tts-cache-actions">
               {canExport && (
                 <button
                   type="button"
@@ -787,6 +797,9 @@ export const ArticleCacheView = observer(
                   Export cached audio ZIP (native player)
                 </button>
               )}
+            </div>
+            <h3 className="tts-cache-section-label">Render queue</h3>
+            <div className="tts-cache-actions">
               <button
                 className="tts-cache-render"
                 disabled={
@@ -897,7 +910,9 @@ export const ArticleCacheView = observer(
                 </>
               )}
             </div>
-            <label>
+            <details className="tts-cache-delete">
+              <summary>Delete audio</summary>
+              <label>
               <input
                 type="checkbox"
                 checked={confirmDelete}
@@ -919,6 +934,7 @@ export const ArticleCacheView = observer(
             >
               Delete Selected Audio
             </button>
+            </details>
           </>
         )}
         <details>

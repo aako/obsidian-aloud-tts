@@ -33,12 +33,14 @@ export class TTSSettingTab extends PluginSettingTab {
     this.containerRoot = createRoot(containerEl);
     this.containerRoot.render(
       <ObsidianTooltipProvider>
-        <TTSSettingsTabComponent
-          store={this.settings}
-          player={this.mainPlayer}
-          version={this.installedVersion}
-        />
-        <ExclusionSettings store={this.settings} />
+        <div className="tts-aloud-settings">
+          <TTSSettingsTabComponent
+            store={this.settings}
+            player={this.mainPlayer}
+            version={this.installedVersion}
+          />
+          <ExclusionSettings store={this.settings} />
+        </div>
       </ObsidianTooltipProvider>,
     );
   }

@@ -21,7 +21,6 @@ import {
   idlePlayback,
   formatPlaybackTime,
   playbackRateLabel,
-  playbackStatus,
   type PlaybackPresentation,
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
