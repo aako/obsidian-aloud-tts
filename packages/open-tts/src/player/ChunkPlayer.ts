@@ -226,6 +226,28 @@ export class ChunkPlayer {
       }
       if (this.isDestroyed) return;
 
+      // A rejected append may already have added native bytes. A subsequent
+      // explicit Play must rebuild rather than retry within the unsafe epoch.
+      // The failed demand pauses playback; do not restart it automatically.
+      if (this._shouldBeActive() && this.appendState.pending) {
+        await this.appendState.pending.catch(() => undefined);
+      }
+      if (this._shouldBeActive() && this.appendState.failure) {
+        try {
+          await this._clearAudio();
+        } catch (cause) {
+          if (this.isDestroyed) return;
+          this.appendState.failure = {
+            epoch: this.playbackTimelineEpoch,
+            cause,
+          };
+          this.system.audioSink.pause();
+          this.system.audioSink.onPlaybackFailure?.(
+            new Error("Could not rebuild the audio buffer. Try playback again."),
+          );
+        }
+      }
+      if (this.isDestroyed) return;
       const foreground = this._shouldBeActive();
       this.cancelDemand = foreground
         ? loadCheckLoop(

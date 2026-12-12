@@ -488,7 +488,7 @@ export class WebAudioSink implements AudioSink {
   switchMedia(data: ArrayBuffer): Promise<void> {
     return this.enqueueMedia(() => this.switchMediaNow(data)).catch(
       (error: unknown) => {
-        this.handleMediaBufferFailure();
+        this.handleMediaBufferFailure(error);
         throw error;
       },
     );
@@ -515,14 +515,25 @@ export class WebAudioSink implements AudioSink {
   appendMedia(data: ArrayBuffer): Promise<MediaAppendRange | void> {
     return this.enqueueMedia(() => this.appendMediaNow(data)).catch(
       (error: unknown) => {
-        this.handleMediaBufferFailure();
+        this.handleMediaBufferFailure(error);
         throw error;
       },
     );
   }
 
-  private handleMediaBufferFailure(): void {
+  private handleMediaBufferFailure(error: unknown): void {
+    const name = error instanceof Error ? error.name : "unknown";
+    const safeName = [
+      "QuotaExceededError",
+      "InvalidStateError",
+      "AbortError",
+      "NotSupportedError",
+      "TypeError",
+    ].includes(name)
+      ? name
+      : "other";
     this.recordPlaybackEvent("buffer-operation-failed");
+    this.recordPlaybackEvent(`buffer-failure-${safeName}`);
     this.pause();
     this.onPlaybackFailure?.(
       new Error(

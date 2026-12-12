@@ -134,6 +134,44 @@ describe("AudioStore", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
+  test("explicit Play after a failed recorded append rebuilds the unsafe epoch", async () => {
+    const sink = new FakeAudioSink({
+      decodeAudioData: async () => ({ duration: 10 }) as DecodedAudioData,
+    });
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const read = vi.fn(async (index: number) => ({
+      data: new Uint8Array([index + 1]).buffer,
+      format: "mp3" as const,
+    }));
+    const append = vi.spyOn(sink, "appendMedia").mockImplementationOnce(
+      async (bytes) => {
+        // Native bytes may have been committed before the operation failed.
+        sink.audios.push(bytes);
+        sink.pause();
+        throw new Error("Native append failed");
+      },
+    );
+    const clear = vi.spyOn(sink, "clearMedia");
+    store.destroy();
+    store = createStore({ audioSink: sink, textToSpeech: model });
+    const active = await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0, resumeChunkIndex: 1 },
+      { recording: { id: "abc", path: "old.md", count: 3, read } },
+    );
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+    expect(active.position).toBe(1);
+    expect(sink.audios).toHaveLength(1);
+    clear.mockClear();
+    active.play();
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(3));
+    expect(clear).toHaveBeenCalledOnce();
+    expect(sink.audios.map((bytes) => new Uint8Array(bytes)[0])).toEqual([2, 3]);
+    expect(active.position).toBe(1);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   test("missing recorded bytes pause playback rather than synthesizing", async () => {
     const sink = new FakeAudioSink();
     const model = createTestModel();
