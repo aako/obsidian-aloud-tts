@@ -156,6 +156,7 @@ export class TTSEditorAction {
 
     // Create action button
     const action = view.addAction("audio-lines", "Aloud TTS", (evt) => {
+      if (this.bridge.isFileExcluded?.(view.file)) return;
       this.handleClick(evt);
     });
     action.setAttr(EDITOR_ACTION_ATTR, "1");

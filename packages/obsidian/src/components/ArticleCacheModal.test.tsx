@@ -70,6 +70,20 @@ describe("Article Audio Cache UI", () => {
     await waitFor(() => expect(manager.estimate).toHaveBeenCalled());
   });
 
+  it("filters recordings without silently selecting a different article", async () => {
+    const { manager, settings } = fixture();
+    manager.jobs.push({ ...article, id: "other", path: "Reading/Other.md" });
+    render(<ArticleCacheView manager={manager} settings={settings} />);
+    const selector = screen.getByRole("combobox") as HTMLSelectElement;
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "Other" },
+    });
+    expect(selector.value).toBe("");
+    expect(screen.queryByRole("option", { name: /Whose Leash/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Other.md/ })).toBeTruthy();
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
   it("shows verified vault status and blocks redundant rendering", async () => {
     const { manager, settings } = fixture();
     render(

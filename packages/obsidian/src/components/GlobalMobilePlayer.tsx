@@ -62,7 +62,10 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
       this.disposeMountSettings = reaction(
-        () => [settings.settings.floatingPlayerPosition, bridge.isExcludedContext],
+        () => [
+          settings.settings.floatingPlayerPosition,
+          bridge.isExcludedContext,
+        ],
         () => this.onWorkspaceChange(),
       );
       this.onWorkspaceChange();

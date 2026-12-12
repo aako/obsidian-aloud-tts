@@ -59,6 +59,7 @@ export const ArticleCacheView = observer(
     // Manage has no implicit job. A prior unrelated article must never be
     // selected silently, especially when destructive actions are available.
     const [id, setId] = React.useState(initial?.id ?? "");
+    const [query, setQuery] = React.useState("");
     const selectedId = React.useRef(id);
     selectedId.current = id;
     const job = manager.jobs.find((item) => item.id === id);
@@ -191,6 +192,10 @@ export const ArticleCacheView = observer(
     const busy = manager.jobs.some((item) =>
       ["running", "waiting"].includes(item.state),
     );
+    const visibleJobs = manager.jobs.filter(
+      (item) =>
+        item.id === id || item.path.toLowerCase().includes(query.toLowerCase()),
+    );
     return (
       <div className="tts-cache-panel">
         {version && (
@@ -233,12 +238,20 @@ export const ArticleCacheView = observer(
           </section>
         )}
         <label>
+          Search audio library{" "}
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <label>
           Article{" "}
           <select value={id} onChange={(event) => setId(event.target.value)}>
             <option value="">Select An Article</option>
-            {manager.jobs.map((item) => (
+            {visibleJobs.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.path} ({item.state})
+                {item.path} ({item.state}, {item.id.slice(0, 8)})
               </option>
             ))}
           </select>
@@ -259,6 +272,15 @@ export const ArticleCacheView = observer(
                   }/${job.chunks.length} job chunks. ${job.message}`
                 : `Render job: ${job.state}. ${job.message}`}
             </p>
+            {isRendering && (
+              <progress
+                aria-label="Render progress"
+                max={Math.max(1, job.chunks.length)}
+                value={
+                  job.chunks.filter((chunk) => chunk.state === "cached").length
+                }
+              />
+            )}
             <button disabled={checking} onClick={() => run(refresh)}>
               Verify local + vault cache (no synthesis)
             </button>
@@ -354,7 +376,9 @@ export const ArticleCacheView = observer(
               {onListen && (
                 <button
                   type="button"
-                  disabled={!estimateCurrent || (!!estimate?.revision && !fullyVerified)}
+                  disabled={
+                    !estimateCurrent || (!!estimate?.revision && !fullyVerified)
+                  }
                   onClick={() => run(() => onListen(job))}
                 >
                   Listen Now (play from start)
@@ -419,6 +443,7 @@ export const ArticleCacheView = observer(
                   fullyVerified ||
                   (estimate.exceedsBudget && !consent) ||
                   isRendering ||
+                  busy ||
                   manager.isBusy
                 }
                 onClick={() => {
@@ -426,7 +451,13 @@ export const ArticleCacheView = observer(
                   const retry = speechify && approveInterrupted;
                   setApproveInterrupted(false);
                   run(async () => {
-                    await manager.start(job, consent, undefined, retry, estimate);
+                    await manager.start(
+                      job,
+                      consent,
+                      undefined,
+                      retry,
+                      estimate,
+                    );
                     if (selectedId.current === job.id) await refresh();
                   });
                 }}
@@ -574,7 +605,7 @@ export const ArticleCacheView = observer(
                 persistentCacheFolder: next,
                 persistentCacheMaxMB: limit,
                 azureMonthlyBudget:
-                  !google && !speechify
+                  metered && !google && !speechify
                     ? budget
                     : settings.settings.azureMonthlyBudget,
                 googleChirpMonthlyBudget: google

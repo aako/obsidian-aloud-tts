@@ -477,6 +477,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       // Closing the track synchronously queues its final stable checkpoint and
       // invalidates automatic preparation and any in-flight player startup.
       this.audio.closePlayer();
+      this.audio.cancelExport();
       this.isDetachedAudio = false;
     }
   };

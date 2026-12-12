@@ -370,10 +370,14 @@ export class ArticleCache {
   async prepareCurrentRevision(job: ArticleJob): Promise<ArticleJob> {
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
-    const text = await this.readNote(job.path);
+    const path = job.path;
+    const folder = this.vault.folder;
+    const text = await this.readNote(path);
+    if (path !== job.path || folder !== this.vault.folder)
+      throw new Error("Article context changed. Try again.");
     return this.prepare({
-      filename: job.path,
-      sourcePath: job.path,
+      filename: path,
+      sourcePath: path,
       text,
       start: 0,
       end: text.length,
@@ -847,6 +851,7 @@ export class ArticleCache {
       throw new Error("Audio availability changed. Verify again.");
     if (current.persistentCached === job.chunks.length) return;
     mobx.runInAction(() => {
+      if (job.state === "complete") job.state = "paused";
       job.queue = {
         at: job.queue?.at ?? Date.now(),
         requests: current.requests,
@@ -857,7 +862,7 @@ export class ArticleCache {
   }
 
   async removeFromQueue(job: ArticleJob): Promise<void> {
-    if (this.busy || !this.jobs.includes(job))
+    if (this.busy || this.deletingAudio || !this.jobs.includes(job))
       throw new Error("Finish current work before changing the queue.");
     mobx.runInAction(() => delete job.queue);
     await this.save(job);
