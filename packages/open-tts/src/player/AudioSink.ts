@@ -79,6 +79,10 @@ export interface AudioSink {
   observePlaybackTime?(listener: () => void): () => void;
   /** Contiguous native media seconds ahead of the current clock, not disk cache. */
   readonly bufferedAheadSeconds?: number;
+  recordControlRequest?(
+    action: "media-play" | "media-pause" | "media-next" | "media-previous",
+    position?: number,
+  ): void;
   recordPipelineTiming?(
     stage: AudioPipelineStage,
     elapsedMs: number,
