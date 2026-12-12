@@ -476,7 +476,9 @@ export class ChunkPlayer {
         [
           this._whenPositionChanges(),
           this._whenPlayPaused(),
-          this._whenSettingsChange(),
+          ...(this.activeAudioText.audio.recording
+            ? []
+            : [this._whenSettingsChange()]),
           this._whenSeeked(),
         ] as CancellablePromise<TransitionType>[]
       ).concat(foreground ? [this._whenCurrentChunkDonePlaying()] : []),
@@ -647,9 +649,6 @@ const loadCheck = async (
 
   const chunks = activeText.audio.chunks;
 
-  // kick off the preload
-  const modelOpts = system.ttsModel.convertToOptions(system.settings);
-
   const position = indexes[0];
   const chunk = chunks[position];
   const context = getContext(chunks, position, audioContextChunks);
@@ -660,28 +659,41 @@ const loadCheck = async (
 
   let audio: AudioData;
   try {
-    if (position === cachedSeekPosition) {
-      const cached = await system.storage.getAudio(text, modelOpts, "mp3");
-      if (!cached)
-        throw new Error(
-          "The selected cached audio is unavailable. No synthesis was requested.",
-        );
-      audio = cached;
+    if (activeText.audio.recording) {
+      const recorded = await measureAudioStage(
+        system.audioSink,
+        "cache-read",
+        () => activeText.audio.recording!.read(position),
+        (value) => (value ? "hit" : "miss"),
+      );
+      if (!recorded)
+        throw new Error("Recorded audio is unavailable. No synthesis requested.");
+      audio = recorded;
     } else {
-      // Start the audible chunk at foreground priority before queuing preloads.
-      const pending = chunkLoader.load(text, modelOpts, context);
-      for (const index of indexes.slice(1)) {
-        const upcoming = chunks[index];
-        if (upcoming?.text.trim()) {
-          chunkLoader.preload(
-            upcoming.text,
-            modelOpts,
-            index,
-            getContext(chunks, index, audioContextChunks),
+      const modelOpts = system.ttsModel.convertToOptions(system.settings);
+      if (position === cachedSeekPosition) {
+        const cached = await system.storage.getAudio(text, modelOpts, "mp3");
+        if (!cached)
+          throw new Error(
+            "The selected cached audio is unavailable. No synthesis was requested.",
           );
+        audio = cached;
+      } else {
+        // Start the audible chunk at foreground priority before queuing preloads.
+        const pending = chunkLoader.load(text, modelOpts, context);
+        for (const index of indexes.slice(1)) {
+          const upcoming = chunks[index];
+          if (upcoming?.text.trim()) {
+            chunkLoader.preload(
+              upcoming.text,
+              modelOpts,
+              index,
+              getContext(chunks, index, audioContextChunks),
+            );
+          }
         }
+        audio = await pending;
       }
-      audio = await pending;
     }
   } catch (e) {
     if (!isCancelled()) chunk.setFailed(e);

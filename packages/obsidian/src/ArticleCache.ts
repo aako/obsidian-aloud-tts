@@ -29,6 +29,7 @@ import {
   AudioTextOptions,
   AudioData,
   type ActiveAudioText,
+  type RecordedAudioSource,
   DecodedAudioData,
   type TTSModelOptions,
   ChunkLoader,
@@ -206,6 +207,7 @@ export class ArticleCache {
   }
 
   private matchesReading(job: ArticleJob, active: ActiveAudioText): boolean {
+    if (active.audio.recording) return active.audio.recording.id === job.id;
     return (
       active.audio.sourcePath === job.path &&
       active.audio.sourceStart === job.start &&
@@ -276,8 +278,8 @@ export class ArticleCache {
         ...chunk,
         state: "cached",
         size: active.audio.chunks[index].audio?.data.byteLength ?? chunk.size,
-        start: active.audio.chunks[index].start,
-        end: active.audio.chunks[index].end,
+        start: active.audio.recording ? chunk.start : active.audio.chunks[index].start,
+        end: active.audio.recording ? chunk.end : active.audio.chunks[index].end,
         duration,
       };
     });
@@ -517,6 +519,29 @@ export class ArticleCache {
       decode: (data: ArrayBuffer) =>
         this.system.audioSink.decodeAudioData(data),
       verify,
+    };
+  }
+
+  recordedSource(job: ArticleJob): RecordedAudioSource {
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const input = this.recordedInput(job);
+    const path = job.path;
+    return {
+      id: job.id,
+      path,
+      count: input.count,
+      read: async (index) => {
+        if (
+          job.path !== path ||
+          this.isSourceExcluded(job.path) ||
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= input.count
+        )
+          throw new Error("Recording context changed. No synthesis requested.");
+        return input.read(index);
+      },
     };
   }
 
