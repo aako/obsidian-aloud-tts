@@ -859,6 +859,7 @@ export const ArticleCacheView = observer(
           onClick={() =>
             run(async () => {
               if (
+                manager.isBusy ||
                 manager.jobs.some((item) =>
                   ["running", "waiting"].includes(item.state),
                 )
@@ -891,6 +892,7 @@ export const ArticleCacheView = observer(
                   : settings.settings.speechifyMonthlyBudget,
               });
               await manager.load();
+              setRetention(undefined);
               selectJob("");
               setBytes(await manager.vault.getStorageSize());
             })
@@ -898,8 +900,8 @@ export const ArticleCacheView = observer(
         >
           Save Cache Settings
         </button>
-        {error && <p role="alert">{error}</p>}
         </details>
+        {error && <p role="alert">{error}</p>}
       </div>
     );
   },

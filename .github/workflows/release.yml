@@ -55,6 +55,7 @@ jobs:
           test -s packages/obsidian/main.js
           test -s packages/obsidian/styles.css
           test -s manifest.json
+          grep -Fq "Copyright (c) 2023 Adrian Lyjak" packages/obsidian/main.js
 
       - name: Stage verified PR test plugin
         if: github.event_name == 'pull_request'
@@ -66,6 +67,7 @@ jobs:
           cp packages/obsidian/main.js "$stage/main.js"
           cp manifest.json "$stage/manifest.json"
           cp packages/obsidian/styles.css "$stage/styles.css"
+          cp LICENSE.txt "$stage/LICENSE.txt"
           node - "$stage/manifest.json" <<'NODE'
           const fs = require('node:fs');
           const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -73,7 +75,7 @@ jobs:
             throw new Error('Unexpected test plugin identity or version');
           }
           NODE
-          (cd "$stage" && sha256sum main.js manifest.json styles.css)
+          (cd "$stage" && sha256sum main.js manifest.json styles.css LICENSE.txt)
 
       - name: Upload PR-only Obsidian test plugin
         if: github.event_name == 'pull_request'
@@ -152,7 +154,8 @@ jobs:
           fi
           test -s packages/obsidian/main.js
           test -s packages/obsidian/styles.css
-          sha256sum packages/obsidian/main.js manifest.json packages/obsidian/styles.css
+          grep -Fq "Copyright (c) 2023 Adrian Lyjak" packages/obsidian/main.js
+          sha256sum packages/obsidian/main.js manifest.json packages/obsidian/styles.css LICENSE.txt
       - name: Publish BRAT-compatible GitHub prerelease
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -167,7 +170,8 @@ jobs:
             --generate-notes \
             packages/obsidian/main.js \
             manifest.json \
-            packages/obsidian/styles.css
+            packages/obsidian/styles.css \
+            LICENSE.txt
       - name: Show published assets
         env:
           RELEASE_VERSION: ${{ inputs.version }}
