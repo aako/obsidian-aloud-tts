@@ -667,6 +667,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const request = this.readingRequest;
     const cache = this.articleCache;
     const completed = cache?.completedJobForReading(opts);
+    if (cache?.usesTemporaryAudio?.() && !completed) {
+      // Local speech needs bookmarks, not automatically created recordings.
+      await this.audio.startPlayer(opts);
+      return;
+    }
     if (
       cache &&
       opts.sourcePath &&

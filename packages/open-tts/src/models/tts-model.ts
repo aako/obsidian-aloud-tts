@@ -68,6 +68,8 @@ export interface TTSModel {
  * Don't put random crap here, the different models can still read directly from the settings for obscure cases.
  */
 export interface TTSModelOptions {
+  /** Provider-declared policy; absent preserves existing durable cloud caching. */
+  audioPersistence?: "temporary";
   /** Snapshot of Speechify-only pronunciation rules for this request. */
   speechifyPronunciations?: string;
   /** Provider chosen when this audio request was queued. Not part of legacy disk cache identity. */

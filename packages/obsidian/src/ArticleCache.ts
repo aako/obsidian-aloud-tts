@@ -138,6 +138,13 @@ export class ArticleCache {
     this.automaticTimer = undefined;
   }
 
+  usesTemporaryAudio(): boolean {
+    return (
+      this.system.ttsModel.convertToOptions(this.system.settings)
+        .audioPersistence === "temporary"
+    );
+  }
+
   /** One attempt per reading session/voice; never expand a selection into paid work. */
   async maybeCacheActiveArticle(): Promise<void> {
     if (
@@ -145,7 +152,8 @@ export class ArticleCache {
       this.isBusy ||
       this.deletingAudio ||
       this.automaticChecking ||
-      document.hidden
+      document.hidden ||
+      this.usesTemporaryAudio()
     )
       return;
     const active = this.system.audioStore.activeText;
@@ -1047,6 +1055,7 @@ export class ArticleCache {
     if (this.stopped || !this.jobs.includes(job)) {
       throw new Error("Select a current article job.");
     }
+    if (automatic && this.usesTemporaryAudio()) return;
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
     if (retryInterruptedSpeechify) {

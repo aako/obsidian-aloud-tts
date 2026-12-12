@@ -140,6 +140,12 @@ export function configurableAudioCache(
       } catch (error) {
         persistentError = error;
       }
+      // Only an explicitly saved recording may be read for a temporary
+      // provider; never fall back to legacy automatic disk caches.
+      if (settings.audioPersistence === "temporary") {
+        if (persistentError) throw persistentError;
+        return null;
+      }
       // An intact older/local copy remains playable if iCloud hasn't downloaded yet.
       const legacy = await legacyVault.getAudio(text, settings, format);
       if (legacy) {
@@ -164,6 +170,7 @@ export function configurableAudioCache(
       settings: TTSModelOptions,
       audio: AudioData,
     ): Promise<void> {
+      if (settings.audioPersistence === "temporary") return;
       // Never wait for iCloud hashing and file writes in the playback pipeline.
       // Existing ios.7 local-cache semantics remain intact as the first write.
       await active.saveAudio(text, settings, audio);
