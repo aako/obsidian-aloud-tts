@@ -111,11 +111,12 @@ jobs:
 
   publish:
     name: Publish explicitly approved release
-    # Only this numbered beta is allowed from the unmerged candidate branch.
+    # Only explicitly listed numbered betas are allowed from candidate branches.
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' ||
-      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.60'))
+      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.60') ||
+      (github.ref == 'refs/heads/fix/ios60-untimed-recording-progress' && inputs.version == '0.15.1-ios.61'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
