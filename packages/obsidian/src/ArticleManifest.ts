@@ -79,7 +79,8 @@ export const recordingAlignmentLabel: Record<RecordingAlignmentStatus, string> =
     "source-unavailable": "Original note unavailable for text verification.",
     "missing-offsets": "Saved sentence positions are missing.",
     "invalid-offsets": "Saved sentence positions cannot be verified.",
-    "identity-mismatch": "Current settings do not reproduce the saved audio keys.",
+    "identity-mismatch":
+      "Current settings do not reproduce the saved audio keys.",
   };
 
 /** The historical job voice may include a whole-dictionary fingerprint.
