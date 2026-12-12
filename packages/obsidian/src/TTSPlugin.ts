@@ -2,8 +2,10 @@ import { TTSCodeMirror } from "./TTSCodemirror";
 import { systemVoiceReport } from "./SystemVoiceCapabilities";
 import {
   DEFAULT_KOKORO_PRECISION,
+  DEFAULT_KOKORO_VOICE,
   kokoroInstallation,
   type KokoroPrecision,
+  type KokoroVoice,
   verifyModelAsset,
 } from "./KokoroAssets";
 import { isVaultFileExcluded } from "./ContextExclusions";
@@ -96,11 +98,12 @@ export default class TTSPlugin extends Plugin {
       text: "Read-only verification of the proposed weight and one audition voice. No model download or inference is installed. Reading iCloud files may cause the OS to download them.",
     });
     let precision: KokoroPrecision = DEFAULT_KOKORO_PRECISION;
+    let voice: KokoroVoice = DEFAULT_KOKORO_VOICE;
     const folder = modal.contentEl.createEl("p");
     const output = modal.contentEl.createEl("pre");
     const progress = modal.contentEl.createEl("progress");
     const showSelection = (): void => {
-      const installation = kokoroInstallation(precision);
+      const installation = kokoroInstallation(precision, voice);
       folder.setText(installation.folder);
       progress.max = installation.assets.length;
       progress.value = 0;
@@ -127,6 +130,15 @@ export default class TTSPlugin extends Plugin {
           showSelection();
         });
     });
+    let disableVoice = (_disabled: boolean): void => {};
+    new Setting(modal.contentEl).setName("Audition voice").addDropdown((dropdown) => {
+      disableVoice = (disabled) => { dropdown.setDisabled(disabled); };
+      dropdown.addOption("am_michael", "Michael").addOption("am_onyx", "Onyx").setValue(voice).onChange((value) => {
+        if (value !== "am_michael" && value !== "am_onyx") return;
+        voice = value;
+        showSelection();
+      });
+    });
     showSelection();
     const gpu = "gpu" in navigator;
     modal.contentEl.createEl("p", {
@@ -146,9 +158,10 @@ export default class TTSPlugin extends Plugin {
           return;
         }
         this.checkingKokoroAssets = true;
-        const installation = kokoroInstallation(precision);
+        const installation = kokoroInstallation(precision, voice);
         button.setDisabled(true);
         disableSelection(true);
+        disableVoice(true);
         progress.value = 0;
         const lines: string[] = [];
         try {
@@ -170,6 +183,7 @@ export default class TTSPlugin extends Plugin {
         } finally {
           this.checkingKokoroAssets = false;
           disableSelection(false);
+          disableVoice(false);
           button.setDisabled(false);
         }
       }),

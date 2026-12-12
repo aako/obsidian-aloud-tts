@@ -37,6 +37,15 @@ describe("model asset verification", () => {
     expect(() => kokoroInstallation("invalid" as "fp32")).toThrow();
   });
 
+  it("selects the audition voice independently of model precision", () => {
+    const michael = kokoroInstallation("fp32", "am_michael");
+    const onyx = kokoroInstallation("fp32", "am_onyx");
+    expect(onyx.assets[0]).toEqual(michael.assets[0]);
+    expect(onyx.assets[1].path).toBe("voices/am_onyx.bin");
+    expect(onyx.assets[1].sha256).not.toBe(michael.assets[1].sha256);
+    expect(() => kokoroInstallation("fp32", "invalid" as "am_onyx")).toThrow();
+  });
+
   it("returns only the same verified buffer for future inference", async () => {
     const bytes = new TextEncoder().encode("abc").buffer;
     const adapter = {

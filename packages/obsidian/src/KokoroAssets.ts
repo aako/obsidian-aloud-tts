@@ -1,11 +1,15 @@
 import type { DataAdapter } from "obsidian";
 import { audioDigest } from "./PreparedAudioCache";
 
-export const KOKORO_ROOT = "_Aloud Models/Kokoro";
-export type KokoroPrecision = "fp32" | "fp16" | "q8";
+import manifest from "./kokoro-assets.json";
+
+export const KOKORO_ROOT = manifest.root;
+export type KokoroPrecision = keyof typeof manifest.weights;
+export type KokoroVoice = keyof typeof manifest.voices;
 export const DEFAULT_KOKORO_PRECISION: KokoroPrecision = "fp32";
-export const KOKORO_REPOSITORY = "onnx-community/Kokoro-82M-v1.0-ONNX";
-export const KOKORO_REVISION = "468588286ebb2dd77c25b9771e5d165896538cce";
+export const DEFAULT_KOKORO_VOICE: KokoroVoice = "am_michael";
+export const KOKORO_REPOSITORY = manifest.repository;
+export const KOKORO_REVISION = manifest.revision;
 
 export interface ModelAsset {
   path: string;
@@ -13,55 +17,25 @@ export interface ModelAsset {
   sha256: string;
 }
 
-const AUDITION_VOICE: ModelAsset = {
-  path: "voices/am_michael.bin",
-  size: 522240,
-  sha256: "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
-};
-
 export interface KokoroInstallation {
   precision: KokoroPrecision;
   folder: string;
   assets: readonly ModelAsset[];
 }
 
-/** Each selection resolves exactly one weight. Never substitute a variant. */
+/** Each selection resolves exactly one weight and voice. No substitution. */
 export function kokoroInstallation(
   precision: KokoroPrecision,
+  voice: KokoroVoice = DEFAULT_KOKORO_VOICE,
 ): KokoroInstallation {
-  let weight: ModelAsset;
-  switch (precision) {
-    case "fp32":
-      weight = {
-        path: "onnx/model.onnx",
-        size: 325532232,
-        sha256:
-          "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
-      };
-      break;
-    case "fp16":
-      weight = {
-        path: "onnx/model_fp16.onnx",
-        size: 163234740,
-        sha256:
-          "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
-      };
-      break;
-    case "q8":
-      weight = {
-        path: "onnx/model_quantized.onnx",
-        size: 92361116,
-        sha256:
-          "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
-      };
-      break;
-    default:
-      throw new Error("Unsupported Kokoro precision.");
-  }
+  if (!Object.prototype.hasOwnProperty.call(manifest.weights, precision))
+    throw new Error("Unsupported Kokoro precision.");
+  if (!Object.prototype.hasOwnProperty.call(manifest.voices, voice))
+    throw new Error("Unsupported Kokoro voice.");
   return {
     precision,
     folder: `${KOKORO_ROOT}/v1.0-${precision}`,
-    assets: [weight, { ...AUDITION_VOICE }],
+    assets: [{ ...manifest.weights[precision] }, { ...manifest.voices[voice] }],
   };
 }
 
