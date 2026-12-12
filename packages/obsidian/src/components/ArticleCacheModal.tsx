@@ -619,6 +619,17 @@ export const ArticleCacheView = observer(
                 Recorded version: {recordedResult}/{recordedCheck.total} chunks
                 verified. Independent of current text and voice. Timing and text
                 alignment metadata recovered where verifiable.
+                <br />
+                Timing indexed:{" "}
+                {
+                  job.chunks.filter(
+                    (chunk) =>
+                      typeof chunk.duration === "number" &&
+                      Number.isFinite(chunk.duration) &&
+                      chunk.duration > 0,
+                  ).length
+                }
+                /{job.chunks.length} chunks.
               </p>
             )}
             <button disabled={checking} onClick={() => run(refresh)}>
