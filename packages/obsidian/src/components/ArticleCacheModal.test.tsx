@@ -41,7 +41,11 @@ function fixture() {
     estimate: vi.fn().mockResolvedValue(estimate),
     start: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(undefined),
-    verifyRecording: vi.fn().mockResolvedValue({ available: 2, total: 2 }),
+    verifyRecording: vi.fn().mockResolvedValue({
+      available: 2,
+      total: 2,
+      alignment: "identity-mismatch",
+    }),
     setPinned: vi.fn().mockResolvedValue(undefined),
     vault: { getStorageSize: vi.fn().mockResolvedValue(2500) },
   } as unknown as ArticleCache;
@@ -153,6 +157,9 @@ describe("Article Audio Cache UI", () => {
       }),
     );
     expect(await screen.findByText(/Recorded version: 2\/2/)).toBeTruthy();
+    expect(
+      screen.getByText(/Current settings do not reproduce the saved audio keys/),
+    ).toBeTruthy();
     expect(screen.getByText("Export Standalone MP3")).toBeTruthy();
     expect(manager.start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Pin Recording"));
