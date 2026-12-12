@@ -167,7 +167,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   isExcludedContext = false;
   private _playingIconRoot: Root | null = null;
   get detachedAudio(): boolean {
-    return this.isDetachedAudio;
+    return this.isDetachedAudio || !!this.audio.activeText?.audio.recording;
   }
   get canPlayDetachedAudio(): boolean {
     return this.activeViewType === "pdf";
@@ -444,7 +444,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (
       view?.file?.path === file.path ||
-      this.audio.activeText?.audio.sourcePath === file.path
+      this.audio.activeText?.audio.sourcePath === file.path ||
+      this.audio.activeText?.audio.recording?.path === file.path
     )
       this._syncActiveViewType();
   };
@@ -466,7 +467,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       this.settings.settings.contextExclusions,
       { viewType: this.activeViewType, path: activeFile?.path, frontmatter },
     );
-    const playingPath = this.audio.activeText?.audio.sourcePath;
+    const playingPath =
+      this.audio.activeText?.audio.recording?.path ??
+      this.audio.activeText?.audio.sourcePath;
     if (
       (this.isExcludedContext && !wasExcluded) ||
       (playingPath &&
@@ -560,6 +563,32 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       });
   }
 
+  async playRecordedVersion(job: ArticleJob, position?: number): Promise<void> {
+    this._syncActiveViewType();
+    if (this.isExcludedContext || !this.articleCache)
+      throw new Error("Recording playback is unavailable in this context.");
+    const source = this.articleCache.recordedSource(job);
+    this.cancelPendingReading();
+    const request = this.readingRequest;
+    const resume =
+      position ?? this.progress?.positionForRecording(job.id, source.count) ?? 0;
+    // Validate the first requested chunk before replacing the current session.
+    if (!(await source.read(resume)))
+      throw new Error("Recorded audio unavailable. No synthesis requested.");
+    if (request !== this.readingRequest || this.isExcludedContext)
+      throw new Error("Recording start cancelled.");
+    await this.audio.startPlayer(
+      {
+        filename: job.path,
+        text: "",
+        start: 0,
+        end: 0,
+        resumeChunkIndex: resume,
+      },
+      { recording: source },
+    );
+  }
+
   async playSavedReading(opts: AudioTextOptions): Promise<void> {
     this._setActiveEditor();
     if (
@@ -584,7 +613,13 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     ) {
       const job = await cache.prepare(opts);
       if (request !== this.readingRequest || this.isExcludedContext) return;
-      if (cache.revisionBaseline(job)) {
+      const baseline = cache.revisionBaseline(job);
+      if (baseline) {
+        const previous = this.audio.activeText;
+        const previousPosition =
+          cache.completedJobForActiveReading()?.id === baseline.id
+            ? Math.max(0, previous?.position ?? 0)
+            : undefined;
         this.audio.closePlayer();
         new Notice("Audio changed. Review the estimate before rendering.");
         new ArticleCacheModal(
@@ -603,6 +638,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
             });
           },
           this.version,
+          (selected) =>
+            this.playRecordedVersion(
+              selected,
+              selected.id === baseline.id ? previousPosition : undefined,
+            ),
         ).open();
         return;
       }
@@ -810,7 +850,18 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   retryCurrentSentence(): boolean {
-    const chunk = this.audio.activeText?.currentChunk;
+    const active = this.audio.activeText;
+    if (active?.audio.recording) {
+      const job = this.articleCache?.jobs.find(
+        (item) => item.id === active.audio.recording?.id,
+      );
+      if (!job) return false;
+      void this.playRecordedVersion(job, Math.max(0, active.position)).catch(
+        () => new Notice("Recorded audio unavailable. No synthesis requested."),
+      );
+      return true;
+    }
+    const chunk = active?.currentChunk;
     const begin = chunk?.timelineStartSeconds;
     const end = chunk?.timelineEndSeconds;
     const sink = this.playbackSink;
@@ -913,6 +964,13 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const request = this.readingRequest;
     try {
       const active = this.audio.activeText;
+      if (active?.audio.recording) {
+        const job = this.articleCache?.jobs.find(
+          (item) => item.id === active.audio.recording?.id,
+        );
+        if (job) await this.playRecordedVersion(job, 0);
+        return;
+      }
       let opts: AudioTextOptions | undefined;
       if (
         active?.audio.sourcePath &&
@@ -1275,6 +1333,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
           );
         },
         this.version,
+        (selected) => this.playRecordedVersion(selected),
       ).open();
     } catch (error) {
       new Notice(

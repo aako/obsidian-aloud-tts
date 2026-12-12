@@ -197,9 +197,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const visible =
     bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
   const active =
+    player.activeText?.audio.recording ||
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
+  const recorded = active?.audio.recording;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
@@ -245,6 +247,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       !view?.file ||
       view.file.path !== path ||
       !visible ||
+      recorded ||
       modal.current
     )
       return;
@@ -478,7 +481,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               <Option onClick={() => closeAndRun(() => listening.close())}>
                 Back to note
               </Option>
-            ) : app && bridge.isMobile() ? (
+            ) : app && bridge.isMobile() && !recorded ? (
               <Option onClick={() => closeAndRun(openListening)}>
                 Open Listening View
               </Option>
@@ -498,7 +501,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             >
               Follow spoken text
             </Option>
-            {position !== undefined && (
+            {!recorded && position !== undefined && (
               <Option
                 onClick={() =>
                   closeAndRun(() => {
@@ -669,6 +672,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   );
   const transport = (
     <div className="tts-v3-player" role="group" aria-label="Aloud player">
+      {recorded && (
+        <div className="tts-v3-detail">Recorded version · {recorded.path}</div>
+      )}
       <PlaybackTimeline
         key={path}
         state={state}
@@ -695,9 +701,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           onClick={(event) => show("sentence", event.currentTarget)}
         >
           <small>
-            {settings.settings.chunkType === "paragraph"
-              ? "Paragraph"
-              : "Sentence"}
+            {recorded
+              ? "Chunk"
+              : settings.settings.chunkType === "paragraph"
+                ? "Paragraph"
+                : "Sentence"}
           </small>
           <span>
             {position === undefined ? "—" : `${position + 1}/${count}`}

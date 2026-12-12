@@ -28,6 +28,7 @@ export interface ProgressSnapshot {
   generation: number;
   latestKey: string;
   readings: Record<string, SavedReading>;
+  recordings?: Record<string, { chunk: number; updatedAt: number }>;
 }
 
 export { readingFingerprint } from "open-tts";
@@ -54,6 +55,27 @@ export function validSnapshot(value: unknown): value is ProgressSnapshot {
     Array.isArray(state.readings)
   )
     return false;
+  if (state.recordings !== undefined) {
+    if (
+      !state.recordings ||
+      typeof state.recordings !== "object" ||
+      Array.isArray(state.recordings)
+    )
+      return false;
+    const entries = Object.entries(state.recordings);
+    if (
+      entries.length > 100 ||
+      entries.some(
+        ([id, entry]) =>
+          !/^[a-f0-9]+$/.test(id) ||
+          !entry ||
+          !Number.isSafeInteger(entry.chunk) ||
+          entry.chunk < 0 ||
+          !Number.isFinite(entry.updatedAt),
+      )
+    )
+      return false;
+  }
   const keys = Object.keys(state.readings);
   if (keys.length > 100) return false;
   return keys.every((key) => {
@@ -231,6 +253,11 @@ export class ReadingProgress {
     await pending;
   }
 
+  positionForRecording(id: string, count: number): number | undefined {
+    const saved = this.state.recordings?.[id];
+    return saved && saved.chunk < count ? saved.chunk : undefined;
+  }
+
   positionFor(opts: AudioTextOptions): number | undefined {
     if (!opts.sourcePath) return undefined;
     const fingerprint = readingFingerprint(opts.text);
@@ -279,11 +306,29 @@ export class ReadingProgress {
   private capture(force: boolean): void {
     const active = this.active;
     const audio = active?.audio;
-    if (!active || !audio?.sourcePath || !audio.chunks.length) return;
+    if (!active || !audio?.chunks.length) return;
+    if (!audio.sourcePath && !audio.recording) return;
     if (active.position < 0) return; // Keep prior checkpoint if ending falsely.
     const current = Math.min(active.position, audio.chunks.length - 1);
     this.resumeFloor = Math.min(this.resumeFloor, current);
     const conservative = Math.max(this.resumeFloor, current - 1);
+    if (audio.recording) {
+      const id = audio.recording.id;
+      const previous = this.state.recordings?.[id];
+      if (!force && previous?.chunk === conservative) return;
+      const entries = {
+        ...this.state.recordings,
+        [id]: { chunk: conservative, updatedAt: Date.now() },
+      };
+      this.state.recordings = Object.fromEntries(
+        Object.entries(entries)
+          .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+          .slice(0, 100),
+      );
+      this.persistCapture();
+      return;
+    }
+    if (!audio.sourcePath) return;
     const chunk = audio.chunks[conservative];
     if (!chunk) return;
     const fingerprint = audio.sourceFingerprint;
@@ -310,6 +355,10 @@ export class ReadingProgress {
     };
     this.state.latestKey = key;
     this.trimReadings();
+    this.persistCapture();
+  }
+
+  private persistCapture(): void {
     this.state.generation += 1;
     const slot = this.files[this.state.generation % 2];
     const payload = JSON.stringify(this.state);

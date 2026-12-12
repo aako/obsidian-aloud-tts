@@ -21,6 +21,7 @@ export class ArticleCacheModal extends Modal {
     private selected?: ArticleJob,
     private onListen?: (job: ArticleJob) => Promise<void>,
     private version?: string,
+    private onRecordedListen?: (job: ArticleJob) => Promise<void>,
   ) {
     super(app);
   }
@@ -34,6 +35,14 @@ export class ArticleCacheModal extends Modal {
         initial={this.selected}
         onListen={this.onListen}
         version={this.version}
+        onRecordedListen={
+          this.onRecordedListen
+            ? async (job) => {
+                await this.onRecordedListen!(job);
+                this.close();
+              }
+            : undefined
+        }
       />,
     );
   }
@@ -48,12 +57,14 @@ export const ArticleCacheView = observer(
     settings,
     initial,
     onListen,
+    onRecordedListen,
     version,
   }: {
     manager: ArticleCache;
     settings: TTSPluginSettingsStore;
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
+    onRecordedListen?: (job: ArticleJob) => Promise<void>;
     version?: string;
   }): React.ReactElement => {
     // Manage has no implicit job. A prior unrelated article must never be
@@ -63,6 +74,7 @@ export const ArticleCacheView = observer(
     const selectedId = React.useRef(id);
     selectedId.current = id;
     const job = manager.jobs.find((item) => item.id === id);
+    const baseline = job ? manager.revisionBaseline?.(job) : undefined;
     const [estimate, setEstimate] = React.useState<CacheEstimate>();
     const [estimatedId, setEstimatedId] = React.useState("");
     const [consent, setConsent] = React.useState(false);
@@ -492,6 +504,24 @@ export const ArticleCacheView = observer(
                 Review Current Whole Note
               </button>
               {exportMessage && <p role="status">{exportMessage}</p>}
+              {onRecordedListen && baseline && (
+                <button
+                  type="button"
+                  disabled={busy || manager.isBusy || exportingMp3}
+                  onClick={() => run(() => onRecordedListen(baseline))}
+                >
+                  Continue with Existing Recording
+                </button>
+              )}
+              {onRecordedListen && canExport && (
+                <button
+                  type="button"
+                  disabled={busy || manager.isBusy || exportingMp3}
+                  onClick={() => run(() => onRecordedListen(job))}
+                >
+                  Listen to Recorded Version (no synthesis)
+                </button>
+              )}
               {onListen && (
                 <button
                   type="button"
