@@ -39,6 +39,7 @@ export class TTSSettingTab extends PluginSettingTab {
             player={this.mainPlayer}
             version={this.installedVersion}
           />
+          <ListeningViewSetting store={this.settings} />
           <ExclusionSettings store={this.settings} />
         </div>
       </ObsidianTooltipProvider>,
@@ -50,6 +51,36 @@ export class TTSSettingTab extends PluginSettingTab {
     this.containerRoot = null;
   }
 }
+
+const ListeningViewSetting = observer(function ListeningViewSetting({
+  store,
+}: {
+  store: TTSPluginSettingsStore;
+}) {
+  const [error, setError] = React.useState("");
+  return (
+    <section>
+      <h3>Listening View</h3>
+      <label>
+        <input
+          type="checkbox"
+          checked={store.settings.autoOpenListeningView}
+          onChange={(event) => {
+            setError("");
+            void store
+              .updateSettings({
+                autoOpenListeningView: event.currentTarget.checked,
+              })
+              .catch(() => setError("Could not save Listening View setting."));
+          }}
+        />
+        Open Listening View automatically
+      </label>
+      <p>On mobile, open the reader when a new listening session begins.</p>
+      <p role="status">{error}</p>
+    </section>
+  );
+});
 
 const exclusionExamples = [
   "path: Private/",
