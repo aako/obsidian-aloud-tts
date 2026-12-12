@@ -1,0 +1,51 @@
+name: Kokoro isolated FP32 inference
+on:
+  push:
+    branches: [experiment/kokoro-fp32-inference]
+    paths:
+      - 'experiments/kokoro/**'
+      - '.github/workflows/kokoro-experiment.yml'
+      - 'scripts/install_kokoro_assets.py'
+      - 'packages/obsidian/src/kokoro-assets.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inference:
+    if: github.ref == 'refs/heads/experiment/kokoro-fp32-inference'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve experimental runtime
+        working-directory: experiments/kokoro
+        run: npm install --no-audit --no-fund
+      - name: Stage pinned public model assets (runner only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          vault="$HOME/Work/Kokoro-experiment"
+          mkdir -p "$vault/.obsidian"
+          python3 scripts/install_kokoro_assets.py "$vault" --precision fp32 --voice am_onyx --apply
+          folder="$vault/_Aloud Models/Kokoro/v1.0-fp32"
+          revision="$(node -p 'require("./packages/obsidian/src/kokoro-assets.json").revision')"
+          for file in config.json tokenizer.json tokenizer_config.json; do
+            curl --fail --location --retry 2 --max-time 60 --output "$folder/$file" "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/$revision/$file"
+          done
+          sha256sum "$folder/"*.json
+      - name: Run real offline-model FP32 inference
+        run: node experiments/kokoro/inference.mjs "$HOME/Work/Kokoro-experiment/_Aloud Models/Kokoro/v1.0-fp32" "$RUNNER_TEMP/kokoro-output" fp32 am_onyx
+      - name: Preserve audition samples, report and dependency resolution
+        uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-fp32-cpu-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/kokoro-output/
+            experiments/kokoro/package-lock.json
+          if-no-files-found: error
+          retention-days: 14

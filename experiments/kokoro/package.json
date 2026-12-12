@@ -1,0 +1,10 @@
+{
+  "name": "aloud-kokoro-experiment",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "dependencies": {
+    "@huggingface/transformers": "3.5.1",
+    "kokoro-js": "1.2.1"
+  }
+}
