@@ -53,6 +53,13 @@ export class TTSSettingTab extends PluginSettingTab {
   }
 }
 
+const exclusionExamples = [
+  "path: Private/",
+  "path: Example.md",
+  "property: aloud_disabled = true",
+  "view: custom-player",
+].join("\n");
+
 function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
   const [draft, setDraft] = React.useState(
     typeof store.settings.contextExclusions === "string"
@@ -65,15 +72,10 @@ function ExclusionSettings({ store }: { store: TTSPluginSettingsStore }) {
     <details>
       <summary>Advanced</summary>
       <h3>Exclusions</h3>
-      <p className="setting-item-description">
-        Any matching rule excludes the note or view.\n        <br />\n        Use one rule per line. Folder paths end with a slash.\n        <br />\n        Quote string property values.
-      </p>
-      <pre>
-        {"path: Private/\n"}
-        {"path: Example.md\n"}
-        {"property: aloud_disabled = true\n"}
-        {"view: custom-player"}
-      </pre>
+      <p>Any matching rule excludes the note or view.</p>
+      <p>Use one rule per line. End folder paths with a slash.</p>
+      <p>Quote string property values.</p>
+      <pre>{exclusionExamples}</pre>
       <textarea
         aria-label="Exclusion rules"
         rows={5}
