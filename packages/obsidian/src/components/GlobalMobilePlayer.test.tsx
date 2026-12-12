@@ -439,6 +439,49 @@ describe("global phone dock", () => {
     }
   });
 
+  it("offers Listening View for a recorded version of the open note without claiming text alignment", async () => {
+    const player = samplePlayer(true);
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    Object.assign(player.activeText!.audio, {
+      sourcePath: undefined,
+      recording: {
+        id: "saved",
+        path: bridge.activeMarkdownPath,
+        count: 85,
+        read: vi.fn(),
+      },
+    });
+    const app = {} as App;
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.getByText("Open Listening View")).toBeTruthy();
+    expect(screen.queryByText("Follow spoken text")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    view.rerender(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
+        app={app}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.queryByText("Open Listening View")).toBeNull();
+    expect(player.activeText?.pause).not.toHaveBeenCalled();
+  });
+
   it("shows live activity and exposes existing actions in Listening Options", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
