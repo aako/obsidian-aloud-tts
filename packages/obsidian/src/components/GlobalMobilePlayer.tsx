@@ -415,11 +415,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "diagnostics" ||
-        (disclosure.page === "speed" &&
-          disclosure.anchor.dataset.disclosure === "more")
-          ? () => show("more")
-          : undefined
+        disclosure.page === "diagnostics"
+          ? () => show("advanced")
+          : ["reading", "prepare", "advanced"].includes(disclosure.page)
+            ? () => show("more")
+            : undefined
       }
     >
       {disclosure.page === "sentence" && (
@@ -518,27 +518,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       )}
       {disclosure.page === "more" && (
         <>
-          {(playbackStatus(state) || bridge.preparationProgressLabel?.()) && (
-            <p className="tts-v3-detail">
-              {playbackStatus(state) || bridge.preparationProgressLabel?.()}
-            </p>
-          )}
-          {state.detail && (
-            <p className="tts-v3-detail is-error">{state.detail}</p>
-          )}
           <div className="tts-v3-group">
-            <Option onClick={() => show("speed")} end={playbackRateLabel(rate)}>
-              Playback speed
-            </Option>
-            {listening ? (
-              <Option onClick={() => closeAndRun(() => listening.close())}>
-                Back to note
-              </Option>
-            ) : app && bridge.isMobile() && canReadNote ? (
-              <Option onClick={() => closeAndRun(openListening)}>
+            {!listening && app && bridge.isMobile() && canReadNote && (
+              <Option onClick={() => closeAndRun(openListening)} end="›">
                 Open Listening View
               </Option>
-            ) : null}
+            )}
             {!recorded && (
               <Option
                 onClick={
@@ -546,22 +531,17 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                     ? () => setFollowing(!following)
                     : actions.toggleAutoscroll
                 }
-                end={
-                  (listening ? following : player.autoScrollEnabled)
-                    ? "On"
-                    : "Off"
-                }
+                end={(listening ? following : player.autoScrollEnabled) ? "On" : "Off"}
                 pressed={listening ? following : player.autoScrollEnabled}
               >
                 Follow spoken text
               </Option>
             )}
-            {!recorded && position !== undefined && (
+            {!listening && !recorded && position !== undefined && (
               <Option
                 onClick={() =>
                   closeAndRun(() => {
-                    if (listening) returnToText();
-                    else if (bridge.jumpToPlayingLine())
+                    if (bridge.jumpToPlayingLine())
                       player.enableAutoScrollAndScrollToCurrent();
                   })
                 }
@@ -569,54 +549,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Return to spoken text
               </Option>
             )}
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => bridge.playSelection(selection.current))
-                  }
-                >
-                  Play selection or from cursor
-                </Option>
-                <Option
-                  onClick={() => closeAndRun(() => void bridge.playDocument())}
-                >
-                  Play whole note from start
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(
-                      () => void bridge.playFromHere(selection.current),
-                    )
-                  }
-                >
-                  Play from here to end
-                </Option>
-              </>
-            )}
-            {bridge.hasSavedReading() && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.resumeSavedReading())
-                }
-              >
-                Resume saved reading
-              </Option>
-            )}
-            {(phase !== "idle" || bridge.hasSavedReading()) && (
-              <Option
-                onClick={() => closeAndRun(() => void bridge.startOver())}
-              >
-                Start over
-              </Option>
-            )}
-            {phase !== "idle" && (
-              <Option onClick={() => closeAndRun(() => actions.stop())}>
-                Stop playback
-              </Option>
-            )}
-          </div>
-          <div className="tts-v3-group">
             {active && bridge.openSleepTimer && (
               <Option
                 onClick={() => closeAndRun(() => bridge.openSleepTimer?.())}
@@ -625,75 +557,95 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Sleep Timer
               </Option>
             )}
-            <Option onClick={() => show("diagnostics")} end="›">
-              Playback diagnostics
+            <Option onClick={() => show("reading")} end="›">
+              Read from…
+            </Option>
+          </div>
+          <h3 className="tts-v3-section-label">Audio</h3>
+          <div className="tts-v3-group">
+            <Option onClick={() => show("prepare")} end="›">
+              Prepare audio
+            </Option>
+            <Option
+              onClick={() => closeAndRun(() => void bridge.openArticleCache("manage"))}
+              end="›"
+            >
+              Audio library
             </Option>
             {settings.settings.modelProvider === "speechify" &&
               bridge.openPronunciationDictionary && (
                 <Option
-                  onClick={() =>
-                    closeAndRun(() => bridge.openPronunciationDictionary?.())
-                  }
+                  onClick={() => closeAndRun(() => bridge.openPronunciationDictionary?.())}
+                  end="›"
                 >
                   Pronunciation dictionary
                 </Option>
               )}
-            <Option onClick={() => closeAndRun(() => bridge.openSettings())}>
+          </div>
+          <h3 className="tts-v3-section-label">Settings</h3>
+          <div className="tts-v3-group">
+            <Option onClick={() => closeAndRun(() => bridge.openSettings())} end="›">
               Aloud settings
             </Option>
-            {!listening && (
-              <Option
-                onClick={() => closeAndRun(() => void bridge.playClipboard())}
-              >
-                Play from clipboard (may use TTS)
-              </Option>
-            )}
-            {seekTime && playlistElapsed !== undefined && (
-              <>
-                <Option onClick={() => seekTime(playlistElapsed - 15)}>
-                  Back 15 seconds
-                </Option>
-                <Option onClick={() => seekTime(playlistElapsed + 15)}>
-                  Forward 15 seconds
-                </Option>
-              </>
-            )}
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("document"))
-                  }
-                >
-                  Prepare entire article
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("selection"))
-                  }
-                >
-                  Prepare selection
-                </Option>
-                {bridge.hasSavedReading() && (
-                  <Option
-                    onClick={() =>
-                      closeAndRun(() => void bridge.openArticleCache("saved"))
-                    }
-                  >
-                    Prepare saved reading
-                  </Option>
-                )}
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("manage"))
-                  }
-                >
-                  Manage article cache
-                </Option>
-              </>
-            )}
+            <Option onClick={() => show("advanced")} end="›">
+              Advanced
+            </Option>
           </div>
         </>
+      )}
+      {disclosure.page === "reading" && (
+        <div className="tts-v3-group">
+          {!listening && (
+            <>
+              <Option onClick={() => closeAndRun(() => bridge.playSelection(selection.current))}>
+                Play selection or from cursor
+              </Option>
+              <Option onClick={() => closeAndRun(() => void bridge.playDocument())}>
+                Play whole note from start
+              </Option>
+              <Option onClick={() => closeAndRun(() => void bridge.playFromHere(selection.current))}>
+                Play from here to end
+              </Option>
+              <Option onClick={() => closeAndRun(() => void bridge.playClipboard())}>
+                Play from clipboard (may use TTS)
+              </Option>
+            </>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option onClick={() => closeAndRun(() => void bridge.resumeSavedReading())}>
+              Resume last saved reading
+            </Option>
+          )}
+          {(recorded || listening) && (phase !== "idle" || bridge.hasSavedReading()) && (
+            <Option onClick={() => closeAndRun(() => void bridge.startOver())}>
+              Start recording over
+            </Option>
+          )}
+        </div>
+      )}
+      {disclosure.page === "prepare" && (
+        <div className="tts-v3-group">
+          <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("document"))}>
+            Entire note
+          </Option>
+          {!listening && (
+            <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("selection"))}>
+              Selection
+            </Option>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("saved"))}>
+              Last saved reading
+            </Option>
+          )}
+        </div>
+      )}
+      {disclosure.page === "advanced" && (
+        <div className="tts-v3-group">
+          <Option onClick={() => show("diagnostics")} end="›">
+            Playback diagnostics
+          </Option>
+        </div>
       )}
       {disclosure.page === "diagnostics" && (
         <>
@@ -736,7 +688,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const transport = (
     <div className="tts-v3-player" role="group" aria-label="Aloud player">
       {recorded && (
-        <div className="tts-v3-detail">Recorded version · {recorded.path}</div>
+        <div className="tts-v3-recording-label" title={recorded.path}>
+          {recorded.path === path
+            ? "Previous recording"
+            : `Playing: ${recorded.path.split("/").pop()?.replace(/\.md$/, "")}`}
+        </div>
       )}
       <PlaybackTimeline
         key={path}
@@ -787,6 +743,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           disabled={position === undefined || position >= count - 1}
           run={() => step(1)}
         />
+        <div className="tts-v3-secondary-controls">
         <button
           type="button"
           className="tts-v3-speed"
@@ -798,6 +755,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           {playbackRateLabel(rate)}
         </button>
         {!listening && more}
+        </div>
         <button
           hidden
           data-disclosure="diagnostics"

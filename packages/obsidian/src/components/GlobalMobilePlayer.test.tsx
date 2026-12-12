@@ -350,6 +350,7 @@ describe("global phone dock", () => {
       const more = screen.getByRole("button", { name: "More Aloud controls" });
       fireEvent.pointerDown(more);
       fireEvent.click(more);
+      fireEvent.click(screen.getByText("Read from…"));
       fireEvent.click(
         screen.getByRole("button", { name: "Play from here to end" }),
       );
@@ -426,7 +427,10 @@ describe("global phone dock", () => {
       expect(
         screen.getByRole("dialog", { name: "Listening Options" }),
       ).toBeTruthy();
-      expect(screen.getByText("Manage article cache")).toBeTruthy();
+      expect(screen.getByText("Audio library")).toBeTruthy();
+      expect(screen.queryByText("Playback speed")).toBeNull();
+      expect(screen.queryByText("Stop playback")).toBeNull();
+      expect(screen.queryByText("Play whole note from start")).toBeNull();
       expect(screen.queryByText("Playback engine")).toBeNull();
       expect(screen.queryByText("Open Saved Prepared Player")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -521,6 +525,7 @@ describe("global phone dock", () => {
         screen.getByRole("button", { name: "More Aloud controls" }),
       );
     more();
+    fireEvent.click(screen.getByText("Advanced"));
     fireEvent.click(screen.getByText("Playback diagnostics"));
     expect(
       screen.getByText("Buffered ahead: 30.0 s of media audio."),
@@ -536,6 +541,7 @@ describe("global phone dock", () => {
     fireEvent.click(screen.getByText("Pronunciation dictionary"));
     expect(bridge.openPronunciationDictionary).toHaveBeenCalledOnce();
     more();
+    fireEvent.click(screen.getByText("Read from…"));
     fireEvent.click(screen.getByText("Play from clipboard (may use TTS)"));
     expect(bridge.playClipboard).toHaveBeenCalledOnce();
     more();
@@ -635,7 +641,7 @@ describe("global phone dock", () => {
     expect(
       screen.getByRole("dialog", { name: "Listening Options" }),
     ).toBeTruthy();
-    expect(screen.getByText("Manage article cache")).toBeTruthy();
+    expect(screen.getByText("Audio library")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });

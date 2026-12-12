@@ -565,7 +565,9 @@ export class WebAudioSink implements AudioSink {
       // A synchronous quota rejection happens before append starts. Retry
       // once only after an actual safe eviction. Async errors remain ambiguous.
       if (
-        !(error instanceof Error) ||
+        typeof error !== "object" ||
+        error === null ||
+        !("name" in error) ||
         error.name !== "QuotaExceededError" ||
         !(await this._evictOldBufferData(5))
       )

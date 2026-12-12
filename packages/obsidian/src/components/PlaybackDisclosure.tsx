@@ -6,12 +6,18 @@ export type PlaybackDisclosurePage =
   | "sentence"
   | "speed"
   | "more"
+  | "reading"
+  | "prepare"
+  | "advanced"
   | "diagnostics";
 
 const titles: Record<PlaybackDisclosurePage, string> = {
   sentence: "Go to Sentence",
   speed: "Playback Speed",
   more: "Listening Options",
+  reading: "Read from",
+  prepare: "Prepare Audio",
+  advanced: "Advanced",
   diagnostics: "Playback Diagnostics",
 };
 
