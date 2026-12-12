@@ -14,11 +14,13 @@ interface Gesture {
 
 export function PlaybackTimeline({
   state,
+  playbackRate,
   seek,
   sentenceAtTime,
   onScrub,
 }: {
   state: PlaybackPresentation;
+  playbackRate?: number;
   seek?: (seconds: number) => void;
   sentenceAtTime?: (seconds: number) => number | undefined;
   onScrub?: (scrubbing: boolean) => void;
@@ -58,6 +60,14 @@ export function PlaybackTimeline({
     previewPosition === undefined
       ? playbackStatus(state)
       : `Sentence ${previewPosition + 1}`;
+  const remaining =
+    hasTiming &&
+    !state.durationIsPartial &&
+    playbackRate !== undefined &&
+    Number.isFinite(playbackRate) &&
+    playbackRate > 0
+      ? `${formatPlaybackTime((duration - (pending ?? current)) / playbackRate)} left`
+      : undefined;
   const at = (seconds: number): string =>
     `${duration ? Math.max(0, Math.min(100, (seconds / duration) * 100)) : 0}%`;
   const timeAt = (x: number): number => {
@@ -318,7 +328,9 @@ export function PlaybackTimeline({
         </span>
         <span className={state.phase === "failed" ? "is-error" : undefined}>
           {status === "Available offline" && <span aria-hidden="true">✓ </span>}
-          {status}
+          {remaining && (!status || status === "Available offline")
+            ? remaining
+            : status}
         </span>
         <span>
           {chunkProgress
