@@ -129,6 +129,7 @@ export function ListeningView({
   position,
   timeForSentence,
   following,
+  recordedVersion = false,
   setFollowing,
   returnRequest,
   returnToText,
@@ -141,6 +142,7 @@ export function ListeningView({
   position?: number;
   timeForSentence?: (index: number) => number | undefined;
   following: boolean;
+  recordedVersion?: boolean;
   setFollowing: (follow: boolean) => void;
   returnRequest: number;
   returnToText: () => void;
@@ -270,6 +272,9 @@ export function ListeningView({
         }}
       >
         {shownTitle !== modal.title && <h1>{modal.title}</h1>}
+        {recordedVersion && (
+          <p role="status">Previous recording. Text may differ; spoken-text tracking is unavailable.</p>
+        )}
         {prose}
       </article>
       {transport}

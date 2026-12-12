@@ -353,7 +353,7 @@ export class WebAudioSink implements AudioSink {
     );
   }
 
-  static async create(): Promise<WebAudioSink> {
+  static async create(maxBufferBehindSeconds = 60): Promise<WebAudioSink> {
     const preferMMS = false;
     const managedMediaSource = (window as WindowWithManagedMediaSource)
       .ManagedMediaSource;
@@ -376,12 +376,16 @@ export class WebAudioSink implements AudioSink {
 
     const sourceBuffer = audioSource.addSourceBuffer("audio/mpeg");
     await onceBuffUpdateEnd(sourceBuffer);
-    const sink = new WebAudioSink(audio, sourceBuffer);
+    const sink = new WebAudioSink(audio, sourceBuffer, maxBufferBehindSeconds);
     sink._objectUrl = objectUrl;
     return sink;
   }
 
-  constructor(_audio: HTMLAudioElement, _sourceBuffer: SourceBuffer) {
+  constructor(
+    _audio: HTMLAudioElement,
+    _sourceBuffer: SourceBuffer,
+    private readonly maxBufferBehindSeconds = 60,
+  ) {
     this._audio = _audio;
     this._sourceBuffer = _sourceBuffer;
     mobx.makeObservable(this, {
@@ -546,43 +550,68 @@ export class WebAudioSink implements AudioSink {
     data: ArrayBuffer,
   ): Promise<MediaAppendRange | void> {
     await onceBuffUpdateEnd(this._sourceBuffer);
+    // Free played media before append, when WebKit still has capacity for
+    // bookkeeping. Never trim the current or future audio.
+    await this._evictOldBufferData();
     const buffered = this._sourceBuffer.buffered;
     const start = buffered.length > 0 ? buffered.end(buffered.length - 1) : 0;
     if (buffered.length > 0) {
       this._sourceBuffer.timestampOffset = start;
       await onceBuffUpdateEnd(this._sourceBuffer);
     }
-    this._sourceBuffer.appendBuffer(data);
+    try {
+      this._sourceBuffer.appendBuffer(data);
+    } catch (error) {
+      // A synchronous quota rejection happens before append starts. Retry
+      // once only after an actual safe eviction. Async errors remain ambiguous.
+      if (
+        !(error instanceof Error) ||
+        error.name !== "QuotaExceededError" ||
+        !(await this._evictOldBufferData(5))
+      )
+        throw error;
+      this.recordPlaybackEvent("buffer-quota-retry");
+      this._sourceBuffer.appendBuffer(data);
+    }
     await onceBuffUpdateEnd(this._sourceBuffer);
     const updated = this._sourceBuffer.buffered;
     const last = updated.length - 1;
     const end = last >= 0 ? updated.end(last) : start;
     const contiguous = last >= 0 && updated.start(last) <= start + 0.002;
-    await this._evictOldBufferData();
     this.loopCheckCompletion();
     this._updateTrackStatus();
     if (contiguous && Number.isFinite(end) && end > start)
       return { start, end };
   }
 
-  private static readonly MAX_BUFFER_BEHIND_SECS = 60;
-
-  private async _evictOldBufferData(): Promise<void> {
+  private async _evictOldBufferData(
+    keepBehind = this.maxBufferBehindSeconds,
+  ): Promise<boolean> {
     try {
       const buffered = this._sourceBuffer.buffered;
-      if (buffered.length === 0 || this.isPlaybackStalled) return;
+      if (
+        buffered.length === 0 ||
+        this.isPlaybackStalled ||
+        this._audio.seeking ||
+        this._sourceBuffer.updating ||
+        this.hasInvalidNativePosition()
+      )
+        return false;
 
       const currentTime = this._audio.currentTime;
       const bufferStart = buffered.start(0);
-      const behindAmount = currentTime - bufferStart;
-
-      if (behindAmount > WebAudioSink.MAX_BUFFER_BEHIND_SECS) {
-        const removeEnd = currentTime - WebAudioSink.MAX_BUFFER_BEHIND_SECS;
-        this._sourceBuffer.remove(bufferStart, removeEnd);
-        await onceBuffUpdateEnd(this._sourceBuffer);
-      }
+      const removeEnd = currentTime - keepBehind;
+      if (!Number.isFinite(removeEnd) || removeEnd <= bufferStart)
+        return false;
+      this._sourceBuffer.remove(bufferStart, removeEnd);
+      await onceBuffUpdateEnd(this._sourceBuffer);
+      return (
+        this._sourceBuffer.buffered.length > 0 &&
+        this._sourceBuffer.buffered.start(0) > bufferStart
+      );
     } catch (e) {
       console.warn("Failed to evict old SourceBuffer data:", e);
+      return false;
     }
   }
 

@@ -251,6 +251,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       ? player.activeText
       : undefined;
   const recorded = active?.audio.recording;
+  const canReadNote = !recorded || recorded.path === path;
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
@@ -284,9 +285,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [path, visible, close]);
 
   React.useLayoutEffect(() => {
-    if (modal.current && (recorded || !visible || modal.current.path !== path))
+    if (modal.current && (!canReadNote || !visible || modal.current.path !== path))
       modal.current.close();
-  }, [path, visible, recorded]);
+  }, [path, visible, canReadNote]);
   React.useEffect(() => () => modal.current?.close(), []);
 
   const openListening = (): void => {
@@ -296,7 +297,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       !view?.file ||
       view.file.path !== path ||
       !visible ||
-      recorded ||
+      !canReadNote ||
       modal.current
     )
       return;
@@ -312,7 +313,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       }
       modal.current = next;
       bridge.setListeningViewOpen?.(true);
-      setFollowing(player.autoScrollEnabled);
+      setFollowing(!recorded && player.autoScrollEnabled);
       next.open();
       setListening(next);
     } catch {
@@ -530,26 +531,28 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               <Option onClick={() => closeAndRun(() => listening.close())}>
                 Back to note
               </Option>
-            ) : app && bridge.isMobile() && !recorded ? (
+            ) : app && bridge.isMobile() && canReadNote ? (
               <Option onClick={() => closeAndRun(openListening)}>
                 Open Listening View
               </Option>
             ) : null}
-            <Option
-              onClick={
-                listening
-                  ? () => setFollowing(!following)
-                  : actions.toggleAutoscroll
-              }
-              end={
-                (listening ? following : player.autoScrollEnabled)
-                  ? "On"
-                  : "Off"
-              }
-              pressed={listening ? following : player.autoScrollEnabled}
-            >
-              Follow spoken text
-            </Option>
+            {!recorded && (
+              <Option
+                onClick={
+                  listening
+                    ? () => setFollowing(!following)
+                    : actions.toggleAutoscroll
+                }
+                end={
+                  (listening ? following : player.autoScrollEnabled)
+                    ? "On"
+                    : "Off"
+                }
+                pressed={listening ? following : player.autoScrollEnabled}
+              >
+                Follow spoken text
+              </Option>
+            )}
             {!recorded && position !== undefined && (
               <Option
                 onClick={() =>
@@ -814,9 +817,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     <ListeningView
       modal={listening}
       article={active?.audio}
-      position={highlightPosition}
-      timeForSentence={state.duration ? timeForSentence : undefined}
-      following={following}
+      position={recorded ? undefined : highlightPosition}
+      timeForSentence={!recorded && state.duration ? timeForSentence : undefined}
+      following={!recorded && following}
+      recordedVersion={!!recorded}
       setFollowing={setFollowing}
       returnRequest={returnRequest}
       returnToText={returnToText}

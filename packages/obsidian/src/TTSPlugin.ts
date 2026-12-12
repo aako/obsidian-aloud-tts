@@ -7,6 +7,7 @@ import {
   Modal,
   Setting,
   Plugin,
+  Platform,
   Notice,
   TFile,
   TFolder,
@@ -657,7 +658,7 @@ export default class TTSPlugin extends Plugin {
       () => this.settings.settings.persistentCacheFolder,
       () => this.settings.settings.persistentCacheMaxMB,
     );
-    const audio = await WebAudioSink.create();
+    const audio = await WebAudioSink.create(Platform.isMobile ? 20 : 60);
     audio.onPlaybackFailure = (error: unknown): void => {
       const name = error instanceof Error ? error.name : "UnknownError";
       console.warn("Aloud audio: playback could not resume", {
@@ -692,7 +693,9 @@ export default class TTSPlugin extends Plugin {
       chunkLoader: (system) => new ChunkLoader({ system }),
       config: () => ({
         backgroundLoaderIntervalMillis: 1000,
-        playbackBuffer: { listeningSeconds: 120, maxChunks: 64 },
+        playbackBuffer: Platform.isMobile
+          ? { listeningSeconds: 60, maxChunks: 32 }
+          : { listeningSeconds: 120, maxChunks: 64 },
         useNativeAppendTiming: true,
         onVerifiedAppend: (active, position, key, duration) =>
           this.articleCache?.recordVerifiedAppend(
