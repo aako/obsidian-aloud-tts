@@ -105,7 +105,9 @@ export default class TTSPlugin extends Plugin {
           this.player.exportProgress ||
           this.articleCache?.isBusy
         ) {
-          new Notice("Stop playback and rendering before verifying model files.");
+          new Notice(
+            "Stop playback and rendering before verifying model files.",
+          );
           return;
         }
         button.setDisabled(true);

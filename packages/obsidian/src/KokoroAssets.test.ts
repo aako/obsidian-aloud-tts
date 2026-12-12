@@ -37,7 +37,9 @@ describe("model asset verification", () => {
     expect(await verifyModelAsset(adapter, "Models", asset)).toBe("missing");
     expect(adapter.readBinary).not.toHaveBeenCalled();
     adapter.exists.mockResolvedValue(true);
-    expect(await verifyModelAsset(adapter, "Models", asset)).toBe("unavailable");
+    expect(await verifyModelAsset(adapter, "Models", asset)).toBe(
+      "unavailable",
+    );
   });
 
   it("rejects unsafe asset references before any filesystem access", async () => {

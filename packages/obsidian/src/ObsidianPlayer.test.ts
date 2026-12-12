@@ -55,7 +55,11 @@ describe("ObsidianPlayer", () => {
         getAudio: vi.fn().mockResolvedValue(null),
         saveAudio: vi.fn(),
       };
-      const cache = configurableAudioCache(app, settingsStore, persistent as any);
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+      );
       const local = { model: "local", audioPersistence: "temporary" as const };
       try {
         expect(await cache.getAudio("Hello", local, "mp3")).toBeNull();
