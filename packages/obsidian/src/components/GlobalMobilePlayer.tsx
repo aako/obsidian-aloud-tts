@@ -61,6 +61,10 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("file-open", this.onWorkspaceChange);
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
+      if (this.mobile) {
+        window.visualViewport?.addEventListener("resize", this.onWorkspaceChange);
+        document.addEventListener("transitionend", this.onNavigationTransition);
+      }
       this.disposeMountSettings = reaction(
         () => [
           settings.settings.floatingPlayerPosition,
@@ -116,6 +120,7 @@ export class GlobalMobilePlayerHost {
       this.mobile && this.settings.settings.floatingPlayerPosition === "top";
     this.container.dataset.placement = top ? "top" : "bottom";
     this.container.style.marginTop = "0px";
+    this.container.style.marginBottom = "0px";
     if (top) {
       if (content.firstElementChild !== this.container)
         content.prepend(this.container);
@@ -135,10 +140,44 @@ export class GlobalMobilePlayerHost {
         obstruction - this.container.getBoundingClientRect().top,
       );
       if (gap > 0) this.container.style.marginTop = `${gap}px`;
-    } else if (content.lastElementChild !== this.container) {
-      content.append(this.container);
+    } else {
+      if (content.lastElementChild !== this.container)
+        content.append(this.container);
+      if (this.mobile) {
+        const pane = content.getBoundingClientRect();
+        let bottom = pane.bottom;
+        const doc = content.ownerDocument;
+        const win = doc.defaultView ?? window;
+        for (const nav of doc.querySelectorAll<HTMLElement>(".mobile-navbar")) {
+          const style = win.getComputedStyle(nav);
+          const bounds = nav.getBoundingClientRect();
+          if (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            style.opacity !== "0" &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            bounds.left < pane.right &&
+            bounds.right > pane.left &&
+            bounds.bottom > pane.top &&
+            bounds.top < pane.bottom &&
+            bounds.top >= pane.top
+          )
+            bottom = Math.min(bottom, bounds.top);
+        }
+        const gap = Math.max(0, Math.ceil(pane.bottom - bottom));
+        if (gap > 0) this.container.style.marginBottom = `${gap}px`;
+      }
     }
   }
+
+  private readonly onNavigationTransition = (event: Event): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".mobile-navbar")
+    )
+      this.onWorkspaceChange();
+  };
 
   private readonly onWorkspaceChange = (): void => {
     this.updateMount();
@@ -154,6 +193,8 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
+    window.visualViewport?.removeEventListener("resize", this.onWorkspaceChange);
+    document.removeEventListener("transitionend", this.onNavigationTransition);
     this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();

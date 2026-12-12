@@ -126,6 +126,70 @@ describe("global phone dock", () => {
     }
   });
 
+  it("reserves only the overlap with the visible mobile navigation bar", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ floatingPlayerPosition: "bottom" });
+    const noteRoot = document.createElement("div");
+    noteRoot.innerHTML = '<div class="view-content"></div>';
+    const nav = document.createElement("div");
+    nav.className = "mobile-navbar";
+    document.body.append(noteRoot, nav);
+    const rectangle = (top: number, bottom: number): DOMRect =>
+      ({
+        top,
+        bottom,
+        height: bottom - top,
+        left: 0,
+        right: 390,
+        width: 390,
+      }) as DOMRect;
+    const content = noteRoot.querySelector<HTMLElement>(".view-content")!;
+    content.getBoundingClientRect = () => rectangle(100, 820);
+    nav.getBoundingClientRect = () => rectangle(740, 790);
+    const view = {
+      file: { path: "Articles/Whose Leash.md" },
+      containerEl: noteRoot,
+      getViewType: () => "markdown",
+    };
+    const handlers = new Map<string, () => void>();
+    const app = {
+      workspace: {
+        activeLeaf: { view },
+        getActiveViewOfType: () => view,
+        on: (name: string, handler: () => void) => handlers.set(name, handler),
+        off: (name: string) => handlers.delete(name),
+      },
+    } as unknown as App;
+    const host = new GlobalMobilePlayerHost(
+      player,
+      settings,
+      phoneBridge(),
+      app,
+    );
+    try {
+      const dock = content.querySelector<HTMLElement>(".tts-global-mobile-host");
+      expect(dock?.style.marginBottom).toBe("80px");
+      nav.style.display = "none";
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("0px");
+      nav.style.display = "";
+      nav.getBoundingClientRect = () => rectangle(820, 870);
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("0px");
+      nav.getBoundingClientRect = () => rectangle(740, 790);
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("80px");
+      await settings.updateSettings({ floatingPlayerPosition: "top" });
+      expect(dock?.style.marginBottom).toBe("0px");
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
+    } finally {
+      host.destroy();
+      noteRoot.remove();
+      nav.remove();
+    }
+  });
+
   it("honors dock position and detaches for a file picker without stopping audio", async () => {
     const player = samplePlayer(true);
     const bridge = phoneBridge();
