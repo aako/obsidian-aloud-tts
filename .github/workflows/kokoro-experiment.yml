@@ -13,7 +13,7 @@ permissions:
 jobs:
   inference:
     if: github.ref == 'refs/heads/experiment/kokoro-fp32-inference'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       ONNXRUNTIME_NODE_INSTALL_CUDA: skip
