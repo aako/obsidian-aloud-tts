@@ -48,7 +48,9 @@ export class WebAudioSink implements AudioSink {
     mediaTime: number | null;
     paused: boolean;
     hidden: boolean;
+    target?: number;
   }> = [];
+  private lastInterruption?: unknown;
 
   private readonly pipelineHistory: Array<{
     stage: AudioPipelineStage;
@@ -92,7 +94,18 @@ export class WebAudioSink implements AudioSink {
     return 0;
   }
 
-  private recordPlaybackEvent(event: string): void {
+  recordControlRequest(
+    action: "media-play" | "media-pause" | "media-next" | "media-previous",
+    position?: number,
+  ): void {
+    try {
+      this.recordPlaybackEvent(action, position);
+    } catch {
+      // Diagnostics must never block a media action.
+    }
+  }
+
+  private recordPlaybackEvent(event: string, target?: number): void {
     const value = this._audio.currentTime;
     this.playbackHistory.push({
       event,
@@ -100,12 +113,14 @@ export class WebAudioSink implements AudioSink {
       mediaTime: Number.isFinite(value) ? Math.round(value * 100) / 100 : null,
       paused: this._audio.paused,
       hidden: document.hidden,
+      target:
+        target !== undefined && Number.isFinite(target) ? target : undefined,
     });
     if (this.playbackHistory.length > 40) this.playbackHistory.shift();
   }
 
   /** Numeric media state only: no article text, vault paths, keys, or audio. */
-  getPlaybackDiagnostics(): unknown {
+  private snapshotPlayback() {
     const ranges: Array<{ start: number; end: number }> = [];
     try {
       const buffered = this._sourceBuffer.buffered;
@@ -138,6 +153,31 @@ export class WebAudioSink implements AudioSink {
       events: this.playbackHistory.slice(),
       pipeline: this.pipelineHistory.slice(),
     };
+  }
+
+  getPlaybackDiagnostics(): unknown {
+    return {
+      ...this.snapshotPlayback(),
+      lastInterruption: this.lastInterruption,
+    };
+  }
+
+  /** Preserve failure evidence independently of the rolling live history. */
+  captureInterruption(position?: number, count?: number): void {
+    try {
+      this.recordPlaybackEvent("interruption-reported");
+      this.lastInterruption = {
+        position:
+          position !== undefined && Number.isSafeInteger(position)
+            ? position
+            : undefined,
+        count:
+          count !== undefined && Number.isSafeInteger(count) ? count : undefined,
+        playback: this.snapshotPlayback(),
+      };
+    } catch {
+      // Failure reporting must not alter playback or recovery.
+    }
   }
 
   private resetHealthClock(): void {
@@ -462,6 +502,7 @@ export class WebAudioSink implements AudioSink {
   }
 
   set currentTime(value: number) {
+    this.recordPlaybackEvent("native-seek-request", value);
     this._audio.currentTime = value;
   }
 
@@ -626,6 +667,7 @@ export class WebAudioSink implements AudioSink {
   }
 
   private async clearMediaNow(): Promise<void> {
+    this.recordPlaybackEvent("buffer-reset");
     this.resetStall();
     await onceBuffUpdateEnd(this._sourceBuffer);
     if (this._sourceBuffer.buffered.length > 0) {
