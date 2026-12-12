@@ -621,7 +621,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                   void settings
                     .updateSettings({ autoOpenListeningView: !autoOpen })
                     .catch(
-                      () => new Notice("Could not save Listening View setting."),
+                      () =>
+                        new Notice("Could not save Listening View setting."),
                     );
                 }}
                 pressed={autoOpen}
