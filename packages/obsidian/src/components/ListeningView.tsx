@@ -176,6 +176,7 @@ export function ListeningView({
   article,
   position,
   timeForSentence,
+  seekSentence,
   following,
   recordedVersion = false,
   alignmentMessage,
@@ -190,6 +191,7 @@ export function ListeningView({
   article?: ListeningTrack;
   position?: number;
   timeForSentence?: (index: number) => number | undefined;
+  seekSentence?: (index: number) => void;
   following: boolean;
   recordedVersion?: boolean;
   alignmentMessage?: string;
@@ -268,9 +270,31 @@ export function ListeningView({
             {parts.map((part) => {
               const current =
                 position !== undefined && part.position === position;
+              const index = part.position;
+              const canSeek = index !== undefined && !!seekSentence;
+              const seek = (): void => {
+                if (
+                  index !== undefined &&
+                  window.getSelection()?.isCollapsed !== false
+                )
+                  seekSentence?.(index);
+              };
               return (
                 <span
                   key={part.offset}
+                  role={canSeek ? "button" : undefined}
+                  tabIndex={canSeek ? 0 : undefined}
+                  onClick={canSeek ? seek : undefined}
+                  onKeyDown={
+                    canSeek
+                      ? (event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          seek();
+                        }
+                      : undefined
+                  }
                   aria-current={
                     (current && part.offset === firstCurrentOffset) || undefined
                   }
@@ -284,7 +308,15 @@ export function ListeningView({
         </section>
       );
     });
-  }, [article, modal.title, paragraphs, position, shownTitle, timeForSentence]);
+  }, [
+    article,
+    modal.title,
+    paragraphs,
+    position,
+    shownTitle,
+    timeForSentence,
+    seekSentence,
+  ]);
 
   return (
     <div className="tts-listening-view">
