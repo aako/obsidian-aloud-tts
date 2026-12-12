@@ -64,6 +64,3 @@ class AssetInstallerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan(vault, manifest, "fp32", "am_onyx")
 
-
-if __name__ == "__main__":
-    unittest.main()

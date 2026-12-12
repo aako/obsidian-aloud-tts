@@ -8,6 +8,7 @@ import {
   type KokoroVoice,
   verifyModelAsset,
 } from "./KokoroAssets";
+import { probeKokoroRuntime, type ProbeGPU } from "./KokoroRuntimeProbe";
 import { isVaultFileExcluded } from "./ContextExclusions";
 import { createPlayerSynchronizer } from "@open-tts/ui";
 
@@ -192,6 +193,43 @@ export default class TTSPlugin extends Plugin {
           this.checkingKokoroAssets = false;
           disableSelection(false);
           disableVoice(false);
+          button.setDisabled(false);
+        }
+      }),
+    );
+    const runtimeProgress = modal.contentEl.createEl("progress");
+    runtimeProgress.max = 2;
+    runtimeProgress.value = 0;
+    const runtimeOutput = modal.contentEl.createEl("pre");
+    new Setting(modal.contentEl).addButton((button) =>
+      button.setButtonText("Probe Runtime").onClick(async () => {
+        if (
+          this.checkingKokoroAssets ||
+          this.player.activeText ||
+          this.player.exportProgress ||
+          this.articleCache?.isBusy
+        ) {
+          new Notice("Stop playback and rendering before probing the runtime.");
+          return;
+        }
+        this.checkingKokoroAssets = true;
+        button.setDisabled(true);
+        runtimeProgress.value = 0;
+        runtimeOutput.setText("Checking WASM and WebGPU…");
+        try {
+          const report = await probeKokoroRuntime(
+            (navigator as Navigator & { gpu?: ProbeGPU }).gpu,
+            typeof WebAssembly === "undefined" ? undefined : WebAssembly,
+            (done) => (runtimeProgress.value = done),
+          );
+          runtimeOutput.setText(
+            JSON.stringify(report, null, 2) +
+              "\nNo model loaded. Adapter limits are not total available memory.",
+          );
+        } catch {
+          runtimeOutput.setText("Runtime probe failed.");
+        } finally {
+          this.checkingKokoroAssets = false;
           button.setDisabled(false);
         }
       }),

@@ -104,6 +104,14 @@ priority, cancellation of obsolete work, and lazy initialization. Prefer
 WebGPU only when it works in the actual host; test a bounded WASM fallback.
 Avoid parallel model sessions and unrestricted full-note prefetch.
 
+## Host runtime probe
+
+The asset inspector also has a separate Probe Runtime action. It executes a
+minimal WASM function and requests a WebGPU adapter and device, if available,
+then destroys the device. It reports adapter buffer limits and shader-f16
+availability. This is a host feasibility check only, not a compute shader,
+ONNX runtime test, memory budget measurement or Kokoro inference benchmark.
+
 ## Acceptance before shipping
 
 Measure cold/warm startup, real-time factor, maximum memory, heat,
