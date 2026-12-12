@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { isVaultFileExcluded, matchesExclusion } from "./ContextExclusions";
 import * as mobx from "mobx";
+import { SleepTimer } from "./SleepTimer";
 import {
   App,
   Editor,
@@ -99,6 +100,8 @@ export interface ObsidianBridge
   readPlaybackDashboard?(): PlaybackDashboardSnapshot;
   openPlaybackDashboard?(): void;
   openPronunciationDictionary?(): void;
+  openSleepTimer?(): void;
+  sleepTimerLabel?(): string | undefined;
   cancelPendingReading?(): void;
   readonly isListeningViewOpen?: boolean;
   setListeningViewOpen?(open: boolean): void;
@@ -166,6 +169,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   /** Active Markdown file; reactive even when another Markdown file was open. */
   activeMarkdownPath: string | null = null;
   isExcludedContext = false;
+  private sleepDeadline: number | undefined = undefined;
+  private readonly sleepTimer = new SleepTimer((deadline) => {
+    mobx.runInAction(() => (this.sleepDeadline = deadline));
+  });
+  private disposeSleepSession?: () => void;
   private _playingIconRoot: Root | null = null;
   get detachedAudio(): boolean {
     return this.isDetachedAudio || !!this.audio.activeText?.audio.recording;
@@ -195,7 +203,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     private readonly playbackSink?: AudioSink,
     readonly openPronunciationDictionary?: () => void,
   ) {
-    mobx.makeObservable(this, {
+    mobx.makeObservable<this, "sleepDeadline">(this, {
+      sleepDeadline: mobx.observable,
       active: mobx.observable.ref,
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
@@ -213,6 +222,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       _onFileOpen: mobx.action,
       playDetached: mobx.action,
     });
+    this.disposeSleepSession = mobx.reaction(
+      () => this.audio.activeText,
+      () => this.sleepTimer.cancel(),
+    );
     this.app.workspace!.on("active-leaf-change", this._setFocusedEditor);
     this._setFocusedEditor();
     this.app.workspace!.on("layout-change", this._onLayoutChange);
@@ -505,12 +518,58 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.isListeningViewOpen = open;
   }
 
+  sleepTimerLabel(): string | undefined {
+    return this.sleepDeadline === undefined
+      ? undefined
+      : new Date(this.sleepDeadline).toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+        });
+  }
+
+  openSleepTimer(): void {
+    const active = this.audio.activeText;
+    if (!active || this.isExcludedContext) return;
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("Sleep Timer");
+    modal.contentEl.createEl("p", {
+      text: "Pause this reading after a wall-clock delay. The timer is cancelled if you start a different recording. On iOS, suspension may delay the pause until Aloud can run again.",
+    });
+    for (const minutes of [5, 10, 15, 30, 45, 60]) {
+      new Setting(modal.contentEl).addButton((button) =>
+        button.setButtonText(`${minutes} minutes`).onClick(() => {
+          if (this.audio.activeText !== active || this.isExcludedContext) {
+            modal.close();
+            return;
+          }
+          this.sleepTimer.arm(minutes, () => {
+            if (this.audio.activeText === active) active.pause();
+          });
+          modal.close();
+        }),
+      );
+    }
+    if (this.sleepDeadline !== undefined) {
+      new Setting(modal.contentEl)
+        .setName(`Pause at ${this.sleepTimerLabel()}`)
+        .addButton((button) =>
+          button.setButtonText("Turn Off").onClick(() => {
+            this.sleepTimer.cancel();
+            modal.close();
+          }),
+        );
+    }
+    modal.open();
+  }
+
   cancelPendingReading(): void {
     this.readingRequest++;
   }
 
   destroy: () => void = () => {
     this.dashboard?.close();
+    this.disposeSleepSession?.();
+    this.sleepTimer.cancel();
     this.disposeExclusions?.();
     this.cancelPendingReading();
     this.app.workspace?.off("active-leaf-change", this._setFocusedEditor);

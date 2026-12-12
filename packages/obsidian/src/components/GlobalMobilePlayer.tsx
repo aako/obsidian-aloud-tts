@@ -562,6 +562,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
           </div>
           <div className="tts-v3-group">
+            {active && bridge.openSleepTimer && (
+              <Option
+                onClick={() => closeAndRun(() => bridge.openSleepTimer?.())}
+                end={bridge.sleepTimerLabel?.() ?? "Off"}
+              >
+                Sleep Timer
+              </Option>
+            )}
             <Option onClick={() => show("diagnostics")} end="›">
               Playback diagnostics
             </Option>

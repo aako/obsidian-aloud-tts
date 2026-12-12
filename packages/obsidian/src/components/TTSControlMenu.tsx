@@ -92,6 +92,18 @@ export const TTSControlMenuContent = observer(
               {bridge.preparationProgressLabel()}
             </div>
           )}
+          {active && bridge?.openSleepTimer && (
+            <button
+              type="button"
+              className="menu-item tappable"
+              onClick={() => {
+                onClose();
+                bridge.openSleepTimer?.();
+              }}
+            >
+              Sleep Timer · {bridge.sleepTimerLabel?.() ?? "Off"}
+            </button>
+          )}
           {/* Playback controls group */}
           <div className="menu-group tts-menu-playback-group">
             <div className="tts-menu-row tts-menu-playback">
