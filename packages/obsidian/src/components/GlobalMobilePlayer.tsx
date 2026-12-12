@@ -367,6 +367,20 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     setListening(undefined);
   };
 
+  const jump = React.useCallback(
+    (index: number): void => {
+      if (
+        !active ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= active.audio.chunks.length
+      )
+        return;
+      active.setPosition(index);
+    },
+    [active],
+  );
+
   if (!visible) return null;
   const state: PlaybackPresentation = active
     ? {
@@ -402,10 +416,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   ): void => {
     const trigger = anchor ?? disclosure?.anchor;
     if (trigger) disclose({ page, anchor: trigger });
-  };
-  const jump = (index: number): void => {
-    if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    active?.setPosition(index);
   };
   const step = (direction: 1 | -1): void => {
     if (position === undefined || count < 1) return;
