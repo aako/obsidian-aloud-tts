@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ListeningViewModal } from "./ListeningView";
 import type { AudioStore } from "open-tts";
 import type { App } from "obsidian";
 import {
@@ -45,6 +46,39 @@ function phoneBridge() {
   };
 }
 
+// The generic Obsidian test Modal has no real DOM. Give only the reader
+// modal a minimal host here, retaining the real React reader implementation.
+vi.mock("./ListeningView", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ListeningView")>();
+  return {
+    ...actual,
+    ListeningViewModal: class {
+      readonly contentEl = document.createElement("div");
+      readonly path: string;
+      readonly title = "Whose Leash";
+      readonly source = "This is an article.";
+      readonly contentStart = 0;
+      constructor(
+        _app: unknown,
+        origin: { file: { path: string } },
+        private readonly dismissed: (reason: string) => void,
+      ) {
+        this.path = origin.file.path;
+      }
+      open() {
+        document.body.append(this.contentEl);
+      }
+      close() {
+        this.closeWithReason("reader-close-host");
+      }
+      closeWithReason(reason: string) {
+        this.contentEl.remove();
+        this.dismissed(reason);
+      }
+    },
+  };
+});
+
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
     show(): void {
@@ -60,6 +94,86 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
+  it("opens the reader once for new foreground playback and respects manual dismissal", async () => {
+    const player = samplePlayer(false);
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const renderPlayer = () => (
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />
+    );
+    const view = render(renderPlayer());
+    try {
+      expect(open).not.toHaveBeenCalled();
+      player.activeText = samplePlayer(true).activeText;
+      view.rerender(renderPlayer());
+      expect(open).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
+      view.rerender(renderPlayer());
+      expect(open).toHaveBeenCalledOnce();
+      player.activeText = samplePlayer(true).activeText;
+      view.rerender(renderPlayer());
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      open.mockRestore();
+    }
+  });
+
+  it("does not open the reader for opted-out or hidden playback", async () => {
+    const player = samplePlayer(false);
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: false });
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const renderPlayer = () => (
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />
+    );
+    const view = render(renderPlayer());
+    try {
+      player.activeText = samplePlayer(true).activeText;
+      view.rerender(renderPlayer());
+      expect(open).not.toHaveBeenCalled();
+      await settings.updateSettings({ autoOpenListeningView: true });
+      hidden.mockReturnValue(true);
+      player.activeText = samplePlayer(true).activeText;
+      view.rerender(renderPlayer());
+      hidden.mockReturnValue(false);
+      view.rerender(renderPlayer());
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   it("places the note dock below a floating phone header, not under the status bar", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
