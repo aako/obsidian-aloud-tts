@@ -85,7 +85,8 @@ export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
   private queueBatch?: AbortController;
-  queueProgress?: { done: number; total: number; currentId: string };
+  queueProgress: { done: number; total: number; currentId: string } | undefined =
+    undefined;
   private stopped = false;
   private verificationGeneration = 0;
   private deletingAudio = false;
