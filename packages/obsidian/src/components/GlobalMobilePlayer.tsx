@@ -246,6 +246,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const [scrubbing, setScrubbing] = React.useState(false);
   const returnToText = (): void => {
     setFollowing(true);
+    bridge.recordReaderEvent?.("reader-follow-on");
     requestReturn((value) => value + 1);
   };
   const selection = React.useRef<ReadingSelectionAnchor>();
@@ -317,9 +318,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       modal.current &&
       (!canReadNote || !visible || modal.current.path !== path)
     )
-      modal.current.close();
+      modal.current.closeWithReason("reader-close-context");
   }, [path, visible, canReadNote]);
-  React.useEffect(() => () => modal.current?.close(), []);
+  React.useEffect(
+    () => () => modal.current?.closeWithReason("reader-close-unmount"),
+    [],
+  );
 
   const openListening = (): void => {
     const view = app?.workspace.getActiveViewOfType(MarkdownView);
@@ -333,7 +337,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     )
       return;
     try {
-      const next = new ListeningViewModal(app, view, () => {
+      const next = new ListeningViewModal(app, view, (reason) => {
+        bridge.recordReaderEvent?.(reason);
         modal.current = undefined;
         bridge.setListeningViewOpen?.(false);
         clearListening();
@@ -347,7 +352,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       setFollowing(player.autoScrollEnabled);
       next.open();
       setListening(next);
+      bridge.recordReaderEvent?.("reader-open");
     } catch {
+      bridge.recordReaderEvent?.("reader-open-failed");
       modal.current?.close();
       bridge.setListeningViewOpen?.(false);
       clearListening();
@@ -574,7 +581,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               <Option
                 onClick={
                   listening
-                    ? () => setFollowing(!following)
+                    ? () => {
+                        bridge.recordReaderEvent?.(
+                          following
+                            ? "reader-follow-off-menu"
+                            : "reader-follow-on",
+                        );
+                        setFollowing(!following);
+                      }
                     : actions.toggleAutoscroll
                 }
                 end={
@@ -873,7 +887,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       following={canFollowReader && following}
       recordedVersion={!!recorded && !recordedTrack}
       alignmentMessage={alignmentMessage}
-      setFollowing={setFollowing}
+      setFollowing={(follow) => {
+        if (following === follow) return;
+        bridge.recordReaderEvent?.(
+          follow ? "reader-follow-on" : "reader-follow-off-scroll",
+        );
+        setFollowing(follow);
+      }}
       returnRequest={returnRequest}
       returnToText={returnToText}
       scrubbing={scrubbing}
