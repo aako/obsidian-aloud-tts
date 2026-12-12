@@ -104,8 +104,7 @@ describe("AudioStore", () => {
 
   test("recorded playback reads exact ordered bytes and cannot synthesize", async () => {
     const sink = new FakeAudioSink({
-      decodeAudioData: async () =>
-        ({ duration: 10 } as DecodedAudioData),
+      decodeAudioData: async () => ({ duration: 10 }) as DecodedAudioData,
     });
     const model = createTestModel();
     const provider = vi.spyOn(model, "call");

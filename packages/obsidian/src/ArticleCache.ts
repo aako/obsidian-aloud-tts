@@ -278,8 +278,12 @@ export class ArticleCache {
         ...chunk,
         state: "cached",
         size: active.audio.chunks[index].audio?.data.byteLength ?? chunk.size,
-        start: active.audio.recording ? chunk.start : active.audio.chunks[index].start,
-        end: active.audio.recording ? chunk.end : active.audio.chunks[index].end,
+        start: active.audio.recording
+          ? chunk.start
+          : active.audio.chunks[index].start,
+        end: active.audio.recording
+          ? chunk.end
+          : active.audio.chunks[index].end,
         duration,
       };
     });

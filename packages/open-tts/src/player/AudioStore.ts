@@ -267,7 +267,10 @@ class AudioStoreImpl implements AudioStore {
     options: PlayerStartOptions = {},
   ): Promise<ActiveAudioText> {
     const recording = options.recording;
-    if (recording && (!Number.isSafeInteger(recording.count) || recording.count < 1))
+    if (
+      recording &&
+      (!Number.isSafeInteger(recording.count) || recording.count < 1)
+    )
       throw new Error("Invalid recording.");
     this.closePlayer();
     const generation = this.playerGeneration;
@@ -281,12 +284,14 @@ class AudioStoreImpl implements AudioStore {
           friendlyName: `${recording.path} (recorded version)`,
           created: Date.now(),
           recording,
-          chunks: Array.from({ length: recording.count }, (_, index) =>
-            new AudioTextChunk({
-              rawText: "",
-              start: index,
-              end: index + 1,
-            }),
+          chunks: Array.from(
+            { length: recording.count },
+            (_, index) =>
+              new AudioTextChunk({
+                rawText: "",
+                start: index,
+                end: index + 1,
+              }),
           ),
         })
       : buildTrack(opts, this.system.settings.chunkType);

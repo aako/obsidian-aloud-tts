@@ -70,7 +70,8 @@ export function createTTSActions(
       } else if (active.isPlaying) {
         active.pause();
       } else {
-        if (active.audio?.recording && active.position < 0) active.setPosition(0);
+        if (active.audio?.recording && active.position < 0)
+          active.setPosition(0);
         active.play();
       }
     },

@@ -571,7 +571,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.cancelPendingReading();
     const request = this.readingRequest;
     const resume =
-      position ?? this.progress?.positionForRecording(job.id, source.count) ?? 0;
+      position ??
+      this.progress?.positionForRecording(job.id, source.count) ??
+      0;
     // Validate the first requested chunk before replacing the current session.
     if (!(await source.read(resume)))
       throw new Error("Recorded audio unavailable. No synthesis requested.");

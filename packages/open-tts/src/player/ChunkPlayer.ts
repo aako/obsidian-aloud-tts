@@ -667,7 +667,9 @@ const loadCheck = async (
         (value) => (value ? "hit" : "miss"),
       );
       if (!recorded)
-        throw new Error("Recorded audio is unavailable. No synthesis requested.");
+        throw new Error(
+          "Recorded audio is unavailable. No synthesis requested.",
+        );
       audio = recorded;
     } else {
       const modelOpts = system.ttsModel.convertToOptions(system.settings);
