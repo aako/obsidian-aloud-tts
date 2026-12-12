@@ -28,3 +28,13 @@ contrast and theme inheritance, no decorative artwork or extra player engine.
   estimate and actions grouped separately. No extra synthesis.
 - Actual theme and physical touch geometry still need Cabinet acceptance.
   No new audio functionality or storage migration in this UI pass.
+
+Fixed-second seeks remain in the sentence/time navigation sheet, not More.
+Follow spoken text uses an accessible switch-like visual control. The prior
+full UI pass at a196bf1 passed 737 plugin tests, 5 installer tests and all
+build and release-asset checks (49007823530). Versioned ios.60 candidate
+requires independent validation. It also carries the earlier ios.59 field
+report mitigation (mobile buffer reduction, pre-append eviction, bounded
+synchronous quota retry, restored historical-note Listening View). The
+quota retry regression now accepts DOMException across JS realms. Physical
+background playback and theme appearance remain unverified.

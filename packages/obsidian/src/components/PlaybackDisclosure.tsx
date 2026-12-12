@@ -147,7 +147,7 @@ export function PlaybackDisclosure({
         {onBack && (
           <button
             type="button"
-            aria-label="Back to listening options"
+            aria-label={page === "diagnostics" ? "Back to advanced" : "Back to listening options"}
             onClick={onBack}
           >
             <TransportIcon icon="chevron-left" />

@@ -484,6 +484,24 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               <button type="submit">Go to time</button>
             </form>
           )}
+          {seekTime && playlistElapsed !== undefined && (
+            <div className="tts-v3-seek-actions">
+              <button
+                type="button"
+                onClick={() => seekTime(Math.max(0, playlistElapsed - 15))}
+              >
+                −15 sec
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  seekTime(Math.min(state.duration ?? 0, playlistElapsed + 15))
+                }
+              >
+                +15 sec
+              </button>
+            </div>
+          )}
         </>
       )}
       {disclosure.page === "speed" && (
@@ -882,7 +900,15 @@ function Option({
       aria-pressed={pressed}
     >
       <span>{children}</span>
-      {end && <span>{end}</span>}
+      {pressed !== undefined ? (
+        <span
+          className="tts-v3-toggle"
+          data-on={pressed ? "" : undefined}
+          aria-hidden="true"
+        />
+      ) : (
+        end && <span>{end}</span>
+      )}
     </button>
   );
 }

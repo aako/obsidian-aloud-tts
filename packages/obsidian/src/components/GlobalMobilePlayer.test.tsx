@@ -536,8 +536,11 @@ describe("global phone dock", () => {
     expect(
       screen.getByRole("progressbar", { name: "Local character budget used" }),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    more();
+    fireEvent.click(screen.getByRole("button", { name: "Back to advanced" }));
+    expect(screen.getByRole("dialog", { name: "Advanced" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to listening options" }),
+    );
     fireEvent.click(screen.getByText("Pronunciation dictionary"));
     expect(bridge.openPronunciationDictionary).toHaveBeenCalledOnce();
     more();
@@ -547,6 +550,37 @@ describe("global phone dock", () => {
     more();
     fireEvent.click(screen.getByText("Aloud settings"));
     expect(bridge.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it("keeps fixed-second seeks in the navigation sheet, not in More", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    const bridge = {
+      ...phoneBridge(),
+      playlistTimeline: {
+        starts: Array.from({ length: 85 }, (_, i) => i * 5),
+        duration: 425,
+        complete: true,
+        verifiedOffline: true,
+      },
+      playlistTime: () => 60,
+      seekPlaylistTime: vi.fn(),
+    };
+    render(
+      <GlobalMobilePlayer player={player} settings={settings} bridge={bridge} />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.queryByText("−15 sec")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Go to sentence, 74 of 85" }),
+    );
+    fireEvent.click(screen.getByText("−15 sec"));
+    fireEvent.click(screen.getByText("+15 sec"));
+    expect(bridge.seekPlaylistTime.mock.calls).toEqual([[45], [75]]);
+    expect(player.activeText?.pause).not.toHaveBeenCalled();
   });
 
   it("jumps to the playing line without altering audio position", async () => {

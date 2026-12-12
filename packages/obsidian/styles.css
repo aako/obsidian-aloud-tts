@@ -880,7 +880,7 @@ body.is-mobile
   --aloud-ink: var(--text-normal, #202124);
   --aloud-muted: var(--text-muted, #62646a);
   --aloud-line: var(--background-modifier-border, #d7d8db);
-  --aloud-accent: var(--interactive-accent, #006b89);
+  --aloud-accent: var(--text-accent, var(--interactive-accent, #006b89));
   --aloud-baseline: #757981;
   --aloud-prepared: color-mix(
     in srgb,
@@ -903,7 +903,7 @@ body.is-mobile
 }
 
 .theme-dark :is(.tts-v3-player, .tts-v3-disclosure, .tts-listening-view) {
-  --aloud-accent: var(--interactive-accent, #6bd3f2);
+  --aloud-accent: var(--text-accent, var(--interactive-accent, #6bd3f2));
   --aloud-baseline: #85868d;
   --aloud-prepared: color-mix(
     in srgb,
@@ -1731,7 +1731,7 @@ body.is-mobile .tts-listening-host.modal-container .modal-close-button,
 }
 @container aloud-pane (width >= 620px) {
   .tts-global-desktop-host .tts-v3-player {
-    grid-template-columns: minmax(300px, 0.9fr) minmax(180px, 1fr);
+    grid-template-columns: minmax(330px, 0.9fr) minmax(180px, 1fr);
     grid-template-areas: "controls timeline" "recording recording";
   }
 }
@@ -1845,4 +1845,40 @@ body.is-mobile .tts-listening-host.modal-container .modal-close-button,
 .tts-aloud-settings > details > summary {
   font-weight: var(--font-semibold, 600);
   padding-block: 12px;
+}
+
+.tts-v3-disclosure .tts-v3-toggle {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--background-modifier-border-hover, var(--aloud-baseline));
+}
+.tts-v3-disclosure .tts-v3-toggle::after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--background-primary, white);
+}
+.tts-v3-disclosure .tts-v3-toggle[data-on] {
+  background: var(--interactive-accent, var(--aloud-accent));
+}
+.tts-v3-disclosure .tts-v3-toggle[data-on]::after {
+  margin-inline-start: auto;
+  background: var(--text-on-accent, white);
+}
+.tts-v3-seek-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.tts-v3-disclosure .tts-v3-seek-actions > button {
+  min-height: 44px;
+  background: var(--aloud-group);
+  font-variant-numeric: tabular-nums;
 }
