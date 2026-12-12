@@ -118,6 +118,7 @@ describe("Historical recording alignment", () => {
 describe("Listening View follow behavior", () => {
   it("preserves following after layout scrolls and pauses it for manual gestures", () => {
     const setFollowing = vi.fn();
+    const seekSentence = vi.fn();
     render(
       React.createElement(ListeningView, {
         modal: {
@@ -127,6 +128,7 @@ describe("Listening View follow behavior", () => {
         } as ListeningViewModal,
         article: track,
         position: 0,
+        seekSentence,
         following: true,
         setFollowing,
         returnRequest: 0,
@@ -137,6 +139,9 @@ describe("Listening View follow behavior", () => {
       }),
     );
     const reader = screen.getByRole("article");
+    fireEvent.click(screen.getByRole("button", { name: line }));
+    expect(seekSentence).toHaveBeenCalledWith(0);
+    expect(setFollowing).not.toHaveBeenCalled();
     reader.scrollTop = 100;
     fireEvent.scroll(reader);
     expect(setFollowing).not.toHaveBeenCalled();
