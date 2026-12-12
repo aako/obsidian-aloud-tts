@@ -1,8 +1,45 @@
 import { describe, it, expect } from "vitest";
-import { pcmBufferToMp3Buffer, PcmToMp3Options } from "./audioProcessing";
+import {
+  convertToPlayableFormat,
+  monoFloatAudio,
+  pcmBufferToMp3Buffer,
+  PcmToMp3Options,
+} from "./audioProcessing";
 import { DecodedAudioData } from "../player/AudioSink";
 
 describe("audioProcessing", () => {
+  it("adapts mono neural audio with clipping and no retained input", () => {
+    const samples = new Float32Array([-2, -1, 0, 0.5, 1, 2]);
+    const audio = monoFloatAudio(samples, 24000);
+    expect(audio.pcmMetadata).toEqual({
+      sampleRate: 24000,
+      channels: 1,
+      bitDepth: 16,
+    });
+    expect(audio.format).toBe("pcm");
+    expect([...new Int16Array(audio.data)]).toEqual([
+      -32768, -32768, 0, 16384, 32767, 32767,
+    ]);
+    expect(audio.data).not.toBe(samples.buffer);
+  });
+
+  it("rejects invalid neural output rather than encoding silence", () => {
+    expect(() => monoFloatAudio(new Float32Array(0), 24000)).toThrow();
+    expect(() => monoFloatAudio(new Float32Array([NaN]), 24000)).toThrow();
+    expect(() => monoFloatAudio(new Float32Array([0]), 0)).toThrow();
+  });
+
+  it("encodes 24 kHz neural-style PCM through the existing MP3 path", async () => {
+    const samples = new Float32Array(24000);
+    for (let i = 0; i < samples.length; i++)
+      samples[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / 24000);
+    const audio = await convertToPlayableFormat(
+      monoFloatAudio(samples, 24000),
+    );
+    expect(audio.format).toBe("mp3");
+    expect(audio.data.byteLength).toBeGreaterThan(1000);
+    expect(new Uint8Array(audio.data)[0]).toBe(255);
+  });
   describe("pcmBufferToMp3Buffer validation", () => {
     it("should reject unsupported bit depth", async () => {
       const buffer = new ArrayBuffer(16);
