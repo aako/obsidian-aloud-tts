@@ -882,7 +882,11 @@ body.is-mobile
   --aloud-line: var(--background-modifier-border, #d7d8db);
   --aloud-accent: var(--interactive-accent, #006b89);
   --aloud-baseline: #757981;
-  --aloud-prepared: color-mix(in srgb, var(--aloud-accent) 42%, var(--aloud-paper));
+  --aloud-prepared: color-mix(
+    in srgb,
+    var(--aloud-accent) 42%,
+    var(--aloud-paper)
+  );
   --aloud-press: var(--background-modifier-hover, #ececef);
   --aloud-sheet: var(--background-secondary, #f0f0f3);
   --aloud-group: color-mix(in srgb, var(--aloud-sheet) 94%, var(--aloud-ink));
@@ -901,7 +905,11 @@ body.is-mobile
 .theme-dark :is(.tts-v3-player, .tts-v3-disclosure, .tts-listening-view) {
   --aloud-accent: var(--interactive-accent, #6bd3f2);
   --aloud-baseline: #85868d;
-  --aloud-prepared: color-mix(in srgb, var(--aloud-accent) 42%, var(--aloud-paper));
+  --aloud-prepared: color-mix(
+    in srgb,
+    var(--aloud-accent) 42%,
+    var(--aloud-paper)
+  );
   --aloud-error: #ffb3b4;
 }
 

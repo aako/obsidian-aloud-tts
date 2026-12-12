@@ -329,7 +329,9 @@ export const ArticleCacheView = observer(
       };
       return (
         <div className="tts-cache-panel tts-cache-review">
-          <h3 className="tts-cache-note-title">{job.path.split("/").pop()?.replace(/\.md$/, "")}</h3>
+          <h3 className="tts-cache-note-title">
+            {job.path.split("/").pop()?.replace(/\.md$/, "")}
+          </h3>
           <p>
             {reasons.join(" ") || "The saved audio chunk identities differ."}
           </p>
@@ -464,8 +466,8 @@ export const ArticleCacheView = observer(
           <p>
             Listening caches audio locally first; the separate vault save can
             finish later or fail. Only verified persistent vault audio is
-            iCloud-syncable. Render All creates and verifies missing vault copies.
-            Let iCloud download the folder before offline playback.
+            iCloud-syncable. Render All creates and verifies missing vault
+            copies. Let iCloud download the folder before offline playback.
           </p>
         </details>
         {(queue.length > 0 || manager.queueProgress) && (
@@ -913,27 +915,30 @@ export const ArticleCacheView = observer(
             <details className="tts-cache-delete">
               <summary>Delete audio</summary>
               <label>
-              <input
-                type="checkbox"
-                checked={confirmDelete}
-                onChange={(event) => setConfirmDelete(event.target.checked)}
-              />
-              Delete unshared persistent audio for this article. Audio used by
-              other articles or revisions, legacy audio and bookmarks are kept.
-            </label>
-            <button
-              disabled={!confirmDelete || job.pinned || busy || manager.isBusy}
-              onClick={() =>
-                run(async () => {
-                  await manager.deleteAudio(job);
-                  setConfirmDelete(false);
-                  setRecordedCheck(undefined);
-                  if (selectedId.current === job.id) await refresh();
-                })
-              }
-            >
-              Delete Selected Audio
-            </button>
+                <input
+                  type="checkbox"
+                  checked={confirmDelete}
+                  onChange={(event) => setConfirmDelete(event.target.checked)}
+                />
+                Delete unshared persistent audio for this article. Audio used by
+                other articles or revisions, legacy audio and bookmarks are
+                kept.
+              </label>
+              <button
+                disabled={
+                  !confirmDelete || job.pinned || busy || manager.isBusy
+                }
+                onClick={() =>
+                  run(async () => {
+                    await manager.deleteAudio(job);
+                    setConfirmDelete(false);
+                    setRecordedCheck(undefined);
+                    if (selectedId.current === job.id) await refresh();
+                  })
+                }
+              >
+                Delete Selected Audio
+              </button>
             </details>
           </>
         )}

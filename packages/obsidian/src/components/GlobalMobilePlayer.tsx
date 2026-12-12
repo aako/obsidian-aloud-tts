@@ -530,7 +530,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                     ? () => setFollowing(!following)
                     : actions.toggleAutoscroll
                 }
-                end={(listening ? following : player.autoScrollEnabled) ? "On" : "Off"}
+                end={
+                  (listening ? following : player.autoScrollEnabled)
+                    ? "On"
+                    : "Off"
+                }
                 pressed={listening ? following : player.autoScrollEnabled}
               >
                 Follow spoken text
@@ -566,7 +570,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               Prepare audio
             </Option>
             <Option
-              onClick={() => closeAndRun(() => void bridge.openArticleCache("manage"))}
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("manage"))
+              }
               end="›"
             >
               Audio library
@@ -574,7 +580,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             {settings.settings.modelProvider === "speechify" &&
               bridge.openPronunciationDictionary && (
                 <Option
-                  onClick={() => closeAndRun(() => bridge.openPronunciationDictionary?.())}
+                  onClick={() =>
+                    closeAndRun(() => bridge.openPronunciationDictionary?.())
+                  }
                   end="›"
                 >
                   Pronunciation dictionary
@@ -583,7 +591,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           </div>
           <h3 className="tts-v3-section-label">Settings</h3>
           <div className="tts-v3-group">
-            <Option onClick={() => closeAndRun(() => bridge.openSettings())} end="›">
+            <Option
+              onClick={() => closeAndRun(() => bridge.openSettings())}
+              end="›"
+            >
               Aloud settings
             </Option>
             <Option onClick={() => show("advanced")} end="›">
@@ -596,44 +607,75 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         <div className="tts-v3-group">
           {!listening && (
             <>
-              <Option onClick={() => closeAndRun(() => bridge.playSelection(selection.current))}>
+              <Option
+                onClick={() =>
+                  closeAndRun(() => bridge.playSelection(selection.current))
+                }
+              >
                 Play selection or from cursor
               </Option>
-              <Option onClick={() => closeAndRun(() => void bridge.playDocument())}>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playDocument())}
+              >
                 Play whole note from start
               </Option>
-              <Option onClick={() => closeAndRun(() => void bridge.playFromHere(selection.current))}>
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.playFromHere(selection.current))
+                }
+              >
                 Play from here to end
               </Option>
-              <Option onClick={() => closeAndRun(() => void bridge.playClipboard())}>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playClipboard())}
+              >
                 Play from clipboard (may use TTS)
               </Option>
             </>
           )}
           {bridge.hasSavedReading() && (
-            <Option onClick={() => closeAndRun(() => void bridge.resumeSavedReading())}>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.resumeSavedReading())
+              }
+            >
               Resume last saved reading
             </Option>
           )}
-          {(recorded || listening) && (phase !== "idle" || bridge.hasSavedReading()) && (
-            <Option onClick={() => closeAndRun(() => void bridge.startOver())}>
-              Start recording over
-            </Option>
-          )}
+          {(recorded || listening) &&
+            (phase !== "idle" || bridge.hasSavedReading()) && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.startOver())}
+              >
+                Start recording over
+              </Option>
+            )}
         </div>
       )}
       {disclosure.page === "prepare" && (
         <div className="tts-v3-group">
-          <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("document"))}>
+          <Option
+            onClick={() =>
+              closeAndRun(() => void bridge.openArticleCache("document"))
+            }
+          >
             Entire note
           </Option>
           {!listening && (
-            <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("selection"))}>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("selection"))
+              }
+            >
               Selection
             </Option>
           )}
           {bridge.hasSavedReading() && (
-            <Option onClick={() => closeAndRun(() => void bridge.openArticleCache("saved"))}>
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.openArticleCache("saved"))
+              }
+            >
               Last saved reading
             </Option>
           )}
@@ -743,17 +785,17 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           run={() => step(1)}
         />
         <div className="tts-v3-secondary-controls">
-        <button
-          type="button"
-          className="tts-v3-speed"
-          data-disclosure="speed"
-          aria-haspopup="dialog"
-          aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
-          onClick={(event) => show("speed", event.currentTarget)}
-        >
-          {playbackRateLabel(rate)}
-        </button>
-        {!listening && more}
+          <button
+            type="button"
+            className="tts-v3-speed"
+            data-disclosure="speed"
+            aria-haspopup="dialog"
+            aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+            onClick={(event) => show("speed", event.currentTarget)}
+          >
+            {playbackRateLabel(rate)}
+          </button>
+          {!listening && more}
         </div>
         <button
           hidden
