@@ -32,6 +32,7 @@ import type { ReadingProgress } from "./ReadingProgress";
 import type { ArticleCache } from "./ArticleCache";
 import {
   playlistSentenceAtTime,
+  migrateRecordedPosition,
   type ArticleJob,
   type ArticlePlaylistTimeline,
 } from "./ArticleManifest";
@@ -625,7 +626,12 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
                 baseline.chunkType === job.chunkType &&
                 baseline.chunks.length === job.chunks.length
               ? opts.resumeChunkIndex
-              : undefined;
+              : this.progress?.positionForRecording(
+                  baseline.id,
+                  baseline.chunks.length,
+                );
+        const revisionPosition =
+          opts.resumeChunkIndex ?? migrateRecordedPosition(baseline, job, previousPosition);
         this.audio.closePlayer();
         new Notice("Audio changed. Review the estimate before rendering.");
         new ArticleCacheModal(
@@ -656,7 +662,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
                 ...next,
                 resumeChunkIndex:
                   selected.id === job.id
-                    ? opts.resumeChunkIndex
+                    ? revisionPosition
                     : this.progress?.positionFor(next),
               },
               { cacheOnly: true },

@@ -111,6 +111,44 @@ describe("Article Audio Cache UI", () => {
     expect(manager.setPinned).toHaveBeenCalledWith(article, true);
   });
 
+  it("renders and activates a selected revision only after completion", async () => {
+    const { manager, settings } = fixture();
+    const job = { ...article };
+    manager.jobs = [job];
+    const current = await manager.estimate(job);
+    vi.mocked(manager.estimate).mockResolvedValue({
+      ...current,
+      persistentCached: 1,
+      requests: 1,
+      additionalCharacters: 50,
+      revision: { compatibleCached: 1, changedCached: 0, changedMissing: 1 },
+    });
+    let finish!: () => void;
+    vi.mocked(manager.start).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            job.state = "complete";
+            resolve();
+          };
+        }),
+    );
+    const listen = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        initial={job}
+        onListen={listen}
+      />,
+    );
+    fireEvent.click(await screen.findByText("Render and Listen to Revision"));
+    expect(manager.start).toHaveBeenCalledOnce();
+    expect(listen).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(listen).toHaveBeenCalledWith(job));
+  });
+
   it("shows verified vault status and blocks redundant rendering", async () => {
     const { manager, settings } = fixture();
     render(

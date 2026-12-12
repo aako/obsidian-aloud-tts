@@ -37,6 +37,33 @@ export function sameChunkKeys(job: ArticleJob, keys: readonly string[]) {
   );
 }
 
+/** Migrate only an unambiguous unchanged audio identity. Never guess. */
+export function migrateRecordedPosition(
+  previous: ArticleJob,
+  next: ArticleJob,
+  index: number | undefined,
+): number | undefined {
+  if (index === undefined || !Number.isInteger(index) || index < 0)
+    return undefined;
+  if (previous.path !== next.path || previous.start !== next.start)
+    return undefined;
+  const key = previous.chunks[index]?.key;
+  if (!key) return undefined;
+  if (
+    previous.fingerprint === next.fingerprint &&
+    previous.chunkType === next.chunkType &&
+    previous.end === next.end &&
+    previous.chunks.length === next.chunks.length
+  )
+    return index;
+  if (previous.chunks.filter((chunk) => chunk.key === key).length !== 1)
+    return undefined;
+  const matches = next.chunks
+    .map((chunk, position) => (chunk.key === key ? position : -1))
+    .filter((position) => position >= 0);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** Cumulative starts for the contiguous, timed prefix of an article. */
 export interface ArticlePlaylistTimeline {
   starts: readonly number[];

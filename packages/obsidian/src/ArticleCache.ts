@@ -420,7 +420,7 @@ export class ArticleCache {
   }
 
   async load(): Promise<void> {
-    if (this.busy || this.deletingAudio)
+    if (this.isBusy || this.deletingAudio)
       throw new Error("Wait for the current chunk to finish.");
     this.stopped = false;
     mobx.runInAction(() => {
@@ -932,7 +932,7 @@ export class ArticleCache {
     const folder = this.vault.folder;
     const current = await this.estimate(job);
     if (
-      this.busy ||
+      this.isBusy ||
       this.deletingAudio ||
       this.vault.folder !== folder ||
       !this.jobs.includes(job) ||
@@ -1333,7 +1333,7 @@ export class ArticleCache {
   }
 
   async deleteAudio(job: ArticleJob): Promise<void> {
-    if (this.busy || this.deletingAudio)
+    if (this.isBusy || this.deletingAudio)
       throw new Error(
         "Wait for the current chunk to finish before deleting audio.",
       );

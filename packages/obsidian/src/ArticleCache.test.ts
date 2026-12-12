@@ -8,6 +8,7 @@ import {
   playlistSentenceAtTime,
 } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
+import { migrateRecordedPosition } from "./ArticleManifest";
 
 const text =
   "A sufficiently long opening sentence about persistent reading. Another long sentence about offline listening.";
@@ -78,6 +79,33 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("migrates only unique unchanged chunks after source edits", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const original = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const edited = "A new introductory sentence that is long enough. " + text;
+    const next = await manager.prepare({
+      text: edited,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: edited.length,
+    });
+    expect(migrateRecordedPosition(original, next, 1)).toBe(2);
+    const ambiguous = {
+      ...next,
+      chunks: [...next.chunks, original.chunks[1]],
+    };
+    expect(migrateRecordedPosition(original, ambiguous, 1)).toBeUndefined();
+    expect(migrateRecordedPosition(original, next, 99)).toBeUndefined();
+  });
+
   it("reviews changed notes without rendering and retains the old recording", async () => {
     const { manager, call, cached, readNote } = fixture();
     managers.push(manager);
