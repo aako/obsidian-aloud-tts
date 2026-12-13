@@ -71,7 +71,11 @@ describe("Article Audio Cache UI", () => {
       Object.assign(settings.settings, update);
     });
     render(
-      <ArticleCacheView manager={manager} settings={settings} initial={article} />,
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        initial={article}
+      />,
     );
     fireEvent.click(screen.getByText("Add to Up Next"));
     await waitFor(() =>
@@ -79,18 +83,26 @@ describe("Article Audio Cache UI", () => {
     );
     await waitFor(() =>
       expect(
-        (screen.getByRole("button", { name: "Move Whose Leash up" }) as HTMLButtonElement).disabled,
+        (
+          screen.getByRole("button", {
+            name: "Move Whose Leash up",
+          }) as HTMLButtonElement
+        ).disabled,
       ).toBe(false),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Move Whose Leash up" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Whose Leash up" }),
+    );
     await waitFor(() =>
       expect(settings.settings.listeningQueue).toEqual(["leash", "other"]),
     );
     await waitFor(() =>
       expect(
-        (screen.getByRole("button", {
-          name: "Remove Other from listening queue",
-        }) as HTMLButtonElement).disabled,
+        (
+          screen.getByRole("button", {
+            name: "Remove Other from listening queue",
+          }) as HTMLButtonElement
+        ).disabled,
       ).toBe(false),
     );
     fireEvent.click(
@@ -120,7 +132,9 @@ describe("Article Audio Cache UI", () => {
       />,
     );
     const play = screen.getByRole("button", { name: "Play Next Recording" });
-    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect((play as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(play);
     await waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
     expect(manager.verifyRecording).toHaveBeenCalledWith(
@@ -153,7 +167,9 @@ describe("Article Audio Cache UI", () => {
       />,
     );
     const play = screen.getByRole("button", { name: "Play Next Recording" });
-    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect((play as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(play);
     expect((await screen.findByRole("alert")).textContent).toContain(
       "It remains queued",
@@ -161,7 +177,9 @@ describe("Article Audio Cache UI", () => {
     expect(listen).not.toHaveBeenCalled();
     fireEvent.click(play);
     await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain("Playback unavailable"),
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Playback unavailable",
+      ),
     );
     expect(settings.updateSettings).not.toHaveBeenCalled();
     expect(settings.settings.listeningQueue).toEqual(["leash"]);
@@ -189,11 +207,15 @@ describe("Article Audio Cache UI", () => {
       />,
     );
     const play = screen.getByRole("button", { name: "Play Next Recording" });
-    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect((play as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(play);
     fireEvent.click(screen.getByText("Cancel Queue Verification"));
     finish();
-    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect((play as HTMLButtonElement).disabled).toBe(false),
+    );
     expect(listen).not.toHaveBeenCalled();
     expect(settings.updateSettings).not.toHaveBeenCalled();
     expect(manager.start).not.toHaveBeenCalled();
