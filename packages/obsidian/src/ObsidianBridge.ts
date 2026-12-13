@@ -880,13 +880,18 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     return this.articleCache?.activePreparationControls();
   }
 
-  async controlPreparation(id: string, action: "pause" | "resume"): Promise<void> {
+  async controlPreparation(
+    id: string,
+    action: "pause" | "resume",
+  ): Promise<void> {
     try {
       if (!this.articleCache || this.isExcludedContext)
         throw new Error("Render controls are unavailable.");
       await this.articleCache.controlActivePreparation(id, action);
     } catch (error) {
-      new Notice(error instanceof Error ? error.message : "Render action failed.");
+      new Notice(
+        error instanceof Error ? error.message : "Render action failed.",
+      );
     }
   }
 
