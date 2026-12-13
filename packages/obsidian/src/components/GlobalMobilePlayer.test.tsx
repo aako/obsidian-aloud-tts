@@ -95,6 +95,69 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
+  it("opens render controls independently of the playback transport", async () => {
+    const player = samplePlayer(true);
+    const status = observable.box({
+      id: "article",
+      recorded: 231,
+      total: 257,
+      state: "running" as "running" | "paused",
+      canPause: true,
+      canResume: false,
+      settling: false,
+    });
+    const controlPreparation = vi.fn(async (_id: string, action: string) => {
+      runInAction(() =>
+        status.set({
+          ...status.get(),
+          state: action === "pause" ? "paused" : "running",
+          canPause: action !== "pause",
+          canResume: action === "pause",
+        }),
+      );
+    });
+    const bridge = {
+      ...phoneBridge(),
+      preparationControls: () => status.get(),
+      controlPreparation,
+    };
+    const settings = await createTestSettingsStore();
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open Listening View" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Audio preparation, 90 percent, running",
+        }),
+      );
+      expect(screen.getByRole("dialog", { name: "Audio Preparation" })).toBeTruthy();
+      fireEvent.click(screen.getByText("Pause rendering"));
+      expect(controlPreparation).toHaveBeenCalledWith("article", "pause");
+      fireEvent.click(screen.getByText("Resume rendering"));
+      expect(controlPreparation).toHaveBeenCalledWith("article", "resume");
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
+      expect(player.activeText?.play).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("opens Listening View directly from the idle dock without playing audio", async () => {
     const player = samplePlayer(false);
     const bridge = phoneBridge();
