@@ -505,8 +505,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       else {
         if (phase === "finished") active.setPosition(0);
         active.play();
-        if (autoOpen && mobile && !document.hidden)
-          openListening("resume");
+        if (autoOpen && mobile && !document.hidden) openListening("resume");
       }
     } else if (bridge.playCurrentNote) void bridge.playCurrentNote();
     else actions.playPause();
