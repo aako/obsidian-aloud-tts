@@ -241,6 +241,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
   const [listening, setListening] = React.useState<ListeningViewModal>();
   const modal = React.useRef<ListeningViewModal>();
+  // Host modals are outside the dialog top layer. Return to the note before
+  // opening one so the host panel cannot become trapped behind the reader.
+  const openHostPanel = (run: () => void): void => {
+    close();
+    modal.current?.closeWithReason("reader-close-back");
+    run();
+  };
   const [following, setFollowing] = React.useState(true);
   const [returnRequest, requestReturn] = React.useState(0);
   const [scrubbing, setScrubbing] = React.useState(false);
@@ -723,7 +730,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
             {active && bridge.openSleepTimer && (
               <Option
-                onClick={() => closeAndRun(() => bridge.openSleepTimer?.())}
+                onClick={() => openHostPanel(() => bridge.openSleepTimer?.())}
                 end={bridge.sleepTimerLabel?.() ?? "Off"}
               >
                 Sleep Timer
@@ -740,7 +747,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             </Option>
             <Option
               onClick={() =>
-                closeAndRun(() => void bridge.openArticleCache("manage"))
+                openHostPanel(() => void bridge.openArticleCache("manage"))
               }
               end="›"
             >
@@ -750,7 +757,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               bridge.openPronunciationDictionary && (
                 <Option
                   onClick={() =>
-                    closeAndRun(() => bridge.openPronunciationDictionary?.())
+                    openHostPanel(() => bridge.openPronunciationDictionary?.())
                   }
                   end="›"
                 >
@@ -761,7 +768,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           <h3 className="tts-v3-section-label">Settings</h3>
           <div className="tts-v3-group">
             <Option
-              onClick={() => closeAndRun(() => bridge.openSettings())}
+              onClick={() => openHostPanel(() => bridge.openSettings())}
               end="›"
             >
               Aloud settings
@@ -825,7 +832,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         <div className="tts-v3-group">
           <Option
             onClick={() =>
-              closeAndRun(() => void bridge.openArticleCache("document"))
+              openHostPanel(() => void bridge.openArticleCache("document"))
             }
           >
             Entire note
@@ -833,7 +840,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           {!listening && (
             <Option
               onClick={() =>
-                closeAndRun(() => void bridge.openArticleCache("selection"))
+                openHostPanel(() => void bridge.openArticleCache("selection"))
               }
             >
               Selection
@@ -842,7 +849,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           {bridge.hasSavedReading() && (
             <Option
               onClick={() =>
-                closeAndRun(() => void bridge.openArticleCache("saved"))
+                openHostPanel(() => void bridge.openArticleCache("saved"))
               }
             >
               Last saved reading
