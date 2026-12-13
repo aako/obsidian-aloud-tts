@@ -54,9 +54,9 @@ export class ArticleCacheModal extends Modal {
         version={this.version}
         onRecordedListen={
           this.onRecordedListen
-            ? async (job) => {
+            ? async (job, keepOpen) => {
                 await this.onRecordedListen!(job);
-                this.close();
+                if (!keepOpen) this.close();
               }
             : undefined
         }
@@ -83,7 +83,7 @@ export const ArticleCacheView = observer(
     settings: TTSPluginSettingsStore;
     initial?: ArticleJob;
     onListen?: (job: ArticleJob) => Promise<void>;
-    onRecordedListen?: (job: ArticleJob) => Promise<void>;
+    onRecordedListen?: (job: ArticleJob, keepOpen?: boolean) => Promise<void>;
     version?: string;
     revisionReview?: boolean;
     onDismiss?: () => void;
@@ -109,6 +109,11 @@ export const ArticleCacheView = observer(
     const [offerReencode, setOfferReencode] = React.useState(false);
     const exportController = React.useRef<AbortController>();
     const verifyController = React.useRef<AbortController>();
+    const queueController = React.useRef<AbortController>();
+    const queueLock = React.useRef(false);
+    const [queueWorking, setQueueWorking] = React.useState(false);
+    const [queueMessage, setQueueMessage] = React.useState("");
+    const listeningQueue = settings.settings.listeningQueue ?? [];
     const [recordedCheck, setRecordedCheck] = React.useState<{
       id: string;
       done: number;
@@ -117,7 +122,12 @@ export const ArticleCacheView = observer(
       alignment?: RecordingAlignmentStatus;
     }>();
     const selectJob = (nextId: string): void => {
-      if (nextId === selectedId.current || exportController.current) return;
+      if (
+        nextId === selectedId.current ||
+        exportController.current ||
+        queueLock.current
+      )
+        return;
       selectedId.current = nextId;
       verifyController.current?.abort();
       verifyController.current = undefined;
@@ -135,6 +145,7 @@ export const ArticleCacheView = observer(
       return () => {
         verifyController.current?.abort();
         exportController.current?.abort();
+        queueController.current?.abort();
       };
     }, []);
     const exportMp3 = async (
@@ -304,9 +315,71 @@ export const ArticleCacheView = observer(
       ["running", "waiting"].includes(item.state),
     );
     const search = query.toLowerCase();
-    const visibleJobs = manager.jobs.filter(
-      (item) => item.id === id || item.path.toLowerCase().includes(search),
-    );
+    const visibleJobs = manager.jobs
+      .filter(
+        (item) => item.id === id || item.path.toLowerCase().includes(search),
+      )
+      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    const changeListeningQueue = (
+      operation: (ids: string[]) => string[],
+    ): void => {
+      if (queueLock.current) return;
+      queueLock.current = true;
+      setQueueWorking(true);
+      setQueueMessage("");
+      run(async () => {
+        try {
+          await settings.updateSettings({
+            listeningQueue: operation(settings.settings.listeningQueue ?? []),
+          });
+        } finally {
+          queueLock.current = false;
+          if (mounted.current) setQueueWorking(false);
+        }
+      });
+    };
+    const playNextRecording = (): void => {
+      if (!onRecordedListen || queueLock.current || busy || manager.isBusy)
+        return;
+      const target = manager.jobs.find((item) => item.id === listeningQueue[0]);
+      if (!target) return;
+      queueLock.current = true;
+      const controller = new AbortController();
+      queueController.current = controller;
+      setQueueWorking(true);
+      setQueueMessage("Checking saved audio…");
+      run(async () => {
+        try {
+          const result = await manager.verifyRecording(
+            target,
+            (done, total) => {
+              if (mounted.current && !controller.signal.aborted)
+                setQueueMessage(`Checking saved audio: ${done}/${total}`);
+            },
+            controller.signal,
+          );
+          if (!mounted.current || controller.signal.aborted) return;
+          if (!result.total || result.available !== result.total)
+            throw new Error(
+              "Next recording is not fully available. It remains queued; no synthesis requested.",
+            );
+          await onRecordedListen(target, true);
+          await settings.updateSettings({
+            listeningQueue: (settings.settings.listeningQueue ?? []).filter(
+              (queuedId) => queuedId !== target.id,
+            ),
+          });
+          if (mounted.current) onDismiss?.();
+        } finally {
+          queueController.current = undefined;
+          queueLock.current = false;
+          if (mounted.current) {
+            setQueueWorking(false);
+            setQueueMessage("");
+          }
+        }
+      });
+    };
     if (revisionReview && job && baseline) {
       const reasons = [
         job.fingerprint !== baseline.fingerprint || job.end !== baseline.end
@@ -475,9 +548,117 @@ export const ArticleCacheView = observer(
             copies. Let iCloud download the folder before offline playback.
           </p>
         </details>
+        <section className="tts-listen-queue">
+          <h3>Up Next ({listeningQueue.length})</h3>
+          <p className="setting-item-description">
+            Saved recordings to listen to later. Playing the next item never
+            requests synthesis.
+          </p>
+          {listeningQueue.length === 0 && (
+            <p>Add recordings from your Audio Library.</p>
+          )}
+          {listeningQueue.length > 0 && (
+            <>
+              <ol className="tts-listen-queue-items">
+                {listeningQueue.map((queuedId, index) => {
+                  const item = manager.jobs.find(
+                    (candidate) => candidate.id === queuedId,
+                  );
+                  const title =
+                    item?.path.split("/").pop()?.replace(/\\.md$/i, "") ??
+                    "Unavailable recording";
+                  return (
+                    <li key={queuedId}>
+                      <div className="tts-listen-queue-title">
+                        <strong>{title}</strong>
+                        {item && <small>{item.path}</small>}
+                      </div>
+                      <div className="tts-listen-queue-controls">
+                        <button
+                          type="button"
+                          aria-label={`Move ${title} up`}
+                          disabled={queueWorking || index === 0}
+                          onClick={() =>
+                            changeListeningQueue((ids) => {
+                              const next = [...ids];
+                              [next[index - 1], next[index]] = [
+                                next[index],
+                                next[index - 1],
+                              ];
+                              return next;
+                            })
+                          }
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${title} down`}
+                          disabled={
+                            queueWorking || index === listeningQueue.length - 1
+                          }
+                          onClick={() =>
+                            changeListeningQueue((ids) => {
+                              const next = [...ids];
+                              [next[index], next[index + 1]] = [
+                                next[index + 1],
+                                next[index],
+                              ];
+                              return next;
+                            })
+                          }
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${title} from listening queue`}
+                          disabled={queueWorking}
+                          onClick={() =>
+                            changeListeningQueue((ids) =>
+                              ids.filter((queued) => queued !== queuedId),
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+              {onRecordedListen && (
+                <button
+                  className="mod-cta"
+                  type="button"
+                  disabled={
+                    queueWorking ||
+                    busy ||
+                    manager.isBusy ||
+                    exportingMp3 ||
+                    verifyingRecording ||
+                    !manager.jobs.some((item) => item.id === listeningQueue[0])
+                  }
+                  onClick={playNextRecording}
+                >
+                  Play Next Recording
+                </button>
+              )}
+              {queueMessage && <p role="status">{queueMessage}</p>}
+              {queueController.current && (
+                <button
+                  type="button"
+                  onClick={() => queueController.current?.abort()}
+                >
+                  Cancel Queue Verification
+                </button>
+              )}
+            </>
+          )}
+        </section>
         {(queue.length > 0 || manager.queueProgress) && (
-          <section>
-            <h3>Render Queue ({queue.length})</h3>
+          <details open={!!manager.queueProgress}>
+            <summary>Render Queue ({queue.length})</summary>
             <p>Queued work starts only with your explicit approval.</p>
             <ol>
               {queue.map((item) => (
@@ -531,7 +712,7 @@ export const ArticleCacheView = observer(
                 </button>
               </>
             )}
-          </section>
+          </details>
         )}
         <label>
           Search audio library{" "}
@@ -546,7 +727,7 @@ export const ArticleCacheView = observer(
           Article{" "}
           <select
             value={id}
-            disabled={exportingMp3}
+            disabled={exportingMp3 || queueWorking}
             onChange={(event) => selectJob(event.target.value)}
           >
             <option value="">Select An Article</option>
@@ -566,6 +747,31 @@ export const ArticleCacheView = observer(
         )}
         {job && (
           <>
+            <h3 className="tts-cache-note-title">
+              {job.path.split("/").pop()?.replace(/\\.md$/i, "")}
+            </h3>
+            <div className="tts-cache-actions">
+              <button
+                type="button"
+                disabled={queueWorking || exportingMp3}
+                onClick={() => selectJob("")}
+              >
+                Browse Library
+              </button>
+              <button
+                type="button"
+                disabled={queueWorking || listeningQueue.includes(job.id)}
+                onClick={() =>
+                  changeListeningQueue((ids) =>
+                    ids.includes(job.id) ? ids : [...ids, job.id],
+                  )
+                }
+              >
+                {listeningQueue.includes(job.id)
+                  ? "In Listening Queue"
+                  : "Add to Up Next"}
+              </button>
+            </div>
             <p role="status">
               {isRendering
                 ? `Rendering: ${
