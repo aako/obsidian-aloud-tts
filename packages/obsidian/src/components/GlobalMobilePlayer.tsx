@@ -384,7 +384,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   // Consume the first playing transition for each track, even if opening is
   // not appropriate then. Returning from another app must never pop a modal.
   const playingTrack = player.activeText?.isPlaying ? player.activeText : null;
-  const lastAutoOpenedTrack = React.useRef(playingTrack);
+  const lastAutoOpenedTrack = React.useRef(player.activeText);
   const autoOpen = settings.settings.autoOpenListeningView;
   const mobile = bridge.isMobile();
   React.useEffect(() => {
@@ -429,6 +429,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       bridge.recordReaderEvent?.("reader-auto-skipped-context");
       return;
     }
+    lastAutoOpenedTrack.current = active;
     openListening("resume");
   }, [
     readerRequest,
@@ -505,7 +506,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       else {
         if (phase === "finished") active.setPosition(0);
         active.play();
-        if (autoOpen && mobile && !document.hidden) openListening("resume");
+        if (autoOpen && mobile && !document.hidden) {
+          lastAutoOpenedTrack.current = active;
+          openListening("resume");
+        }
       }
     } else if (bridge.playCurrentNote) void bridge.playCurrentNote();
     else actions.playPause();
