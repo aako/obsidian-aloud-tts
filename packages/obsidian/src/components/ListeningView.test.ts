@@ -2,12 +2,18 @@ import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { buildTrack, readingFingerprint } from "open-tts";
+import type { App, MarkdownView } from "obsidian";
 import {
   ListeningView,
-  type ListeningViewModal,
+  ListeningViewModal,
   listeningParagraphs,
   recordedListeningTrack,
 } from "./ListeningView";
+
+vi.mock("obsidian", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("obsidian")>()),
+  getFrontMatterInfo: () => ({ contentStart: 0 }),
+}));
 
 const frontmatter = "---\nstatus: draft\n---\n";
 const line = "This is enough text to form a complete sentence.";
@@ -153,5 +159,47 @@ describe("Listening View follow behavior", () => {
     setFollowing.mockClear();
     fireEvent.wheel(reader, { deltaY: 40 });
     expect(setFollowing).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("Aloud-owned reader dialog", () => {
+  it("opens without host modal chrome and cleans up once on cancellation", () => {
+    const origin = {
+      file: { path: "Article.md", basename: "Article" },
+      getViewData: () => note,
+      containerEl: document.createElement("div"),
+    } as unknown as MarkdownView;
+    const on = vi.fn(() => ({}));
+    const offref = vi.fn();
+    const app = {
+      workspace: { activeLeaf: { view: origin }, on, offref },
+    } as unknown as App;
+    const dismissed = vi.fn();
+    const reader = new ListeningViewModal(app, origin, dismissed);
+    reader.contentEl.showModal = function () {
+      this.open = true;
+    };
+    reader.contentEl.close = function () {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    };
+    try {
+      reader.open();
+      expect(reader.contentEl.isConnected).toBe(true);
+      expect(reader.contentEl.open).toBe(true);
+      expect(reader.contentEl.className).toBe("tts-listening-dialog");
+      expect(reader.contentEl.querySelector(".modal-close-button")).toBeNull();
+      expect(on).toHaveBeenCalledTimes(3);
+      const cancel = new Event("cancel", { cancelable: true });
+      reader.contentEl.dispatchEvent(cancel);
+      expect(cancel.defaultPrevented).toBe(true);
+      expect(reader.contentEl.isConnected).toBe(false);
+      expect(offref).toHaveBeenCalledTimes(3);
+      expect(dismissed).toHaveBeenCalledExactlyOnceWith("reader-close-host");
+      reader.close();
+      expect(dismissed).toHaveBeenCalledTimes(1);
+    } finally {
+      reader.close();
+    }
   });
 });
