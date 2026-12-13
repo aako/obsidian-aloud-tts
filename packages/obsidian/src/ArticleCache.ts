@@ -61,6 +61,13 @@ interface PreparationStatus {
   state: ArticleJob["state"];
 }
 
+export interface PreparationControls extends PreparationStatus {
+  id: string;
+  canPause: boolean;
+  canResume: boolean;
+  settling: boolean;
+}
+
 export interface CacheEstimate {
   characters: number;
   /** Playable on this device, including device-local cache. */
@@ -184,7 +191,7 @@ export class ArticleCache {
       sink.currentTime + ahead >= last.timelineEndSeconds - 0.25;
     if (sink.isPlaybackStalled || (ahead < 30 * rate && !hasTail)) return;
     this.automaticAttempt = attempt;
-    this.automaticChecking = true;
+    mobx.runInAction(() => (this.automaticChecking = true));
     const path = active.audio.sourcePath;
     const current = (): boolean =>
       !this.stopped &&
@@ -221,7 +228,7 @@ export class ArticleCache {
         return;
       await this.start(job, false, current);
     } finally {
-      this.automaticChecking = false;
+      mobx.runInAction(() => (this.automaticChecking = false));
     }
   }
   get isBusy(): boolean {
@@ -424,6 +431,49 @@ export class ArticleCache {
       state: job.state,
     };
   }
+  activePreparationControls(): PreparationControls | undefined {
+    const active = this.system.audioStore.activeText;
+    const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
+    const status = this.activePreparationStatus();
+    if (!active || !job || !status) return undefined;
+    const ownsRender = this.renderingJob === job;
+    const running = job.state === "running" || job.state === "waiting";
+    return {
+      ...status,
+      id: job.id,
+      canPause: ownsRender && running,
+      canResume:
+        !this.isBusy &&
+        !this.automaticChecking &&
+        !this.deletingAudio &&
+        !this.stopped &&
+        !active.audio.recording &&
+        !this.isSourceExcluded(job.path) &&
+        !job.queue &&
+        (job.state === "paused" || job.state === "cancelled") &&
+        !this.revisionBaseline(job),
+      settling: ownsRender && !running,
+    };
+  }
+
+  async controlActivePreparation(id: string, action: "pause" | "resume"): Promise<void> {
+    const controls = this.activePreparationControls();
+    const job = this.jobs.find((item) => item.id === id);
+    const active = this.system.audioStore.activeText;
+    if (!controls || controls.id !== id || !job || !active)
+      throw new Error("Reading changed. Open the render controls again.");
+    if (action === "pause" ? !controls.canPause : !controls.canResume)
+      throw new Error("Render state changed. Check its current status.");
+    // A manual pause must not be undone by the next auto-cache timer.
+    this.automaticAttempt = JSON.stringify([
+      active.audio.id,
+      this.voice(),
+      this.system.settings.chunkType,
+    ]);
+    if (action === "pause") await this.pause(job);
+    else await this.start(job);
+  }
+
   constructor(
     readonly system: AudioSystem,
     readonly vault: PersistentVaultCache,
@@ -433,9 +483,11 @@ export class ArticleCache {
       undefined,
   ) {
     this.loader = new ChunkLoader({ system });
-    mobx.makeObservable<this, "busy">(this, {
+    mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(this, {
       jobs: mobx.observable,
       busy: mobx.observable,
+      renderingJob: mobx.observable.ref,
+      automaticChecking: mobx.observable,
       queueProgress: mobx.observable.ref,
       isBusy: mobx.computed,
     });
@@ -1198,10 +1250,12 @@ export class ArticleCache {
       (this.queueBatch && this.queueBatch !== batch)
     )
       throw new Error("Pause the running article job before starting another.");
-    mobx.runInAction(() => (this.busy = true));
     const controller = new AbortController();
     this.requestController = controller;
-    this.renderingJob = job;
+    mobx.runInAction(() => {
+      this.busy = true;
+      this.renderingJob = job;
+    });
     let disposeAutomatic: (() => void) | undefined;
     try {
       if (automatic) {
@@ -1438,11 +1492,13 @@ export class ArticleCache {
       throw error;
     } finally {
       disposeAutomatic?.();
-      mobx.runInAction(() => (this.busy = false));
-      if (this.requestController === controller) {
-        this.requestController = undefined;
-        this.renderingJob = undefined;
-      }
+      mobx.runInAction(() => {
+        this.busy = false;
+        if (this.requestController === controller) {
+          this.requestController = undefined;
+          this.renderingJob = undefined;
+        }
+      });
     }
   }
 
