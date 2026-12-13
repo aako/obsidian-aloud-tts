@@ -185,7 +185,9 @@ describe("global phone dock", () => {
       act(() => runInAction(() => playing.set(false)));
       fireEvent.click(screen.getByRole("button", { name: "Play" }));
       expect(open).toHaveBeenCalledOnce();
-      expect(bridge.recordReaderEvent).toHaveBeenCalledWith("reader-open-resume");
+      expect(bridge.recordReaderEvent).toHaveBeenCalledWith(
+        "reader-open-resume",
+      );
       fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
 
       // Native/AirPods resume changes playback state but sends no UI request.
