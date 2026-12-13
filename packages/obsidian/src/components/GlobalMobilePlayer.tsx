@@ -330,17 +330,22 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     setScrubbing(false);
     setListening(undefined);
   }, [close]);
-  const openListening = React.useCallback((): void => {
+  const openListening = React.useCallback((
+    origin: "manual" | "auto" | "resume" = "manual",
+  ): void => {
     const view = app?.workspace.getActiveViewOfType(MarkdownView);
     if (
       !app ||
       !view?.file ||
       view.file.path !== path ||
       !visible ||
-      !canReadNote ||
-      modal.current
-    )
+      !canReadNote
+    ) {
+      if (origin !== "manual")
+        bridge.recordReaderEvent?.("reader-auto-skipped-context");
       return;
+    }
+    if (modal.current) return;
     try {
       const next = new ListeningViewModal(app, view, (reason) => {
         bridge.recordReaderEvent?.(reason);
@@ -357,7 +362,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       setFollowing(player.autoScrollEnabled);
       next.open();
       setListening(next);
-      bridge.recordReaderEvent?.("reader-open");
+      bridge.recordReaderEvent?.(
+        origin === "manual"
+          ? "reader-open-manual"
+          : origin === "resume"
+            ? "reader-open-resume"
+            : "reader-open-auto",
+      );
     } catch {
       bridge.recordReaderEvent?.("reader-open-failed");
       modal.current?.close();
@@ -376,15 +387,16 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   React.useEffect(() => {
     if (!playingTrack || playingTrack === lastAutoOpenedTrack.current) return;
     lastAutoOpenedTrack.current = playingTrack;
-    if (
-      autoOpen &&
-      mobile &&
-      visible &&
-      active === playingTrack &&
-      canReadNote &&
-      !document.hidden
-    )
-      openListening();
+    if (!autoOpen || !mobile) return;
+    if (document.hidden) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-hidden");
+      return;
+    }
+    if (!visible || active !== playingTrack || !canReadNote) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-context");
+      return;
+    }
+    openListening("auto");
   }, [
     playingTrack,
     autoOpen,
@@ -392,6 +404,36 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     visible,
     active,
     canReadNote,
+    bridge,
+    openListening,
+  ]);
+
+  // Explicit in-app Play commands may resume an already-seen track.
+  // Media Session and native recovery never issue this request.
+  const readerRequest = bridge.listeningViewRequest;
+  const handledReaderRequest = React.useRef(readerRequest);
+  React.useEffect(() => {
+    if (readerRequest === handledReaderRequest.current) return;
+    handledReaderRequest.current = readerRequest;
+    if (!autoOpen || !mobile || !playingTrack) return;
+    if (document.hidden) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-hidden");
+      return;
+    }
+    if (!visible || active !== playingTrack || !canReadNote) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-context");
+      return;
+    }
+    openListening("resume");
+  }, [
+    readerRequest,
+    autoOpen,
+    mobile,
+    playingTrack,
+    visible,
+    active,
+    canReadNote,
+    bridge,
     openListening,
   ]);
 
@@ -458,6 +500,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       else {
         if (phase === "finished") active.setPosition(0);
         active.play();
+        if (autoOpen && mobile && !document.hidden)
+          openListening("resume");
       }
     } else if (bridge.playCurrentNote) void bridge.playCurrentNote();
     else actions.playPause();
@@ -611,7 +655,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         <>
           <div className="tts-v3-group">
             {!listening && app && bridge.isMobile() && canReadNote && (
-              <Option onClick={() => closeAndRun(openListening)} end="›">
+              <Option onClick={() => closeAndRun(() => openListening())} end="›">
                 Open Listening View
               </Option>
             )}
