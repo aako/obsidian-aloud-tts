@@ -144,6 +144,82 @@ describe("global phone dock", () => {
     }
   });
 
+  it("reopens a seen track on explicit in-app Play but not on external resume", async () => {
+    const player = samplePlayer(true);
+    const track = player.activeText!;
+    const playing = observable.box(true);
+    Object.defineProperty(track, "isPlaying", {
+      get: () => playing.get(),
+    });
+    vi.mocked(track.play).mockImplementation(() => {
+      runInAction(() => playing.set(true));
+    });
+    const bridge = makeObservable(
+      {
+        ...phoneBridge(),
+        listeningViewRequest: 0,
+        recordReaderEvent: vi.fn(),
+      },
+      { listeningViewRequest: observable },
+    );
+    const settings = await createTestSettingsStore();
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    try {
+      expect(open).not.toHaveBeenCalled();
+      act(() => runInAction(() => playing.set(false)));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(open).toHaveBeenCalledOnce();
+      expect(bridge.recordReaderEvent).toHaveBeenCalledWith("reader-open-resume");
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+
+      // Native/AirPods resume changes playback state but sends no UI request.
+      act(() => runInAction(() => playing.set(false)));
+      act(() => runInAction(() => playing.set(true)));
+      expect(open).toHaveBeenCalledOnce();
+
+      // The in-app Play/pause command explicitly requests the reader.
+      act(() =>
+        runInAction(() => {
+          playing.set(false);
+        }),
+      );
+      act(() =>
+        runInAction(() => {
+          playing.set(true);
+          bridge.listeningViewRequest++;
+        }),
+      );
+      expect(open).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+      await act(async () => {
+        await settings.updateSettings({ autoOpenListeningView: false });
+      });
+      act(() => runInAction(() => playing.set(false)));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   it("does not open the reader for opted-out or hidden playback", async () => {
     const player = makeObservable(samplePlayer(false), {
       activeText: observable.ref,
