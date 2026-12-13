@@ -1212,9 +1212,9 @@ body.is-mobile
   }
 }
 
-/* The host modal covers the note and its navigation only while Listening is open. */
-.tts-listening-host.modal-container,
-.tts-listening-host .tts-listening-modal {
+/* Aloud owns the reader dialog; no native Obsidian modal chrome. */
+.tts-listening-dialog {
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -1224,27 +1224,21 @@ body.is-mobile
   padding: 0;
   border: 0;
   border-radius: 0;
-}
-
-.tts-listening-host .tts-listening-modal {
-  display: flex;
   overflow: hidden;
+  background: var(--background-secondary);
+  color: var(--text-normal);
 }
 
-.tts-listening-host .modal-title,
-.tts-listening-host.modal-container .tts-listening-modal .modal-close-button,
-body.is-mobile .tts-listening-host.modal-container .modal-close-button,
+.tts-listening-dialog[open] {
+  display: flex;
+}
+
+.tts-listening-dialog::backdrop {
+  background: var(--background-secondary);
+}
+
 .tts-listening-header button[hidden] {
   display: none !important;
-}
-
-.tts-listening-modal > .modal-content {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
 }
 
 .tts-listening-view {
@@ -1290,31 +1284,24 @@ body.is-mobile .tts-listening-host.modal-container .modal-close-button,
   color: var(--aloud-accent);
 }
 
-/* Obsidian's full-screen mobile modal can extend behind the status bar
- * and a host-owned floating close button. Keep our header below both.
- * Some mobile hosts expose a zero inset, so retain a minimum clearance.
- * Put the spacing inside the grid so only the scrollable article loses
- * space, and the bottom transport stays inside the viewport. */
-body.is-mobile .tts-listening-view {
-  padding-top: max(
-    48px,
-    calc(env(safe-area-inset-top, 0px) + 8px),
-    calc(var(--safe-area-inset-top, 0px) + 8px)
+/* Use WebView safe-area geometry once. The reader no longer has to clear
+ * Obsidian's separate native modal close button. */
+.tts-listening-dialog .tts-listening-view {
+  --aloud-paper: color-mix(
+    in srgb,
+    var(--background-secondary, #282828) 94%,
+    var(--text-normal, #ddd)
   );
+}
+
+body.is-mobile .tts-listening-view {
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
 }
 
 body.is-mobile .tts-listening-header {
   min-height: 52px;
-  padding-left: max(
-    12px,
-    env(safe-area-inset-left, 0px),
-    var(--safe-area-inset-left, 0px)
-  );
-  padding-right: max(
-    12px,
-    env(safe-area-inset-right, 0px),
-    var(--safe-area-inset-right, 0px)
-  );
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
 }
 
 body.is-mobile .tts-listening-header button:not([hidden]) {
