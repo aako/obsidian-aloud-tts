@@ -689,6 +689,40 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("guards inline render controls by exact active job and never overrides budget", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, position: 0, isPlaying: false },
+    });
+    expect(manager.activePreparationControls()).toMatchObject({
+      id: job.id,
+      canPause: false,
+      canResume: true,
+    });
+    const start = vi.spyOn(manager, "start").mockResolvedValue(undefined);
+    await expect(
+      manager.controlActivePreparation("other", "resume"),
+    ).rejects.toThrow("Reading changed");
+    expect(start).not.toHaveBeenCalled();
+    await manager.controlActivePreparation(job.id, "resume");
+    expect(start).toHaveBeenCalledWith(job);
+    Object.assign(manager.system.audioStore, { activeText: null });
+    expect(manager.activePreparationControls()).toBeUndefined();
+    await expect(
+      manager.controlActivePreparation(job.id, "pause"),
+    ).rejects.toThrow("Reading changed");
+  });
+
   it("batches article checkpoints without batching original audio saves", async () => {
     const { manager, adapter, call, cached, readNote } = fixture();
     managers.push(manager);
