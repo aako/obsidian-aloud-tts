@@ -146,7 +146,9 @@ describe("global phone dock", () => {
           name: "Audio preparation, 90 percent, running",
         }),
       );
-      expect(screen.getByRole("dialog", { name: "Audio Preparation" })).toBeTruthy();
+      expect(
+        screen.getByRole("dialog", { name: "Audio Preparation" }),
+      ).toBeTruthy();
       fireEvent.click(screen.getByText("Pause rendering"));
       expect(controlPreparation).toHaveBeenCalledWith("article", "pause");
       fireEvent.click(screen.getByText("Resume rendering"));
