@@ -1290,6 +1290,39 @@ body.is-mobile .tts-listening-host.modal-container .modal-close-button,
   color: var(--aloud-accent);
 }
 
+/* Obsidian's full-screen mobile modal can extend behind the status bar
+ * and a host-owned floating close button. Keep our header below both.
+ * Some mobile hosts expose a zero inset, so retain a minimum clearance.
+ * Put the spacing inside the grid rather than shrinking the scrolling
+ * article or moving the bottom transport outside the viewport. */
+body.is-mobile .tts-listening-view {
+  padding-top: max(
+    48px,
+    calc(env(safe-area-inset-top, 0px) + 8px),
+    calc(var(--safe-area-inset-top, 0px) + 8px)
+  );
+}
+
+body.is-mobile .tts-listening-header {
+  min-height: 52px;
+  padding-left: max(
+    12px,
+    env(safe-area-inset-left, 0px),
+    var(--safe-area-inset-left, 0px)
+  );
+  padding-right: max(
+    12px,
+    env(safe-area-inset-right, 0px),
+    var(--safe-area-inset-right, 0px)
+  );
+}
+
+body.is-mobile .tts-listening-header button:not([hidden]) {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
 .tts-listening-header button:focus-visible {
   outline: 2px solid var(--aloud-accent);
   outline-offset: -2px;
