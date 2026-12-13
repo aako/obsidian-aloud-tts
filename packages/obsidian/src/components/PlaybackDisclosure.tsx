@@ -8,6 +8,7 @@ export type PlaybackDisclosurePage =
   | "more"
   | "reading"
   | "prepare"
+  | "render"
   | "advanced"
   | "diagnostics";
 
@@ -17,6 +18,7 @@ const titles: Record<PlaybackDisclosurePage, string> = {
   more: "Listening Options",
   reading: "Read from",
   prepare: "Prepare Audio",
+  render: "Audio Preparation",
   advanced: "Advanced",
   diagnostics: "Playback Diagnostics",
 };
