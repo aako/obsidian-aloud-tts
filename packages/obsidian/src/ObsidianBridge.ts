@@ -30,7 +30,7 @@ import { TTSPluginSettingsStore } from "open-tts";
 import { TTSEditorBridge } from "@open-tts/ui";
 import { readingFingerprint } from "./ReadingProgress";
 import type { ReadingProgress } from "./ReadingProgress";
-import type { ArticleCache } from "./ArticleCache";
+import type { ArticleCache, PreparationControls } from "./ArticleCache";
 import {
   playlistSentenceAtTime,
   migrateRecordedPosition,
@@ -127,6 +127,8 @@ export interface ObsidianBridge
   recordReaderEvent?(event: ReaderDiagnosticEvent): void;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
+  preparationControls?(): PreparationControls | undefined;
+  controlPreparation?(id: string, action: "pause" | "resume"): Promise<void>;
   readonly stablePlaybackStalled?: boolean;
   readonly playlistTimeline?: ArticlePlaylistTimeline;
   playlistTime?(): number | undefined;
@@ -871,6 +873,21 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
     const saved = this.progress?.latest;
     return saved ? `Saved: ${unit} ${saved.chunk + 1}` : undefined;
+  }
+
+  preparationControls(): PreparationControls | undefined {
+    if (this.isExcludedContext) return undefined;
+    return this.articleCache?.activePreparationControls();
+  }
+
+  async controlPreparation(id: string, action: "pause" | "resume"): Promise<void> {
+    try {
+      if (!this.articleCache || this.isExcludedContext)
+        throw new Error("Render controls are unavailable.");
+      await this.articleCache.controlActivePreparation(id, action);
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : "Render action failed.");
+    }
   }
 
   preparationProgressLabel(): string | undefined {
