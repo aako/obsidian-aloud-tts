@@ -76,7 +76,7 @@ const ListeningViewSetting = observer(function ListeningViewSetting({
         />
         Open Listening View automatically
       </label>
-      <p>On mobile, open the reader when a new listening session begins.</p>
+      <p>On mobile, open the reader when starting or resuming playback in Aloud.</p>
       <p role="status">{error}</p>
     </section>
   );
