@@ -28,6 +28,7 @@ export type TTSPluginSettings = {
   showEditorActionButton: boolean;
   autoScrollPlayerView: boolean;
   autoOpenListeningView: boolean;
+  listeningQueue: string[];
   version: number;
   audioFolder: string;
   audioExportDestination: AudioExportDestination;
@@ -285,6 +286,7 @@ export const DEFAULT_SETTINGS: TTSPluginSettings = {
   showEditorActionButton: true,
   autoScrollPlayerView: true,
   autoOpenListeningView: true,
+  listeningQueue: [],
   // gemini
   gemini_apiKey: "",
   gemini_ttsModel: "gemini-2.5-flash-preview-tts",
@@ -462,6 +464,16 @@ const parsePluginSettings = (toParse: unknown): TTSPluginSettings => {
   }
   data.autoRenderArticle = data.autoRenderArticle === true;
   data.autoOpenListeningView = data.autoOpenListeningView !== false;
+  data.listeningQueue = Array.isArray(data.listeningQueue)
+    ? Array.from(
+        new Set<string>(
+          data.listeningQueue.filter(
+            (id: unknown): id is string =>
+              typeof id === "string" && id.trim().length > 0,
+          ),
+        ),
+      )
+    : [];
   return data;
 };
 
