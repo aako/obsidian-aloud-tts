@@ -902,8 +902,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       <TransportIcon icon="ellipsis" />
     </button>
   );
+  const showReaderButton = !listening && !!app && mobile && canReadNote;
   const transport = (
-    <div className="tts-v3-player" role="group" aria-label="Aloud player">
+    <div
+      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}`}
+      role="group"
+      aria-label="Aloud player"
+    >
       {recorded && (!listening || recorded.path !== path) && (
         <div className="tts-v3-recording-label" title={recorded.path}>
           {recorded.path === path
@@ -948,6 +953,17 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             {position === undefined ? "—" : `${position + 1}/${count}`}
           </span>
         </button>
+        {showReaderButton && (
+          <button
+            type="button"
+            className="tts-v3-reader-entry"
+            aria-label="Open Listening View"
+            title="Open Listening View"
+            onClick={() => closeAndRun(() => openListening())}
+          >
+            <TransportIcon icon="book-open" />
+          </button>
+        )}
         <IconButton
           icon="skip-back"
           label="Previous sentence"
