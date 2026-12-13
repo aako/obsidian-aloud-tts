@@ -371,8 +371,17 @@ export class PersistentVaultCache implements AudioCache {
     if (!(await this.adapter.exists(folder))) return 0;
     const listed = await this.adapter.list(folder);
     let total = 0;
-    for (const file of listed.files)
-      total += (await this.adapter.stat(file))?.size ?? 0;
+    // Preserve a fresh quota scan before every write, but avoid one WebView
+    // round trip at a time. Bound fan-out for mobile adapters and iCloud.
+    const batchSize = 8;
+    for (let offset = 0; offset < listed.files.length; offset += batchSize) {
+      const stats = await Promise.all(
+        listed.files.slice(offset, offset + batchSize).map((file) =>
+          this.adapter.stat(file),
+        ),
+      );
+      for (const stat of stats) total += stat?.size ?? 0;
+    }
     return total;
   }
 
