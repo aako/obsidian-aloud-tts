@@ -1992,3 +1992,40 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
     grid-row: auto;
   }
 }
+
+/* Compact, non-seeking rendering status below the listening transport. */
+.tts-listening-view .tts-v3-player.has-render-progress {
+  grid-template-areas: "timeline" "controls" "recording" "render";
+}
+.tts-listening-view .tts-v3-render-progress {
+  grid-area: render;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-top: 1px solid var(--aloud-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--aloud-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+.tts-v3-render-progress .tts-v3-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.tts-v3-render-track {
+  flex: 1;
+  height: 3px;
+  background: var(--aloud-line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.tts-v3-render-track > span {
+  display: block;
+  height: 100%;
+  background: var(--aloud-accent);
+}
