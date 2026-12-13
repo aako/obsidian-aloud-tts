@@ -1902,3 +1902,60 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
   background: var(--aloud-group);
   font-variant-numeric: tabular-nums;
 }
+
+/* Listening queue and library browsing; no changes to Listening View. */
+.tts-listen-queue {
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--background-secondary);
+  margin-block: 12px;
+}
+
+.tts-listen-queue h3 {
+  margin: 0 0 8px;
+}
+
+.tts-listen-queue-items {
+  padding-inline-start: 24px;
+  margin-block: 8px;
+}
+
+.tts-listen-queue-items > li {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.tts-listen-queue-title,
+.tts-library-recordings > button {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.tts-listen-queue-title small,
+.tts-library-recordings small {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.tts-listen-queue-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tts-library-recordings {
+  display: grid;
+  gap: 8px;
+}
+
+.tts-cache-panel .tts-library-recordings > button {
+  width: 100%;
+  padding: 12px;
+  justify-content: stretch;
+  text-align: start;
+  background: var(--background-secondary);
+  border-radius: 12px;
+}
