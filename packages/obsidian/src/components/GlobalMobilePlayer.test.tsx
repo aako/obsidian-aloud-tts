@@ -193,18 +193,15 @@ describe("global phone dock", () => {
       act(() => runInAction(() => playing.set(true)));
       expect(open).toHaveBeenCalledOnce();
 
-      // The in-app Play/pause command explicitly requests the reader.
+      // The in-app command requests the reader before native play resolves.
+      act(() => runInAction(() => playing.set(false)));
       act(() =>
         runInAction(() => {
-          playing.set(false);
-        }),
-      );
-      act(() =>
-        runInAction(() => {
-          playing.set(true);
           bridge.listeningViewRequest++;
         }),
       );
+      expect(open).toHaveBeenCalledTimes(2);
+      act(() => runInAction(() => playing.set(true)));
       expect(open).toHaveBeenCalledTimes(2);
       fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
       await act(async () => {
