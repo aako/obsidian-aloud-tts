@@ -62,6 +62,143 @@ function fixture() {
 }
 
 describe("Article Audio Cache UI", () => {
+  it("adds, reorders and removes listening queue entries without rendering", async () => {
+    const { manager, settings } = fixture();
+    const other = { ...article, id: "other", path: "Reading/Other.md" };
+    manager.jobs = [article, other];
+    settings.settings.listeningQueue = ["other"];
+    settings.updateSettings = vi.fn(async (update) => {
+      Object.assign(settings.settings, update);
+    });
+    render(
+      <ArticleCacheView manager={manager} settings={settings} initial={article} />,
+    );
+    fireEvent.click(screen.getByText("Add to Up Next"));
+    await waitFor(() =>
+      expect(settings.settings.listeningQueue).toEqual(["other", "leash"]),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Move Whose Leash up" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move Whose Leash up" }));
+    await waitFor(() =>
+      expect(settings.settings.listeningQueue).toEqual(["leash", "other"]),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", {
+          name: "Remove Other from listening queue",
+        }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Other from listening queue" }),
+    );
+    await waitFor(() =>
+      expect(settings.settings.listeningQueue).toEqual(["leash"]),
+    );
+    expect(manager.start).not.toHaveBeenCalled();
+    expect(manager.verifyRecording).not.toHaveBeenCalled();
+  });
+
+  it("verifies next audio before playing and consumes only a successful start", async () => {
+    const { manager, settings } = fixture();
+    settings.settings.listeningQueue = ["leash"];
+    settings.updateSettings = vi.fn(async (update) => {
+      Object.assign(settings.settings, update);
+    });
+    const listen = vi.fn().mockResolvedValue(undefined);
+    const dismiss = vi.fn();
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        onRecordedListen={listen}
+        onDismiss={dismiss}
+      />,
+    );
+    const play = screen.getByRole("button", { name: "Play Next Recording" });
+    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(play);
+    await waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
+    expect(manager.verifyRecording).toHaveBeenCalledWith(
+      article,
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    expect(listen).toHaveBeenCalledWith(article, true);
+    expect(settings.settings.listeningQueue).toEqual([]);
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
+  it("retains missing audio and failed playback in Up Next", async () => {
+    const { manager, settings } = fixture();
+    settings.settings.listeningQueue = ["leash"];
+    settings.updateSettings = vi.fn(async (update) => {
+      Object.assign(settings.settings, update);
+    });
+    vi.mocked(manager.verifyRecording).mockResolvedValueOnce({
+      available: 1,
+      total: 2,
+      alignment: "missing-offsets",
+    });
+    const listen = vi.fn().mockRejectedValue(new Error("Playback unavailable"));
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        onRecordedListen={listen}
+      />,
+    );
+    const play = screen.getByRole("button", { name: "Play Next Recording" });
+    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(play);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "It remains queued",
+    );
+    expect(listen).not.toHaveBeenCalled();
+    fireEvent.click(play);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Playback unavailable"),
+    );
+    expect(settings.updateSettings).not.toHaveBeenCalled();
+    expect(settings.settings.listeningQueue).toEqual(["leash"]);
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
+  it("cancels verification without starting or removing the queued recording", async () => {
+    const { manager, settings } = fixture();
+    settings.settings.listeningQueue = ["leash"];
+    settings.updateSettings = vi.fn();
+    let finish!: () => void;
+    vi.mocked(manager.verifyRecording).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ available: 2, total: 2, alignment: "aligned" });
+        }),
+    );
+    const listen = vi.fn();
+    render(
+      <ArticleCacheView
+        manager={manager}
+        settings={settings}
+        onRecordedListen={listen}
+      />,
+    );
+    const play = screen.getByRole("button", { name: "Play Next Recording" });
+    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(play);
+    fireEvent.click(screen.getByText("Cancel Queue Verification"));
+    finish();
+    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    expect(listen).not.toHaveBeenCalled();
+    expect(settings.updateSettings).not.toHaveBeenCalled();
+    expect(manager.start).not.toHaveBeenCalled();
+  });
+
   it("offers a focused revision review before a slow estimate finishes", async () => {
     const { manager, settings } = fixture();
     const previous = { ...article, id: "old", fingerprint: "old" };
