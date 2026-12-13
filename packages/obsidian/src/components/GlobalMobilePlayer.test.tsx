@@ -147,7 +147,7 @@ describe("global phone dock", () => {
   it("reopens a seen track on explicit in-app Play but not on external resume", async () => {
     const player = samplePlayer(true);
     const track = player.activeText!;
-    const playing = observable.box(true);
+    const playing = observable.box(false);
     Object.defineProperty(track, "isPlaying", {
       get: () => playing.get(),
     });
@@ -181,6 +181,9 @@ describe("global phone dock", () => {
       />,
     );
     try {
+      expect(open).not.toHaveBeenCalled();
+      // A track already present at mount must not open on external resume.
+      act(() => runInAction(() => playing.set(true)));
       expect(open).not.toHaveBeenCalled();
       act(() => runInAction(() => playing.set(false)));
       fireEvent.click(screen.getByRole("button", { name: "Play" }));
