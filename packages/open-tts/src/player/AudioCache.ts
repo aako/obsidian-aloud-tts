@@ -52,6 +52,9 @@ export function hashAudioInputs(
   } else if (plan.pronunciations.length) {
     identity = `speechify-native-v1|${JSON.stringify([voice, format, plan.input, plan.pronunciations])}`;
   }
+  if (settings.audioPersistence === "temporary") {
+    identity = `local-audio-v1|${JSON.stringify([settings.modelProvider, identity])}`;
+  }
   return hashString(identity, 64).toString(16);
 }
 
