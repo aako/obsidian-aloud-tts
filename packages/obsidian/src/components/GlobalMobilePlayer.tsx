@@ -297,11 +297,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     listening && active && canReadNote
       ? bridge.preparationControls?.()
       : undefined;
-  const showRenderProgress = !!listening && canReadNote && !!bridge.preparationControls;
+  const showRenderProgress =
+    !!listening && canReadNote && !!bridge.preparationControls;
   const renderPercent = preparation?.total
     ? preparation.recorded >= preparation.total
       ? 100
-      : Math.min(99, Math.round((100 * preparation.recorded) / preparation.total))
+      : Math.min(
+          99,
+          Math.round((100 * preparation.recorded) / preparation.total),
+        )
     : 0;
   const [, updateClock] = React.useState<number>();
   React.useEffect(() => {
@@ -844,26 +848,36 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <>
               <p role="status" className="tts-v3-detail">
                 {preparation.recorded}/{preparation.total} chunks indexed ·{" "}
-                {preparation.settling ? "Finishing current operation" : preparation.state}
+                {preparation.settling
+                  ? "Finishing current operation"
+                  : preparation.state}
               </p>
               <div className="tts-v3-group">
                 {preparation.canPause && bridge.controlPreparation && (
                   <Option
-                    onClick={() => void bridge.controlPreparation?.(preparation.id, "pause")}
+                    onClick={() =>
+                      void bridge.controlPreparation?.(preparation.id, "pause")
+                    }
                   >
                     Pause rendering
                   </Option>
                 )}
                 {preparation.canResume && bridge.controlPreparation && (
                   <Option
-                    onClick={() => void bridge.controlPreparation?.(preparation.id, "resume")}
+                    onClick={() =>
+                      void bridge.controlPreparation?.(preparation.id, "resume")
+                    }
                   >
-                    {preparation.recorded ? "Resume rendering" : "Render article"}
+                    {preparation.recorded
+                      ? "Resume rendering"
+                      : "Render article"}
                   </Option>
                 )}
                 <Option
                   onClick={() =>
-                    openHostPanel(() => void bridge.openArticleCache("document"))
+                    openHostPanel(
+                      () => void bridge.openArticleCache("document"),
+                    )
                   }
                   end="›"
                 >
@@ -1075,7 +1089,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           aria-haspopup="dialog"
           onClick={(event) => show("render", event.currentTarget)}
         >
-          <TransportIcon icon={preparation?.state === "complete" ? "check" : "download"} />
+          <TransportIcon
+            icon={preparation?.state === "complete" ? "check" : "download"}
+          />
           <span className="tts-v3-render-track" aria-hidden="true">
             <span style={{ width: `${renderPercent}%` }} />
           </span>
