@@ -64,6 +64,11 @@ export interface ObsidianBridgeSpecifics {
 
 export type ReaderDiagnosticEvent =
   | "reader-open"
+  | "reader-open-manual"
+  | "reader-open-auto"
+  | "reader-open-resume"
+  | "reader-auto-skipped-context"
+  | "reader-auto-skipped-hidden"
   | "reader-close-host"
   | "reader-close-back"
   | "reader-close-workspace"
@@ -117,6 +122,8 @@ export interface ObsidianBridge
   cancelPendingReading?(): void;
   readonly isListeningViewOpen?: boolean;
   setListeningViewOpen?(open: boolean): void;
+  readonly listeningViewRequest?: number;
+  requestListeningViewForPlayback?(): void;
   recordReaderEvent?(event: ReaderDiagnosticEvent): void;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
@@ -169,6 +176,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   private readingActionPending = false;
   private readingRequest = 0;
   isListeningViewOpen = false;
+  listeningViewRequest = 0;
   private readonly readerHistory: {
     event: ReaderDiagnosticEvent;
     at: string;
@@ -228,6 +236,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       activeObsidianEditor: mobx.observable.ref,
       activeViewType: mobx.observable,
       activeMarkdownPath: mobx.observable,
+      listeningViewRequest: mobx.observable,
+      requestListeningViewForPlayback: mobx.action,
       isExcludedContext: mobx.observable,
       canPlayDetachedAudio: mobx.computed,
       detachedAudio: mobx.computed,
@@ -539,6 +549,17 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       hidden: document.hidden,
     });
     if (this.readerHistory.length > 40) this.readerHistory.shift();
+  }
+
+  requestListeningViewForPlayback(): void {
+    if (
+      !this.settings.settings.autoOpenListeningView ||
+      !this.isMobile() ||
+      this.isExcludedContext ||
+      document.hidden
+    )
+      return;
+    this.listeningViewRequest++;
   }
 
   setListeningViewOpen(open: boolean): void {
