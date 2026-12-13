@@ -117,7 +117,8 @@ jobs:
       (github.ref == 'refs/heads/main' ||
       (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.60') ||
       (github.ref == 'refs/heads/fix/ios60-untimed-recording-progress' && inputs.version == '0.15.1-ios.61') ||
-      (github.ref == 'refs/heads/fix/ios62-listening-polish' && inputs.version == '0.15.1-ios.62'))
+      (github.ref == 'refs/heads/fix/ios62-listening-polish' && inputs.version == '0.15.1-ios.62') ||
+      (github.ref == 'refs/heads/fix/ios63-auto-reader-resume' && inputs.version == '0.15.1-ios.63'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
