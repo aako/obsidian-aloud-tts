@@ -47,7 +47,11 @@ describe("persistent cache snapshots", () => {
       list: async () => ({ files, folders: [] }),
       stat,
     } as unknown as DataAdapter;
-    const cache = new PersistentVaultCache(storage, () => "cache", () => 500);
+    const cache = new PersistentVaultCache(
+      storage,
+      () => "cache",
+      () => 500,
+    );
     expect(await cache.getStorageSize()).toBe(190);
     expect(peak).toBe(8);
     expect(stat).toHaveBeenCalledTimes(19);
