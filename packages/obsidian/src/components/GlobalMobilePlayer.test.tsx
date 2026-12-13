@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { makeObservable, observable, runInAction } from "mobx";
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ListeningViewModal } from "./ListeningView";
@@ -95,7 +96,9 @@ beforeEach(() => {
 
 describe("global phone dock", () => {
   it("opens the reader once for new foreground playback and respects manual dismissal", async () => {
-    const player = samplePlayer(false);
+    const player = makeObservable(samplePlayer(false), {
+      activeText: observable.ref,
+    });
     const bridge = phoneBridge();
     const settings = await createTestSettingsStore();
     const app = {
@@ -106,6 +109,7 @@ describe("global phone dock", () => {
       },
     } as unknown as App;
     const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const renderPlayer = () => (
       <GlobalMobilePlayer
         player={player}
@@ -117,24 +121,33 @@ describe("global phone dock", () => {
     const view = render(renderPlayer());
     try {
       expect(open).not.toHaveBeenCalled();
-      player.activeText = samplePlayer(true).activeText;
-      view.rerender(renderPlayer());
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
       expect(open).toHaveBeenCalledOnce();
       fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
       expect(player.activeText?.pause).not.toHaveBeenCalled();
       view.rerender(renderPlayer());
       expect(open).toHaveBeenCalledOnce();
-      player.activeText = samplePlayer(true).activeText;
-      view.rerender(renderPlayer());
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
       expect(open).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
+      hidden.mockRestore();
       open.mockRestore();
     }
   });
 
   it("does not open the reader for opted-out or hidden playback", async () => {
-    const player = samplePlayer(false);
+    const player = makeObservable(samplePlayer(false), {
+      activeText: observable.ref,
+    });
     const bridge = phoneBridge();
     const settings = await createTestSettingsStore();
     await settings.updateSettings({ autoOpenListeningView: false });
@@ -157,15 +170,30 @@ describe("global phone dock", () => {
     );
     const view = render(renderPlayer());
     try {
-      player.activeText = samplePlayer(true).activeText;
-      view.rerender(renderPlayer());
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
       expect(open).not.toHaveBeenCalled();
-      await settings.updateSettings({ autoOpenListeningView: true });
+      await act(async () => {
+        await settings.updateSettings({ autoOpenListeningView: true });
+      });
       hidden.mockReturnValue(true);
-      player.activeText = samplePlayer(true).activeText;
-      view.rerender(renderPlayer());
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
       hidden.mockReturnValue(false);
-      view.rerender(renderPlayer());
+      view.rerender(
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={{ ...bridge }}
+          app={app}
+        />,
+      );
       expect(open).not.toHaveBeenCalled();
     } finally {
       view.unmount();
