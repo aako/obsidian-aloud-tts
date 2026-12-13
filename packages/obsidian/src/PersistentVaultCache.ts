@@ -376,9 +376,9 @@ export class PersistentVaultCache implements AudioCache {
     const batchSize = 8;
     for (let offset = 0; offset < listed.files.length; offset += batchSize) {
       const stats = await Promise.all(
-        listed.files.slice(offset, offset + batchSize).map((file) =>
-          this.adapter.stat(file),
-        ),
+        listed.files
+          .slice(offset, offset + batchSize)
+          .map((file) => this.adapter.stat(file)),
       );
       for (const stat of stats) total += stat?.size ?? 0;
     }
