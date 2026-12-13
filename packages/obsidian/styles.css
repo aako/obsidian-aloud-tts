@@ -860,7 +860,7 @@ body.is-mobile
 
 /* The dock already clears the floating phone header. Keep the native note
    inset below the dock without reserving the header a second time. */
-.is-phone .view-content:has(> .tts-global-mobile-host) {
+.is-phone .view-content:has(> .tts-global-mobile-host[data-placement="top"]) {
   --view-top-spacing-markdown: var(--size-4-4, 16px);
 }
 
@@ -880,12 +880,16 @@ body.is-mobile
   --aloud-ink: var(--text-normal, #202124);
   --aloud-muted: var(--text-muted, #62646a);
   --aloud-line: var(--background-modifier-border, #d7d8db);
-  --aloud-accent: #006b89;
+  --aloud-accent: var(--text-accent, var(--interactive-accent, #006b89));
   --aloud-baseline: #757981;
-  --aloud-prepared: #92bdca;
-  --aloud-press: #ececef;
-  --aloud-sheet: #f0f0f3;
-  --aloud-group: #fff;
+  --aloud-prepared: color-mix(
+    in srgb,
+    var(--aloud-accent) 42%,
+    var(--aloud-paper)
+  );
+  --aloud-press: var(--background-modifier-hover, #ececef);
+  --aloud-sheet: var(--background-secondary, #f0f0f3);
+  --aloud-group: color-mix(in srgb, var(--aloud-sheet) 94%, var(--aloud-ink));
   --aloud-error: #a02c30;
   font-family: var(
     --font-interface,
@@ -899,12 +903,13 @@ body.is-mobile
 }
 
 .theme-dark :is(.tts-v3-player, .tts-v3-disclosure, .tts-listening-view) {
-  --aloud-accent: #6bd3f2;
+  --aloud-accent: var(--text-accent, var(--interactive-accent, #6bd3f2));
   --aloud-baseline: #85868d;
-  --aloud-prepared: #356777;
-  --aloud-press: #333336;
-  --aloud-sheet: #3a3a3d;
-  --aloud-group: #29292b;
+  --aloud-prepared: color-mix(
+    in srgb,
+    var(--aloud-accent) 42%,
+    var(--aloud-paper)
+  );
   --aloud-error: #ffb3b4;
 }
 
@@ -918,6 +923,11 @@ body.is-mobile
   padding: 4px 16px 7px;
   background: var(--aloud-paper);
   border-block-end: 1px solid var(--aloud-line);
+}
+
+.tts-global-mobile-host[data-placement="bottom"] .tts-v3-player {
+  border-block-start: 1px solid var(--aloud-line);
+  border-block-end: 0;
 }
 
 .tts-v3-timeline {
@@ -1222,7 +1232,8 @@ body.is-mobile
 }
 
 .tts-listening-host .modal-title,
-.tts-listening-host .modal-close-button,
+.tts-listening-host.modal-container .tts-listening-modal .modal-close-button,
+body.is-mobile .tts-listening-host.modal-container .modal-close-button,
 .tts-listening-header button[hidden] {
   display: none !important;
 }
@@ -1277,6 +1288,39 @@ body.is-mobile
   background: transparent;
   box-shadow: none;
   color: var(--aloud-accent);
+}
+
+/* Obsidian's full-screen mobile modal can extend behind the status bar
+ * and a host-owned floating close button. Keep our header below both.
+ * Some mobile hosts expose a zero inset, so retain a minimum clearance.
+ * Put the spacing inside the grid so only the scrollable article loses
+ * space, and the bottom transport stays inside the viewport. */
+body.is-mobile .tts-listening-view {
+  padding-top: max(
+    48px,
+    calc(env(safe-area-inset-top, 0px) + 8px),
+    calc(var(--safe-area-inset-top, 0px) + 8px)
+  );
+}
+
+body.is-mobile .tts-listening-header {
+  min-height: 52px;
+  padding-left: max(
+    12px,
+    env(safe-area-inset-left, 0px),
+    var(--safe-area-inset-left, 0px)
+  );
+  padding-right: max(
+    12px,
+    env(safe-area-inset-right, 0px),
+    var(--safe-area-inset-right, 0px)
+  );
+}
+
+body.is-mobile .tts-listening-header button:not([hidden]) {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
 }
 
 .tts-listening-header button:focus-visible {
@@ -1628,4 +1672,246 @@ body.is-mobile
   min-width: 0 !important;
   width: 100% !important;
   height: 44px !important;
+}
+
+/* Cloud beta UI: symmetric transport and theme-native grouped disclosures. */
+.tts-v3-player {
+  grid-template-areas: "timeline" "controls" "recording";
+}
+.tts-v3-recording-label {
+  grid-area: recording;
+  color: var(--aloud-muted);
+  font-size: 0.85em;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: 2px 4px;
+}
+.tts-v3-player .tts-v3-transport,
+.tts-listening-view .tts-v3-transport {
+  grid-template-columns: minmax(0, 1fr) 44px 52px 44px minmax(0, 1fr);
+  gap: 0;
+}
+.tts-v3-player .tts-v3-transport > .tts-v3-sentence {
+  justify-items: center;
+  text-align: center;
+  padding: 0;
+}
+.tts-v3-secondary-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+}
+.tts-v3-player .tts-v3-secondary-controls > button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--aloud-accent);
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tts-v3-player .tts-v3-secondary-controls > .tts-v3-more {
+  color: var(--aloud-muted);
+}
+.tts-v3-player .tts-v3-secondary-controls > button:active {
+  background: var(--aloud-press);
+}
+.tts-v3-disclosure > header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.tts-v3-disclosure > header h2 {
+  grid-column: 2;
+  text-align: center;
+}
+.tts-v3-disclosure > header button:last-child {
+  grid-column: 3;
+  grid-row: 1;
+}
+.tts-v3-disclosure > header button {
+  border-radius: 50%;
+  color: var(--aloud-ink);
+  background: var(--aloud-group);
+}
+.tts-v3-disclosure .tts-v3-group {
+  margin-bottom: 18px;
+}
+.tts-v3-disclosure .tts-v3-section-label {
+  margin: 16px 14px 8px;
+  color: var(--aloud-muted);
+  font-size: 0.85em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.tts-v3-disclosure .tts-v3-option {
+  min-height: 50px;
+}
+.tts-listening-article [data-listening-current] {
+  text-decoration: none;
+}
+@container aloud-pane (width >= 620px) {
+  .tts-global-desktop-host .tts-v3-player {
+    grid-template-columns: minmax(330px, 0.9fr) minmax(180px, 1fr);
+    grid-template-areas: "controls timeline" "recording recording";
+  }
+}
+@container aloud-pane (width < 340px) {
+  .tts-v3-player .tts-v3-transport,
+  .tts-listening-view .tts-v3-transport {
+    grid-template-columns: 1fr 44px 52px 44px 1fr;
+  }
+  .tts-v3-secondary-controls {
+    flex-wrap: wrap;
+  }
+}
+@container aloud-pane (width < 260px) {
+  .tts-v3-player .tts-v3-transport,
+  .tts-listening-view .tts-v3-transport {
+    grid-template-columns: 1fr 52px 1fr;
+  }
+  .tts-v3-player .tts-v3-transport > .tts-v3-sentence,
+  .tts-v3-secondary-controls {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Use host colors and spacing throughout the Aloud-only settings surfaces. */
+.tts-cache-panel,
+.tts-aloud-settings {
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+}
+.tts-cache-panel > h3.tts-cache-section-label,
+.tts-cache-review-update > h3 {
+  font-size: var(--font-ui-medium, 16px);
+  font-weight: var(--font-semibold, 600);
+  margin: 24px 0 8px;
+}
+.tts-cache-panel > label:has(> :is(input[type="search"], select)) {
+  display: grid;
+  gap: 8px;
+}
+.tts-cache-panel > label > :is(input[type="search"], select) {
+  width: 100%;
+  min-width: 0;
+}
+.tts-cache-actions {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-cache-panel button {
+  min-height: 44px;
+  text-align: center;
+  justify-content: center;
+}
+.tts-cache-panel .tts-cache-actions > p {
+  flex-basis: 100%;
+}
+.tts-cache-panel > details {
+  margin-block: 14px;
+}
+.tts-cache-panel > details > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: var(--font-medium, 500);
+}
+.tts-cache-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tts-cache-review > :is(p, h3),
+.tts-cache-review-update > p {
+  margin: 0;
+}
+.tts-cache-review > button,
+.tts-cache-review-update > button {
+  width: 100%;
+}
+.tts-cache-review .tts-cache-note-title {
+  font-size: var(--font-ui-medium, 16px);
+  text-align: center;
+}
+.tts-cache-review-update {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-cache-review-update > h3 {
+  margin: 0;
+}
+.tts-cache-panel progress {
+  width: 100%;
+  accent-color: var(--interactive-accent);
+}
+.tts-aloud-settings > .setting-group {
+  margin-block: 20px;
+}
+.tts-aloud-settings > .setting-group > .setting-items {
+  padding-inline: 12px;
+  border-radius: var(--radius-l, 16px);
+  background: var(--background-secondary);
+}
+.tts-aloud-settings > details {
+  margin-block: 20px;
+}
+.tts-aloud-settings > details > summary {
+  font-weight: var(--font-semibold, 600);
+  padding-block: 12px;
+}
+
+.tts-v3-disclosure .tts-v3-toggle {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--background-modifier-border-hover, var(--aloud-baseline));
+}
+.tts-v3-disclosure .tts-v3-toggle::after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--background-primary, white);
+}
+.tts-v3-disclosure .tts-v3-toggle[data-on] {
+  background: var(--interactive-accent, var(--aloud-accent));
+}
+.tts-v3-disclosure .tts-v3-toggle[data-on]::after {
+  margin-inline-start: auto;
+  background: var(--text-on-accent, white);
+}
+.tts-v3-seek-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.tts-v3-disclosure .tts-v3-seek-actions > button {
+  min-height: 44px;
+  background: var(--aloud-group);
+  font-variant-numeric: tabular-nums;
 }

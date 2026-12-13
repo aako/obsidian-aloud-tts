@@ -32,6 +32,15 @@ describe("queued provider identity", () => {
     expect(maxRetriesForRequest(openai, "speechify")).toBe(3);
   });
 
+  it("namespaces explicitly saved temporary-provider audio without changing cloud keys", () => {
+    const local = { ...openai, audioPersistence: "temporary" as const };
+    expect(hashAudioInputs("Hello", local, "mp3")).not.toBe(
+      hashAudioInputs("Hello", openai, "mp3"),
+    );
+    expect(maxRetriesForRequest(local, "openai")).toBe(0);
+    expect(maxRetriesForRequest(openai, "openai")).toBe(3);
+  });
+
   it("retains legacy fallback for untagged options", () => {
     const legacy = { model: "old" };
     expect(maxRetriesForRequest(legacy, "speechify")).toBe(0);
