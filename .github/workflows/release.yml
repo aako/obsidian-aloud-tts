@@ -39,7 +39,15 @@ jobs:
       - name: Lint
         run: pnpm lint
       - name: Check formatting
+        id: format_check
         run: pnpm format:check
+      - name: Show formatting diff on failure
+        if: failure() && steps.format_check.outcome == 'failure'
+        run: |
+          pnpm format
+          git --no-pager diff -- packages test-setup.ts playwright.config.ts vitest.config.ts
+      - name: Test model asset installer (offline fixtures)
+        run: python3 -m unittest discover -s scripts -p 'test_install_kokoro_assets.py'
       - name: Test
         run: pnpm test
       - name: Build
@@ -49,6 +57,7 @@ jobs:
           test -s packages/obsidian/main.js
           test -s packages/obsidian/styles.css
           test -s manifest.json
+          grep -Fq "Copyright (c) 2023 Adrian Lyjak" packages/obsidian/main.js
 
       - name: Stage verified PR test plugin
         if: github.event_name == 'pull_request'
@@ -60,6 +69,7 @@ jobs:
           cp packages/obsidian/main.js "$stage/main.js"
           cp manifest.json "$stage/manifest.json"
           cp packages/obsidian/styles.css "$stage/styles.css"
+          cp LICENSE.txt "$stage/LICENSE.txt"
           node - "$stage/manifest.json" <<'NODE'
           const fs = require('node:fs');
           const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -67,7 +77,7 @@ jobs:
             throw new Error('Unexpected test plugin identity or version');
           }
           NODE
-          (cd "$stage" && sha256sum main.js manifest.json styles.css)
+          (cd "$stage" && sha256sum main.js manifest.json styles.css LICENSE.txt)
 
       - name: Upload PR-only Obsidian test plugin
         if: github.event_name == 'pull_request'
@@ -101,7 +111,18 @@ jobs:
 
   publish:
     name: Publish explicitly approved release
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Only explicitly listed numbered betas are allowed from candidate branches.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' ||
+      (github.ref == 'refs/heads/refactor/single-playback-engine' && inputs.version == '0.15.1-ios.60') ||
+      (github.ref == 'refs/heads/fix/ios60-untimed-recording-progress' && inputs.version == '0.15.1-ios.61') ||
+      (github.ref == 'refs/heads/fix/ios62-listening-polish' && inputs.version == '0.15.1-ios.62') ||
+      (github.ref == 'refs/heads/fix/ios63-auto-reader-resume' && inputs.version == '0.15.1-ios.63') ||
+      (github.ref == 'refs/heads/fix/ios64-reader-safe-area' && inputs.version == '0.15.1-ios.64') ||
+      (github.ref == 'refs/heads/fix/ios65-reader-owned-dialog' && inputs.version == '0.15.1-ios.65') ||
+      (github.ref == 'refs/heads/feat/ios66-listening-queue' && inputs.version == '0.15.1-ios.66') ||
+      (github.ref == 'refs/heads/fix/ios67-reader-entry' && inputs.version == '0.15.1-ios.67'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -146,7 +167,8 @@ jobs:
           fi
           test -s packages/obsidian/main.js
           test -s packages/obsidian/styles.css
-          sha256sum packages/obsidian/main.js manifest.json packages/obsidian/styles.css
+          grep -Fq "Copyright (c) 2023 Adrian Lyjak" packages/obsidian/main.js
+          sha256sum packages/obsidian/main.js manifest.json packages/obsidian/styles.css LICENSE.txt
       - name: Publish BRAT-compatible GitHub prerelease
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -161,7 +183,8 @@ jobs:
             --generate-notes \
             packages/obsidian/main.js \
             manifest.json \
-            packages/obsidian/styles.css
+            packages/obsidian/styles.css \
+            LICENSE.txt
       - name: Show published assets
         env:
           RELEASE_VERSION: ${{ inputs.version }}

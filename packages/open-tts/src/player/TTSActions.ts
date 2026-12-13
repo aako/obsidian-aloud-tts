@@ -63,12 +63,15 @@ export function createTTSActions(
       if (
         !active ||
         (bridge.activeMarkdownPath &&
+          !active.audio?.recording &&
           active.audio?.sourcePath !== bridge.activeMarkdownPath)
       ) {
         bridge.playSelection();
       } else if (active.isPlaying) {
         active.pause();
       } else {
+        if (active.audio?.recording && active.position < 0)
+          active.setPosition(0);
         active.play();
       }
     },

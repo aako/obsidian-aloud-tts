@@ -2,12 +2,18 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react-lite";
+import { reaction } from "mobx";
 import { MarkdownView, Notice, type App } from "obsidian";
 import {
   type AudioStore,
   type TTSPluginSettingsStore,
   createTTSActions,
 } from "open-tts";
+import {
+  playlistSentenceAtTime,
+  recordingAlignmentLabel,
+  recordingAlignmentStatus,
+} from "../ArticleManifest";
 import type { ObsidianBridge, ReadingSelectionAnchor } from "../ObsidianBridge";
 import {
   PlaybackDisclosure,
@@ -19,22 +25,27 @@ import {
   idlePlayback,
   formatPlaybackTime,
   playbackRateLabel,
-  playbackStatus,
   type PlaybackPresentation,
 } from "./PlaybackPresentation";
 import { PlaybackTimeline } from "./PlaybackTimeline";
-import { ListeningView, ListeningViewModal } from "./ListeningView";
+import { PlaybackDashboard } from "./PlaybackDashboard";
+import {
+  ListeningView,
+  ListeningViewModal,
+  recordedListeningTrack,
+} from "./ListeningView";
 
-/** The active Markdown pane owns the controls. Neither engine depends on it. */
+/** The active Markdown pane owns the controls. Playback does not depend on it. */
 export class GlobalMobilePlayerHost {
   private readonly container: HTMLElement;
   private readonly root: Root;
   private readonly mobile: boolean;
   private mountFrame: number | null = null;
+  private disposeMountSettings?: () => void;
 
   constructor(
     player: AudioStore,
-    settings: TTSPluginSettingsStore,
+    private readonly settings: TTSPluginSettingsStore,
     private readonly bridge: ObsidianBridge,
     private readonly app?: App,
   ) {
@@ -57,6 +68,20 @@ export class GlobalMobilePlayerHost {
       app.workspace.on("file-open", this.onWorkspaceChange);
       app.workspace.on("layout-change", this.onWorkspaceChange);
       window.addEventListener("resize", this.onWorkspaceChange);
+      if (this.mobile) {
+        window.visualViewport?.addEventListener(
+          "resize",
+          this.onWorkspaceChange,
+        );
+        document.addEventListener("transitionend", this.onNavigationTransition);
+      }
+      this.disposeMountSettings = reaction(
+        () => [
+          settings.settings.floatingPlayerPosition,
+          bridge.isExcludedContext,
+        ],
+        () => this.onWorkspaceChange(),
+      );
       this.onWorkspaceChange();
     }
   }
@@ -91,7 +116,7 @@ export class GlobalMobilePlayerHost {
       !view?.file ||
       workspace?.activeLeaf?.view !== view ||
       view.getViewType() !== "markdown" ||
-      this.bridge.isInnermazeContext
+      this.bridge.isExcludedContext
     ) {
       this.container.remove();
       return;
@@ -101,7 +126,12 @@ export class GlobalMobilePlayerHost {
       this.container.remove();
       return;
     }
-    if (this.mobile) {
+    const top =
+      this.mobile && this.settings.settings.floatingPlayerPosition === "top";
+    this.container.dataset.placement = top ? "top" : "bottom";
+    this.container.style.marginTop = "0px";
+    this.container.style.marginBottom = "0px";
+    if (top) {
       if (content.firstElementChild !== this.container)
         content.prepend(this.container);
       this.container.style.marginTop = "0px";
@@ -120,10 +150,46 @@ export class GlobalMobilePlayerHost {
         obstruction - this.container.getBoundingClientRect().top,
       );
       if (gap > 0) this.container.style.marginTop = `${gap}px`;
-    } else if (content.lastElementChild !== this.container) {
-      content.append(this.container);
+    } else {
+      if (content.lastElementChild !== this.container)
+        content.append(this.container);
+      if (this.mobile) {
+        const pane = content.getBoundingClientRect();
+        let bottom = pane.bottom;
+        const doc = content.ownerDocument;
+        const win = doc.defaultView ?? window;
+        for (const nav of Array.from(
+          doc.querySelectorAll<HTMLElement>(".mobile-navbar"),
+        )) {
+          const style = win.getComputedStyle(nav);
+          const bounds = nav.getBoundingClientRect();
+          if (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            style.opacity !== "0" &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            bounds.left < pane.right &&
+            bounds.right > pane.left &&
+            bounds.bottom > pane.top &&
+            bounds.top < pane.bottom &&
+            bounds.top >= pane.top
+          )
+            bottom = Math.min(bottom, bounds.top);
+        }
+        const gap = Math.max(0, Math.ceil(pane.bottom - bottom));
+        if (gap > 0) this.container.style.marginBottom = `${gap}px`;
+      }
     }
   }
+
+  private readonly onNavigationTransition = (event: Event): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".mobile-navbar")
+    )
+      this.onWorkspaceChange();
+  };
 
   private readonly onWorkspaceChange = (): void => {
     this.updateMount();
@@ -139,6 +205,12 @@ export class GlobalMobilePlayerHost {
     this.app?.workspace.off("file-open", this.onWorkspaceChange);
     this.app?.workspace.off("layout-change", this.onWorkspaceChange);
     window.removeEventListener("resize", this.onWorkspaceChange);
+    window.visualViewport?.removeEventListener(
+      "resize",
+      this.onWorkspaceChange,
+    );
+    document.removeEventListener("transitionend", this.onNavigationTransition);
+    this.disposeMountSettings?.();
     if (this.mountFrame !== null) window.cancelAnimationFrame(this.mountFrame);
     this.root.unmount();
     this.container.remove();
@@ -169,35 +241,78 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   };
   const [listening, setListening] = React.useState<ListeningViewModal>();
   const modal = React.useRef<ListeningViewModal>();
+  // Host modals are outside the dialog top layer. Return to the note before
+  // opening one so the host panel cannot become trapped behind the reader.
+  const openHostPanel = (run: () => void): void => {
+    close();
+    modal.current?.closeWithReason("reader-close-back");
+    run();
+  };
   const [following, setFollowing] = React.useState(true);
   const [returnRequest, requestReturn] = React.useState(0);
   const [scrubbing, setScrubbing] = React.useState(false);
   const returnToText = (): void => {
     setFollowing(true);
+    bridge.recordReaderEvent?.("reader-follow-on");
     requestReturn((value) => value + 1);
   };
   const selection = React.useRef<ReadingSelectionAnchor>();
   const path = bridge.activeMarkdownPath;
   const visible =
-    bridge.activeViewType === "markdown" &&
-    !!path &&
-    !bridge.isInnermazeContext;
+    bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
   const active =
+    player.activeText?.audio.recording ||
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
-  const prepared =
-    bridge.preparedPlayback?.sourcePath === path
-      ? bridge.preparedPlayback
-      : undefined;
+  const recorded = active?.audio.recording;
+  const canReadNote = !recorded || recorded.path === path;
+  const recordedTrack = React.useMemo(
+    () =>
+      recorded && listening
+        ? recordedListeningTrack(listening.source, listening.path, recorded)
+        : undefined,
+    [recorded, listening],
+  );
+  const canFollowReader = !recorded || !!recordedTrack;
+  const alignmentMessage = React.useMemo(
+    () =>
+      recorded && listening && !recordedTrack
+        ? recordingAlignmentLabel[
+            recordingAlignmentStatus(
+              listening.source,
+              recorded.alignment,
+              recorded.count,
+            )
+          ]
+        : undefined,
+    [recorded, listening, recordedTrack],
+  );
   const actions = React.useMemo(
     () => createTTSActions(player, settings, bridge),
     [player, settings, bridge],
   );
+  const playlist = active ? bridge.playlistTimeline : undefined;
+  const [, updateClock] = React.useState<number>();
+  React.useEffect(() => {
+    if (!visible || !playlist?.duration) return;
+    return bridge.observePlaylistTime?.(() => {
+      if (document.hidden) return;
+      const time = bridge.playlistTime?.();
+      updateClock(time === undefined ? undefined : Math.floor(time));
+    });
+  }, [bridge, visible, playlist?.duration]);
+  const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
   const timeForSentence = React.useCallback(
-    (index: number) => prepared?.timeForSentence(index),
-    [prepared],
+    (index: number) => playlist?.starts[index],
+    [playlist],
   );
+  const seekTime = playlist?.duration
+    ? (seconds: number) => {
+        bridge.seekPlaylistTime?.(seconds);
+        updateClock(Math.floor(seconds));
+      }
+    : undefined;
   const rate = settings.settings.playbackSpeed;
 
   React.useLayoutEffect(() => {
@@ -206,51 +321,151 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [path, visible, close]);
 
   React.useLayoutEffect(() => {
-    if (modal.current && (!visible || modal.current.path !== path))
-      modal.current.close();
-  }, [path, visible]);
-  React.useEffect(() => () => modal.current?.close(), []);
-
-  const openListening = (): void => {
-    const view = app?.workspace.getActiveViewOfType(MarkdownView);
     if (
-      !app ||
-      !view?.file ||
-      view.file.path !== path ||
-      !visible ||
-      modal.current
+      modal.current &&
+      (!canReadNote || !visible || modal.current.path !== path)
     )
-      return;
-    try {
-      const next = new ListeningViewModal(app, view, () => {
-        modal.current = undefined;
-        bridge.setListeningViewOpen?.(false);
-        clearListening();
-      });
-      if (!next.source.trim()) {
-        new Notice("Open a note with text to use Listening View.");
-        return;
-      }
-      modal.current = next;
-      bridge.setListeningViewOpen?.(true);
-      setFollowing(player.autoScrollEnabled);
-      next.open();
-      setListening(next);
-    } catch {
-      modal.current?.close();
-      bridge.setListeningViewOpen?.(false);
-      clearListening();
-      new Notice("Listening View could not open. The note is still available.");
-    }
-  };
-  const clearListening = (): void => {
+      modal.current.closeWithReason("reader-close-context");
+  }, [path, visible, canReadNote]);
+  React.useEffect(
+    () => () => modal.current?.closeWithReason("reader-close-unmount"),
+    [],
+  );
+
+  const clearListening = React.useCallback((): void => {
     close();
     setScrubbing(false);
     setListening(undefined);
-  };
+  }, [close]);
+  const openListening = React.useCallback(
+    (origin: "manual" | "auto" | "resume" = "manual"): void => {
+      const view = app?.workspace.getActiveViewOfType(MarkdownView);
+      if (
+        !app ||
+        !view?.file ||
+        view.file.path !== path ||
+        !visible ||
+        !canReadNote
+      ) {
+        if (origin !== "manual")
+          bridge.recordReaderEvent?.("reader-auto-skipped-context");
+        return;
+      }
+      if (modal.current) return;
+      try {
+        const next = new ListeningViewModal(app, view, (reason) => {
+          bridge.recordReaderEvent?.(reason);
+          modal.current = undefined;
+          bridge.setListeningViewOpen?.(false);
+          clearListening();
+        });
+        if (!next.source.trim()) {
+          new Notice("Open a note with text to use Listening View.");
+          return;
+        }
+        modal.current = next;
+        bridge.setListeningViewOpen?.(true);
+        setFollowing(player.autoScrollEnabled);
+        next.open();
+        setListening(next);
+        bridge.recordReaderEvent?.(
+          origin === "manual"
+            ? "reader-open-manual"
+            : origin === "resume"
+              ? "reader-open-resume"
+              : "reader-open-auto",
+        );
+      } catch {
+        bridge.recordReaderEvent?.("reader-open-failed");
+        modal.current?.close();
+        bridge.setListeningViewOpen?.(false);
+        clearListening();
+        new Notice(
+          "Listening View could not open. The note is still available.",
+        );
+      }
+    },
+    [app, bridge, canReadNote, clearListening, path, player, visible],
+  );
+
+  // Consume the first playing transition for each track, even if opening is
+  // not appropriate then. Returning from another app must never pop a modal.
+  const playingTrack = player.activeText?.isPlaying ? player.activeText : null;
+  const lastAutoOpenedTrack = React.useRef(player.activeText);
+  const autoOpen = settings.settings.autoOpenListeningView;
+  const mobile = bridge.isMobile();
+  React.useEffect(() => {
+    if (!playingTrack || playingTrack === lastAutoOpenedTrack.current) return;
+    lastAutoOpenedTrack.current = playingTrack;
+    if (!autoOpen || !mobile) return;
+    if (document.hidden) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-hidden");
+      return;
+    }
+    if (!visible || active !== playingTrack || !canReadNote) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-context");
+      return;
+    }
+    openListening("auto");
+  }, [
+    playingTrack,
+    autoOpen,
+    mobile,
+    visible,
+    active,
+    canReadNote,
+    bridge,
+    openListening,
+  ]);
+
+  // Explicit in-app Play commands may resume an already-seen track.
+  // Media Session and native recovery never issue this request.
+  const readerRequest = bridge.listeningViewRequest;
+  const handledReaderRequest = React.useRef(readerRequest);
+  React.useEffect(() => {
+    if (readerRequest === handledReaderRequest.current) return;
+    handledReaderRequest.current = readerRequest;
+    if (!autoOpen || !mobile) return;
+    if (document.hidden) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-hidden");
+      return;
+    }
+    // The native play event is asynchronous, especially on iOS. An explicit
+    // Play command does not need to wait for it before showing the reader.
+    if (!visible || !active || active !== player.activeText || !canReadNote) {
+      bridge.recordReaderEvent?.("reader-auto-skipped-context");
+      return;
+    }
+    lastAutoOpenedTrack.current = active;
+    openListening("resume");
+  }, [
+    readerRequest,
+    autoOpen,
+    mobile,
+    player,
+    visible,
+    active,
+    canReadNote,
+    bridge,
+    openListening,
+  ]);
+
+  const jump = React.useCallback(
+    (index: number): void => {
+      if (
+        !active ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= active.audio.chunks.length
+      )
+        return;
+      active.setPosition(index);
+    },
+    [active],
+  );
 
   if (!visible) return null;
-  const stableState: PlaybackPresentation = active
+  const state: PlaybackPresentation = active
     ? {
         phase: active.error
           ? "failed"
@@ -268,9 +483,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             ? active.audio.chunks.length - 1
             : active.position,
         count: active.audio.chunks.length,
+        elapsed: playlistElapsed,
+        duration: playlist?.duration || undefined,
+        durationIsPartial: playlist ? !playlist.complete : undefined,
+        preparedRanges: playlist?.duration
+          ? [[0, playlist.duration]]
+          : undefined,
+        availableOffline: playlist?.verifiedOffline,
       }
     : idlePlayback;
-  const state = prepared?.presentation ?? stableState;
   const { phase, position, count } = state;
   const show = (
     page: PlaybackDisclosurePage,
@@ -279,11 +500,6 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     const trigger = anchor ?? disclosure?.anchor;
     if (trigger) disclose({ page, anchor: trigger });
   };
-  const jump = (index: number): void => {
-    if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    if (prepared) prepared.jump(index);
-    else active?.setPosition(index);
-  };
   const step = (direction: 1 | -1): void => {
     if (position === undefined || count < 1) return;
     jump((position + direction + count) % count);
@@ -291,14 +507,16 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const cancel =
     phase === "starting" || phase === "waiting" || phase === "seeking";
   const primary = (): void => {
-    if (prepared) {
-      prepared.activatePrimary();
-    } else if (active) {
+    if (active) {
       if (phase === "failed") bridge.retryCurrentSentence();
       else if (cancel || phase === "playing") active.pause();
       else {
         if (phase === "finished") active.setPosition(0);
         active.play();
+        if (autoOpen && mobile && !document.hidden) {
+          lastAutoOpenedTrack.current = active;
+          openListening("resume");
+        }
       }
     } else if (bridge.playCurrentNote) void bridge.playCurrentNote();
     else actions.playPause();
@@ -320,8 +538,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           ? "Replay"
           : "Play";
 
-  const minus = adjacentPlaybackRate(rate, -1, !!prepared);
-  const plus = adjacentPlaybackRate(rate, 1, !!prepared);
+  const minus = adjacentPlaybackRate(rate, -1);
+  const plus = adjacentPlaybackRate(rate, 1);
   const panel = disclosure && (
     <PlaybackDisclosure
       anchor={disclosure.anchor}
@@ -329,12 +547,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       page={disclosure.page}
       onClose={close}
       onBack={
-        disclosure.page === "engine" ||
-        disclosure.page === "diagnostics" ||
-        (disclosure.page === "speed" &&
-          disclosure.anchor.dataset.disclosure === "more")
-          ? () => show("more")
-          : undefined
+        disclosure.page === "diagnostics"
+          ? () => show("advanced")
+          : ["reading", "prepare", "advanced"].includes(disclosure.page)
+            ? () => show("more")
+            : undefined
       }
     >
       {disclosure.page === "sentence" && (
@@ -365,7 +582,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             </label>
             <button type="submit">Go to sentence</button>
           </form>
-          {prepared && state.duration && (
+          {seekTime && state.duration && (
             <form
               className="tts-v3-sentence-form tts-v3-time-form"
               onSubmit={(event) => {
@@ -383,7 +600,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                   field.reportValidity();
                   return;
                 }
-                closeAndRun(() => prepared.seek(seconds));
+                closeAndRun(() => seekTime(seconds));
               }}
             >
               <label>
@@ -399,6 +616,24 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               </label>
               <button type="submit">Go to time</button>
             </form>
+          )}
+          {seekTime && playlistElapsed !== undefined && (
+            <div className="tts-v3-seek-actions">
+              <button
+                type="button"
+                onClick={() => seekTime(Math.max(0, playlistElapsed - 15))}
+              >
+                −15 sec
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  seekTime(Math.min(state.duration ?? 0, playlistElapsed + 15))
+                }
+              >
+                +15 sec
+              </button>
+            </div>
           )}
         </>
       )}
@@ -433,48 +668,59 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       )}
       {disclosure.page === "more" && (
         <>
-          {(playbackStatus(state) || bridge.preparationProgressLabel?.()) && (
-            <p className="tts-v3-detail">
-              {playbackStatus(state) || bridge.preparationProgressLabel?.()}
-            </p>
-          )}
-          {state.detail && (
-            <p className="tts-v3-detail is-error">{state.detail}</p>
-          )}
           <div className="tts-v3-group">
-            <Option onClick={() => show("speed")} end={playbackRateLabel(rate)}>
-              Playback speed
-            </Option>
-            {listening ? (
-              <Option onClick={() => closeAndRun(() => listening.close())}>
-                Back to note
-              </Option>
-            ) : app && bridge.isMobile() ? (
-              <Option onClick={() => closeAndRun(openListening)}>
+            {!listening && app && bridge.isMobile() && canReadNote && (
+              <Option
+                onClick={() => closeAndRun(() => openListening())}
+                end="›"
+              >
                 Open Listening View
               </Option>
-            ) : null}
-            <Option
-              onClick={
-                listening
-                  ? () => setFollowing(!following)
-                  : actions.toggleAutoscroll
-              }
-              end={
-                (listening ? following : player.autoScrollEnabled)
-                  ? "On"
-                  : "Off"
-              }
-              pressed={listening ? following : player.autoScrollEnabled}
-            >
-              Follow spoken text
-            </Option>
-            {position !== undefined && (
+            )}
+            {mobile && (
+              <Option
+                onClick={() => {
+                  void settings
+                    .updateSettings({ autoOpenListeningView: !autoOpen })
+                    .catch(
+                      () =>
+                        new Notice("Could not save Listening View setting."),
+                    );
+                }}
+                pressed={autoOpen}
+              >
+                Open Listening View automatically
+              </Option>
+            )}
+            {(!recorded || (listening && recordedTrack)) && (
+              <Option
+                onClick={
+                  listening
+                    ? () => {
+                        bridge.recordReaderEvent?.(
+                          following
+                            ? "reader-follow-off-menu"
+                            : "reader-follow-on",
+                        );
+                        setFollowing(!following);
+                      }
+                    : actions.toggleAutoscroll
+                }
+                end={
+                  (listening ? following : player.autoScrollEnabled)
+                    ? "On"
+                    : "Off"
+                }
+                pressed={listening ? following : player.autoScrollEnabled}
+              >
+                Follow spoken text
+              </Option>
+            )}
+            {!listening && !recorded && position !== undefined && (
               <Option
                 onClick={() =>
                   closeAndRun(() => {
-                    if (listening) returnToText();
-                    else if (bridge.jumpToPlayingLine())
+                    if (bridge.jumpToPlayingLine())
                       player.enableAutoScrollAndScrollToCurrent();
                   })
                 }
@@ -482,138 +728,145 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Return to spoken text
               </Option>
             )}
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => bridge.playSelection(selection.current))
-                  }
-                >
-                  Play selection or from cursor
-                </Option>
-                <Option
-                  onClick={() => closeAndRun(() => void bridge.playDocument())}
-                >
-                  Play whole note from start
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(
-                      () => void bridge.playFromHere(selection.current),
-                    )
-                  }
-                >
-                  Play from here to end
-                </Option>
-              </>
-            )}
-            {bridge.hasSavedReading() && (
+            {active && bridge.openSleepTimer && (
               <Option
-                onClick={() =>
-                  closeAndRun(() => void bridge.resumeSavedReading())
-                }
+                onClick={() => openHostPanel(() => bridge.openSleepTimer?.())}
+                end={bridge.sleepTimerLabel?.() ?? "Off"}
               >
-                Resume saved reading
+                Sleep Timer
               </Option>
             )}
-            {(phase !== "idle" || bridge.hasSavedReading()) && (
-              <Option
-                onClick={() => closeAndRun(() => void bridge.startOver())}
-              >
-                Start over
-              </Option>
-            )}
-            {phase !== "idle" && (
-              <Option
-                onClick={() =>
-                  closeAndRun(() => {
-                    if (prepared) bridge.closePreparedPlayback?.();
-                    else actions.stop();
-                  })
-                }
-              >
-                Stop playback
-              </Option>
-            )}
+            <Option onClick={() => show("reading")} end="›">
+              Read from…
+            </Option>
           </div>
+          <h3 className="tts-v3-section-label">Audio</h3>
+          <div className="tts-v3-group">
+            <Option onClick={() => show("prepare")} end="›">
+              Prepare audio
+            </Option>
+            <Option
+              onClick={() =>
+                openHostPanel(() => void bridge.openArticleCache("manage"))
+              }
+              end="›"
+            >
+              Audio library
+            </Option>
+            {settings.settings.modelProvider === "speechify" &&
+              bridge.openPronunciationDictionary && (
+                <Option
+                  onClick={() =>
+                    openHostPanel(() => bridge.openPronunciationDictionary?.())
+                  }
+                  end="›"
+                >
+                  Pronunciation dictionary
+                </Option>
+              )}
+          </div>
+          <h3 className="tts-v3-section-label">Settings</h3>
           <div className="tts-v3-group">
             <Option
-              onClick={() => show("engine")}
-              end={
-                bridge.preferredPlaybackEngine === "experimental"
-                  ? "Experimental ›"
-                  : "Stable ›"
-              }
+              onClick={() => openHostPanel(() => bridge.openSettings())}
+              end="›"
             >
-              Playback engine
+              Aloud settings
             </Option>
-            <Option onClick={() => show("diagnostics")} end="›">
-              Playback diagnostics
+            <Option onClick={() => show("advanced")} end="›">
+              Advanced
             </Option>
-            {!listening && (
-              <>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("document"))
-                  }
-                >
-                  Prepare entire article
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("selection"))
-                  }
-                >
-                  Prepare selection
-                </Option>
-                <Option
-                  onClick={() =>
-                    closeAndRun(() => void bridge.openArticleCache("manage"))
-                  }
-                >
-                  Manage article cache
-                </Option>
-              </>
-            )}
           </div>
         </>
       )}
-      {disclosure.page === "engine" && (
+      {disclosure.page === "reading" && (
         <div className="tts-v3-group">
-          {(["stable", "experimental"] as const).map((engine) => (
-            <label className="tts-v3-option" key={engine}>
-              <span>{engine === "stable" ? "Stable" : "Experimental"}</span>
-              <input
-                type="radio"
-                name="aloud-engine"
-                value={engine}
-                checked={
-                  (bridge.preferredPlaybackEngine ?? "stable") === engine
-                }
-                onChange={() =>
-                  closeAndRun(() => void bridge.setPlaybackEngine?.(engine))
-                }
-              />
-            </label>
-          ))}
-          {!prepared &&
-            active &&
-            bridge.preferredPlaybackEngine === "experimental" && (
+          {!listening && (
+            <>
               <Option
                 onClick={() =>
-                  closeAndRun(() => void bridge.switchToPreparedPlayback?.())
+                  closeAndRun(() => bridge.playSelection(selection.current))
                 }
               >
-                Try prepared playback
+                Play selection or from cursor
+              </Option>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playDocument())}
+              >
+                Play whole note from start
+              </Option>
+              <Option
+                onClick={() =>
+                  closeAndRun(() => void bridge.playFromHere(selection.current))
+                }
+              >
+                Play from here to end
+              </Option>
+              <Option
+                onClick={() => closeAndRun(() => void bridge.playClipboard())}
+              >
+                Play from clipboard (may use TTS)
+              </Option>
+            </>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option
+              onClick={() =>
+                closeAndRun(() => void bridge.resumeSavedReading())
+              }
+            >
+              Resume last saved reading
+            </Option>
+          )}
+          {(recorded || listening) &&
+            (phase !== "idle" || bridge.hasSavedReading()) && (
+              <Option
+                onClick={() => closeAndRun(() => void bridge.startOver())}
+              >
+                Start recording over
               </Option>
             )}
         </div>
       )}
+      {disclosure.page === "prepare" && (
+        <div className="tts-v3-group">
+          <Option
+            onClick={() =>
+              openHostPanel(() => void bridge.openArticleCache("document"))
+            }
+          >
+            Entire note
+          </Option>
+          {!listening && (
+            <Option
+              onClick={() =>
+                openHostPanel(() => void bridge.openArticleCache("selection"))
+              }
+            >
+              Selection
+            </Option>
+          )}
+          {bridge.hasSavedReading() && (
+            <Option
+              onClick={() =>
+                openHostPanel(() => void bridge.openArticleCache("saved"))
+              }
+            >
+              Last saved reading
+            </Option>
+          )}
+        </div>
+      )}
+      {disclosure.page === "advanced" && (
+        <div className="tts-v3-group">
+          <Option onClick={() => show("diagnostics")} end="›">
+            Playback diagnostics
+          </Option>
+        </div>
+      )}
       {disclosure.page === "diagnostics" && (
         <>
-          {bridge.version && (
-            <p className="tts-v3-detail">Aloud {bridge.version}</p>
-          )}
+          <PlaybackDashboard bridge={bridge} />
           {state.detail && (
             <p className="tts-v3-detail is-error">{state.detail}</p>
           )}
@@ -621,7 +874,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             <Option onClick={() => void bridge.copyPlaybackDiagnostics()}>
               Copy playback diagnostics
             </Option>
-            {!prepared && active?.currentChunk && (
+            {active?.currentChunk && (
               <Option
                 onClick={() => closeAndRun(() => bridge.retryCurrentSentence())}
               >
@@ -649,22 +902,31 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       <TransportIcon icon="ellipsis" />
     </button>
   );
+  const showReaderButton = !listening && !!app && mobile && canReadNote;
   const transport = (
-    <div className="tts-v3-player" role="group" aria-label="Aloud player">
+    <div
+      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}`}
+      role="group"
+      aria-label="Aloud player"
+    >
+      {recorded && (!listening || recorded.path !== path) && (
+        <div className="tts-v3-recording-label" title={recorded.path}>
+          {recorded.path === path
+            ? "Previous recording"
+            : `Playing: ${recorded.path.split("/").pop()?.replace(/\.md$/, "")}`}
+        </div>
+      )}
       <PlaybackTimeline
         key={path}
         state={state}
+        playbackRate={rate}
         sentenceAtTime={
-          prepared && state.duration
-            ? (seconds) => prepared.sentenceAtTime(seconds)
+          playlist?.duration
+            ? (seconds) => playlistSentenceAtTime(playlist, seconds)
             : undefined
         }
         onScrub={listening ? setScrubbing : undefined}
-        seek={
-          prepared && state.duration
-            ? (seconds) => prepared.seek(seconds)
-            : undefined
-        }
+        seek={seekTime}
       />
       <div className="tts-v3-transport">
         <button
@@ -681,14 +943,27 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           onClick={(event) => show("sentence", event.currentTarget)}
         >
           <small>
-            {settings.settings.chunkType === "paragraph"
-              ? "Paragraph"
-              : "Sentence"}
+            {recorded
+              ? "Chunk"
+              : settings.settings.chunkType === "paragraph"
+                ? "Paragraph"
+                : "Sentence"}
           </small>
           <span>
             {position === undefined ? "—" : `${position + 1}/${count}`}
           </span>
         </button>
+        {showReaderButton && (
+          <button
+            type="button"
+            className="tts-v3-reader-entry"
+            aria-label="Open Listening View"
+            title="Open Listening View"
+            onClick={() => closeAndRun(() => openListening())}
+          >
+            <TransportIcon icon="book-open" />
+          </button>
+        )}
         <IconButton
           icon="skip-back"
           label="Previous sentence"
@@ -702,17 +977,19 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           disabled={position === undefined || position >= count - 1}
           run={() => step(1)}
         />
-        <button
-          type="button"
-          className="tts-v3-speed"
-          data-disclosure="speed"
-          aria-haspopup="dialog"
-          aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
-          onClick={(event) => show("speed", event.currentTarget)}
-        >
-          {playbackRateLabel(rate)}
-        </button>
-        {!listening && more}
+        <div className="tts-v3-secondary-controls">
+          <button
+            type="button"
+            className="tts-v3-speed"
+            data-disclosure="speed"
+            aria-haspopup="dialog"
+            aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+            onClick={(event) => show("speed", event.currentTarget)}
+          >
+            {playbackRateLabel(rate)}
+          </button>
+          {!listening && more}
+        </div>
         <button
           hidden
           data-disclosure="diagnostics"
@@ -729,18 +1006,27 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     </div>
   );
   if (!listening) return transport;
+  const highlightPosition =
+    phase === "starting" || phase === "waiting" ? undefined : position;
   return createPortal(
     <ListeningView
       modal={listening}
-      article={prepared ? bridge.preparedArticle : active?.audio}
-      position={
-        phase === "starting" || (!prepared && phase === "waiting")
-          ? undefined
-          : position
+      article={recorded ? recordedTrack : active?.audio}
+      position={canFollowReader ? highlightPosition : undefined}
+      timeForSentence={
+        canFollowReader && state.duration ? timeForSentence : undefined
       }
-      timeForSentence={state.duration ? timeForSentence : undefined}
-      following={following}
-      setFollowing={setFollowing}
+      seekSentence={active && canFollowReader ? jump : undefined}
+      following={canFollowReader && following}
+      recordedVersion={!!recorded && !recordedTrack}
+      alignmentMessage={alignmentMessage}
+      setFollowing={(follow) => {
+        if (following === follow) return;
+        bridge.recordReaderEvent?.(
+          follow ? "reader-follow-on" : "reader-follow-off-scroll",
+        );
+        setFollowing(follow);
+      }}
       returnRequest={returnRequest}
       returnToText={returnToText}
       scrubbing={scrubbing}
@@ -797,7 +1083,15 @@ function Option({
       aria-pressed={pressed}
     >
       <span>{children}</span>
-      {end && <span>{end}</span>}
+      {pressed !== undefined ? (
+        <span
+          className="tts-v3-toggle"
+          data-on={pressed ? "" : undefined}
+          aria-hidden="true"
+        />
+      ) : (
+        end && <span>{end}</span>
+      )}
     </button>
   );
 }
