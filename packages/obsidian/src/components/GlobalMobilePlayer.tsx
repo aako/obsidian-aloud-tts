@@ -330,53 +330,54 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     setScrubbing(false);
     setListening(undefined);
   }, [close]);
-  const openListening = React.useCallback((
-    origin: "manual" | "auto" | "resume" = "manual",
-  ): void => {
-    const view = app?.workspace.getActiveViewOfType(MarkdownView);
-    if (
-      !app ||
-      !view?.file ||
-      view.file.path !== path ||
-      !visible ||
-      !canReadNote
-    ) {
-      if (origin !== "manual")
-        bridge.recordReaderEvent?.("reader-auto-skipped-context");
-      return;
-    }
-    if (modal.current) return;
-    try {
-      const next = new ListeningViewModal(app, view, (reason) => {
-        bridge.recordReaderEvent?.(reason);
-        modal.current = undefined;
-        bridge.setListeningViewOpen?.(false);
-        clearListening();
-      });
-      if (!next.source.trim()) {
-        new Notice("Open a note with text to use Listening View.");
+  const openListening = React.useCallback(
+    (origin: "manual" | "auto" | "resume" = "manual"): void => {
+      const view = app?.workspace.getActiveViewOfType(MarkdownView);
+      if (
+        !app ||
+        !view?.file ||
+        view.file.path !== path ||
+        !visible ||
+        !canReadNote
+      ) {
+        if (origin !== "manual")
+          bridge.recordReaderEvent?.("reader-auto-skipped-context");
         return;
       }
-      modal.current = next;
-      bridge.setListeningViewOpen?.(true);
-      setFollowing(player.autoScrollEnabled);
-      next.open();
-      setListening(next);
-      bridge.recordReaderEvent?.(
-        origin === "manual"
-          ? "reader-open-manual"
-          : origin === "resume"
-            ? "reader-open-resume"
-            : "reader-open-auto",
-      );
-    } catch {
-      bridge.recordReaderEvent?.("reader-open-failed");
-      modal.current?.close();
-      bridge.setListeningViewOpen?.(false);
-      clearListening();
-      new Notice("Listening View could not open. The note is still available.");
-    }
-  }, [app, bridge, canReadNote, clearListening, path, player, visible]);
+      if (modal.current) return;
+      try {
+        const next = new ListeningViewModal(app, view, (reason) => {
+          bridge.recordReaderEvent?.(reason);
+          modal.current = undefined;
+          bridge.setListeningViewOpen?.(false);
+          clearListening();
+        });
+        if (!next.source.trim()) {
+          new Notice("Open a note with text to use Listening View.");
+          return;
+        }
+        modal.current = next;
+        bridge.setListeningViewOpen?.(true);
+        setFollowing(player.autoScrollEnabled);
+        next.open();
+        setListening(next);
+        bridge.recordReaderEvent?.(
+          origin === "manual"
+            ? "reader-open-manual"
+            : origin === "resume"
+              ? "reader-open-resume"
+              : "reader-open-auto",
+        );
+      } catch {
+        bridge.recordReaderEvent?.("reader-open-failed");
+        modal.current?.close();
+        bridge.setListeningViewOpen?.(false);
+        clearListening();
+        new Notice("Listening View could not open. The note is still available.");
+      }
+    },
+    [app, bridge, canReadNote, clearListening, path, player, visible],
+  );
 
   // Consume the first playing transition for each track, even if opening is
   // not appropriate then. Returning from another app must never pop a modal.
@@ -655,7 +656,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         <>
           <div className="tts-v3-group">
             {!listening && app && bridge.isMobile() && canReadNote && (
-              <Option onClick={() => closeAndRun(() => openListening())} end="›">
+              <Option
+                onClick={() => closeAndRun(() => openListening())}
+                end="›"
+              >
                 Open Listening View
               </Option>
             )}
