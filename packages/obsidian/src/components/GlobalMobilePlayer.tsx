@@ -297,8 +297,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     listening && active && canReadNote
       ? bridge.preparationControls?.()
       : undefined;
+  const showRenderProgress = !!listening && canReadNote && !!bridge.preparationControls;
   const renderPercent = preparation?.total
-    ? Math.round((100 * preparation.recorded) / preparation.total)
+    ? preparation.recorded >= preparation.total
+      ? 100
+      : Math.min(99, Math.round((100 * preparation.recorded) / preparation.total))
     : 0;
   const [, updateClock] = React.useState<number>();
   React.useEffect(() => {
@@ -873,7 +876,16 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
               </p>
             </>
           ) : (
-            <p role="status">No matching audio preparation job.</p>
+            <div className="tts-v3-group">
+              <Option
+                onClick={() =>
+                  openHostPanel(() => void bridge.openArticleCache("document"))
+                }
+                end="›"
+              >
+                Prepare article audio
+              </Option>
+            </div>
           )}
         </>
       )}
@@ -954,7 +966,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const showReaderButton = !listening && !!app && mobile && canReadNote;
   const transport = (
     <div
-      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${preparation ? " has-render-progress" : ""}`}
+      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${showRenderProgress ? " has-render-progress" : ""}`}
       role="group"
       aria-label="Aloud player"
     >
@@ -1051,19 +1063,23 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           }}
         />
       </div>
-      {preparation && (
+      {showRenderProgress && (
         <button
           type="button"
           className="tts-v3-render-progress"
-          aria-label={`Audio preparation, ${renderPercent} percent, ${preparation.state}`}
+          aria-label={
+            preparation
+              ? `Audio preparation, ${renderPercent} percent, ${preparation.state}`
+              : "Prepare article audio"
+          }
           aria-haspopup="dialog"
           onClick={(event) => show("render", event.currentTarget)}
         >
-          <TransportIcon icon={preparation.state === "complete" ? "check" : "download"} />
+          <TransportIcon icon={preparation?.state === "complete" ? "check" : "download"} />
           <span className="tts-v3-render-track" aria-hidden="true">
             <span style={{ width: `${renderPercent}%` }} />
           </span>
-          <span>{renderPercent}%</span>
+          <span>{preparation ? `${renderPercent}%` : "Prepare"}</span>
         </button>
       )}
       {panel}
