@@ -271,13 +271,18 @@ export const ArticleCacheView = observer(
           verifyController.current = undefined;
       }
     };
-    const run = (operation: () => Promise<unknown>): void => {
+    const run = (
+      operation: () => Promise<unknown>,
+      queueOperation = false,
+    ): void => {
+      if (queueLock.current && !queueOperation) return;
       setError("");
-      void operation().catch((reason: unknown) =>
-        setError(
-          reason instanceof Error ? reason.message : "Operation failed.",
-        ),
-      );
+      void operation().catch((reason: unknown) => {
+        if (mounted.current)
+          setError(
+            reason instanceof Error ? reason.message : "Operation failed.",
+          );
+      });
     };
     const refresh = async (): Promise<void> => {
       const generation = ++refreshGeneration.current;
@@ -336,10 +341,18 @@ export const ArticleCacheView = observer(
           queueLock.current = false;
           if (mounted.current) setQueueWorking(false);
         }
-      });
+      }, true);
     };
     const playNextRecording = (): void => {
-      if (!onRecordedListen || queueLock.current || busy || manager.isBusy)
+      if (
+        !onRecordedListen ||
+        queueLock.current ||
+        busy ||
+        manager.isBusy ||
+        checking ||
+        exportingMp3 ||
+        verifyingRecording
+      )
         return;
       const target = manager.jobs.find((item) => item.id === listeningQueue[0]);
       if (!target) return;
@@ -363,6 +376,8 @@ export const ArticleCacheView = observer(
             throw new Error(
               "Next recording is not fully available. It remains queued; no synthesis requested.",
             );
+          queueController.current = undefined;
+          setQueueMessage("Starting recording…");
           await onRecordedListen(target, true);
           await settings.updateSettings({
             listeningQueue: (settings.settings.listeningQueue ?? []).filter(
@@ -370,6 +385,8 @@ export const ArticleCacheView = observer(
             ),
           });
           if (mounted.current) onDismiss?.();
+        } catch (reason) {
+          if (!controller.signal.aborted) throw reason;
         } finally {
           queueController.current = undefined;
           queueLock.current = false;
@@ -378,7 +395,7 @@ export const ArticleCacheView = observer(
             setQueueMessage("");
           }
         }
-      });
+      }, true);
     };
     if (revisionReview && job && baseline) {
       const reasons = [
@@ -565,7 +582,7 @@ export const ArticleCacheView = observer(
                     (candidate) => candidate.id === queuedId,
                   );
                   const title =
-                    item?.path.split("/").pop()?.replace(/\\.md$/i, "") ??
+                    item?.path.split("/").pop()?.replace(/\.md$/i, "") ??
                     "Unavailable recording";
                   return (
                     <li key={queuedId}>
@@ -636,6 +653,7 @@ export const ArticleCacheView = observer(
                     busy ||
                     manager.isBusy ||
                     exportingMp3 ||
+                    checking ||
                     verifyingRecording ||
                     !manager.jobs.some((item) => item.id === listeningQueue[0])
                   }
@@ -740,15 +758,40 @@ export const ArticleCacheView = observer(
           </select>
         </label>
         {!job && (
-          <p role="status">
-            Select an article to inspect its cached audio. Nothing is selected
-            for rendering or deletion.
-          </p>
+          <>
+            <p role="status">
+              Select an article to inspect its cached audio. Nothing is selected
+              for rendering or deletion.
+            </p>
+            <div className="tts-library-recordings">
+              {visibleJobs.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  disabled={queueWorking || exportingMp3}
+                  onClick={() => selectJob(item.id)}
+                >
+                  <strong>
+                    {item.pinned ? "Pinned · " : ""}
+                    {item.path.split("/").pop()?.replace(/\.md$/i, "")}
+                  </strong>
+                  <small>
+                    {
+                      item.chunks.filter((chunk) => chunk.state === "cached")
+                        .length
+                    }
+                    /{item.chunks.length} indexed · {item.path}
+                  </small>
+                </button>
+              ))}
+              {!visibleJobs.length && <p>No matching recordings.</p>}
+            </div>
+          </>
         )}
         {job && (
           <>
             <h3 className="tts-cache-note-title">
-              {job.path.split("/").pop()?.replace(/\\.md$/i, "")}
+              {job.path.split("/").pop()?.replace(/\.md$/i, "")}
             </h3>
             <div className="tts-cache-actions">
               <button
