@@ -1,54 +1,96 @@
-# Aloud Text To Speech Obsidian Plugin
+# Aloud for Obsidian — independent iOS fork
 
-Highlight and speak text from your Obsidian notes. Converts text to audio using lifelike voices from various providers.
+Aloud turns notes, selections and clipboard text into listenable audio. This
+independent fork of [Adrian Lyjak's Aloud](https://github.com/adrianlyjak/obsidian-aloud-tts)
+focuses on long-form listening, mobile playback and reusable recordings.
 
-<video src="https://github.com/adrianlyjak/obsidian-aloud-tts/assets/2024018/6e673350-0cf2-4820-bca1-3f36cd3a24f6" ></video>
+> **Development branch:** this README describes the single-engine beta
+> candidate, not the currently published prerelease. The candidate is not
+> yet approved for general installation. Real iPhone acceptance remains
+> outstanding.
 
-Just add your API key from a supported provider. Choose from available voices.
+## What you can do
 
-<img alt="Settings View" src="./docs/public/settings-example.png" width="400p" ></img>
+- Play a whole Markdown note, a selection, or from the cursor.
+- Follow the spoken text, change playback speed, skip by sentence or
+  paragraph, and resume from a saved checkpoint.
+- Keep original audio chunks in a vault cache, verify availability for
+  offline listening, and explicitly export MP3 or multipart ZIP files.
+- Review changes to a previously recorded article before regenerating its
+  audio; reuse compatible chunks and retain earlier recordings.
+- Listen to historical recordings without requesting new synthesis.
+- Queue approved rendering work, search the audio library, pin recordings
+  and preview possible retention candidates.
+- Set a session-scoped sleep timer and configure file, folder, property and
+  view exclusions in Advanced settings.
 
-### Supported TTS Models:
+These features use one playback engine. Historical playback does not
+highlight current note text because the text may have changed.
 
-*   **OpenAI:** (e.g., `tts-1`, `tts-1-hd`, `gpt-4o-mini`). OpenAI charges Audio at [$0.015 per 1,000 characters](https://openai.com/pricing).
-*   **Google Gemini:** (Gemini 2.5 series)
-*   **Hume AI:** (Hume voices with customization)
-*   **ElevenLabs:** (Model selection, voice selection, stability/similarity options)
-*   **Fish Audio:** (S2 Pro/S1 models with custom voice model IDs)
-*   **Azure Speech Services:** (Region, voice and output format selection)
-*   **MiniMax:** (speech-2.6-hd, speech-2.6-turbo, speech-02-hd, speech-02-turbo, speech-01-hd, speech-01-turbo)
-*   **AWS Polly:** (Region, voice, neural/standard engine, output format)
+## Installation and testing
 
-You can also configure a custom API endpoint if you have an OpenAI compatible API server that has an `/v1/audio/speech` endpoint. For example [openedai-speech](https://github.com/matatonic/openedai-speech).
+For an existing published build, use the versioned assets from this
+repository's [releases](https://github.com/aako/obsidian-aloud-tts/releases).
+The plugin ID is `aloud-ios-fork`. Do not install it alongside another
+active copy of Aloud in the same vault without checking for conflicts.
 
-### Features:
+For the unreleased beta candidate, follow the separate test-vault procedure
+in [Beta acceptance](docs/BETA_ACCEPTANCE.md). A PR artifact is not a BRAT
+release and may retain the previous manifest version; identify it by its
+Git commit and CI run instead.
 
-**Visual Feedback:** Active sentence is highlighted and updated as playback progresses.
+## Voices and services
 
-**Listen immediately:** Audio is streamed sentence-by-sentence. Jump back and forth by skipping by sentence.
+The code contains integrations for Speechify, Google Chirp, Azure Speech,
+OpenAI, OpenAI-compatible endpoints, Gemini, ElevenLabs, Hume, MiniMax,
+Fish Audio, Inworld and Polly. Availability depends on your provider,
+credentials and model. Provider-specific behavior has not all been tested
+on physical iOS devices.
 
-**Variable Speeds:** On device playback rate adjustor for improved audio quality.
+The cloud beta does not expose experimental local synthesis commands. Local
+inference experiments remain separate and are not part of this release.
+Full-article background rendering is opt-in under Advanced; regular playback
+still generates the chunks it needs.
 
-<img src="docs/public/variable-speeds.png" width="200" ></img>
+You supply your own API credentials. Cloud synthesis sends the text to the
+selected service, and may cost money. Aloud's local budget and request
+estimates are not the provider's invoice. Do not enable paid generation in
+a test vault unless you intend to incur charges. An OpenAI-compatible
+endpoint can be a self-hosted service.
 
-**Caching:** Audio is cached in your vault to reduce costs, and automatically removed. Cache duration is configurable. Audio may be cached device local or in a vault directory.
+## Storage and privacy
 
-<img src="docs/public/cache-settings.png" width="400" ></img>
+The plugin settings, bookmarks, recording index and cached audio are stored
+locally or in the configured vault. If you sync your vault, those files
+may be synchronized to other devices. Treat settings files and exported
+diagnostics as potentially sensitive. Never include API keys when filing
+a report.
 
-**Export and Embed Audio:** Quickly export to audio files: export audio files from selection, or embed audio by pasting text from your clipboard.
+Original persistent audio is not automatically expired. Retention Preview
+uses the loaded index and saved activity to estimate candidates; it does
+not remove files. Pinning protects against explicit article-audio deletion.
+Shared references in the loaded index are retained. Cross-device render
+and deletion locking is not implemented; use one device at a time for
+these operations and check synchronization before deleting anything.
 
-<img src="docs/public/right-click-menu.png" max="300" ></img>
+iOS may suspend JavaScript or delay filesystem downloads while locked.
+Offline playback requires downloaded audio; a recorded manifest alone is
+not proof of local availability. Lock-screen playback and sleep timing
+need physical-device verification.
 
-**Play text from anywhere:** Lots of commands. Play text to speech directly from your clipboard.
+Read [Article audio workflow](docs/ARTICLE_AUDIO_WORKFLOW.md) for details.
 
-<img src="docs/public/commands.png" width="300" ></img>
+## Development
 
-**OS Integration:** Integrates with your mobile phone to play while locked. Pause/Play with OS controls on desktop.
+Use the pinned pnpm toolchain with Node 22. The CI workflow checks
+TypeScript, lint, formatting, tests, build and release assets. Pull-request
+builds cannot publish a release.
 
-### Alternate TTS Models
+## Attribution and license
 
-You can also run alternate models if you have an OpenAI‑compatible API server that exposes `/v1/audio/speech` (for example, `openedai-speech`). Configure the URL and API key in the plugin settings under “OpenAI Compatible (Advanced)”.
+Original Aloud by [Adrian Lyjak](https://github.com/adrianlyjak).
+This is an independently maintained fork, not an official upstream release.
+The original MIT license and copyright notice are retained in
+[LICENSE.txt](LICENSE.txt) and included in the generated plugin bundle.
 
-### Support
-
-If you find this plugin useful, you can [support development on Ko-fi](https://ko-fi.com/adrianlyjak). Donations help cover API keys for testing provider integrations.
+You can support the original author's work on [Ko-fi](https://ko-fi.com/adrianlyjak).

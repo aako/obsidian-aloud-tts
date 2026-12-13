@@ -2,6 +2,38 @@ import { describe, expect, it, vi } from "vitest";
 import { WebAudioSink } from "./WebAudioSink";
 
 describe("HTML audio rejection recovery", () => {
+  it("recognizes only an exact waiting boundary, not a premature stall", () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    Object.defineProperty(element, "paused", { value: false });
+    Object.defineProperty(element, "readyState", { value: 2 });
+    const source = {
+      updating: false,
+      buffered: { length: 1, start: () => 0, end: () => 10 },
+    };
+    const sink = new WebAudioSink(element, source as unknown as SourceBuffer);
+    element.currentTime = 9;
+    element.dispatchEvent(new Event("play"));
+    element.dispatchEvent(new Event("waiting"));
+    element.currentTime = 10;
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    element.currentTime = 9;
+    element.dispatchEvent(new Event("playing"));
+    element.currentTime = 10;
+    element.dispatchEvent(new Event("waiting"));
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(true);
+    expect(sink.hasReachedWaitingBoundary(10.5)).toBe(false);
+    source.updating = true;
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    source.updating = false;
+    element.dispatchEvent(new Event("seeked"));
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    sink.pause();
+    expect(sink.hasReachedWaitingBoundary(10)).toBe(false);
+    sink.destroy();
+  });
+
   it("coalesces pending Play requests and cancels them on Pause", async () => {
     const element = document.createElement("audio");
     let rejectPlay: (error: Error) => void = () => undefined;
@@ -97,6 +129,83 @@ describe("HTML audio rejection recovery", () => {
     await sink.clearMedia();
     expect(source.timestampOffset).toBe(0);
     sink.pause();
+  });
+
+  it("trims played audio before appending and retries a synchronous quota rejection once", async () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    element.currentTime = 100;
+    let start = 0;
+    let end = 160;
+    const operations: string[] = [];
+    const source = {
+      updating: false,
+      timestampOffset: 0,
+      buffered: { length: 1, start: () => start, end: () => end },
+      remove: vi.fn((_from: number, to: number) => {
+        operations.push("remove");
+        start = to;
+      }),
+      appendBuffer: vi.fn(() => {
+        operations.push("append");
+        if (operations.length === 2)
+          throw new DOMException("full", "QuotaExceededError");
+        end += 4;
+      }),
+    };
+    const sink = new WebAudioSink(
+      element,
+      source as unknown as SourceBuffer,
+      20,
+    );
+    const failure = vi.fn();
+    sink.onPlaybackFailure = failure;
+    try {
+      expect(await sink.appendMedia(new ArrayBuffer(1))).toEqual({
+        start: 160,
+        end: 164,
+      });
+      expect(operations).toEqual(["remove", "append", "remove", "append"]);
+      expect(source.remove.mock.calls).toEqual([
+        [0, 80],
+        [80, 95],
+      ]);
+      expect(failure).not.toHaveBeenCalled();
+      expect(element.currentTime).toBe(100);
+    } finally {
+      sink.destroy();
+    }
+  });
+
+  it("does not retry a quota rejection when no played media can be freed", async () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    element.currentTime = 2;
+    const source = {
+      updating: false,
+      timestampOffset: 0,
+      buffered: { length: 1, start: () => 0, end: () => 60 },
+      remove: vi.fn(),
+      appendBuffer: vi.fn(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      }),
+    };
+    const sink = new WebAudioSink(
+      element,
+      source as unknown as SourceBuffer,
+      20,
+    );
+    try {
+      await expect(sink.appendMedia(new ArrayBuffer(1))).rejects.toMatchObject({
+        name: "QuotaExceededError",
+      });
+      expect(source.appendBuffer).toHaveBeenCalledOnce();
+      expect(source.remove).not.toHaveBeenCalled();
+    } finally {
+      sink.destroy();
+    }
   });
 
   it("rewinds a forward-jumping clock to the last buffered point after a stall", () => {
@@ -400,6 +509,43 @@ describe("HTML audio rejection recovery", () => {
       /apiKey|sourcePath|articleText|transcript/,
     );
     sink.destroy();
+  });
+
+  it("retains interruption evidence after a reset and rolling history eviction", async () => {
+    const element = document.createElement("audio");
+    vi.spyOn(element, "pause").mockImplementation(() => undefined);
+    vi.spyOn(element, "load").mockImplementation(() => undefined);
+    const sink = new WebAudioSink(element, {
+      updating: false,
+      buffered: { length: 0 },
+    } as SourceBuffer);
+    try {
+      sink.recordControlRequest("media-next", 42);
+      sink.currentTime = 7;
+      sink.captureInterruption(43, 100);
+      await sink.clearMedia();
+      for (let index = 0; index < 45; index++)
+        element.dispatchEvent(new Event("waiting"));
+      expect(sink.getPlaybackDiagnostics()).toMatchObject({
+        state: { currentTime: 0 },
+        lastInterruption: {
+          position: 43,
+          count: 100,
+          playback: {
+            state: { currentTime: 7 },
+            events: expect.arrayContaining([
+              expect.objectContaining({ event: "media-next", target: 42 }),
+              expect.objectContaining({
+                event: "native-seek-request",
+                target: 7,
+              }),
+            ]),
+          },
+        },
+      });
+    } finally {
+      sink.destroy();
+    }
   });
 
   it("times out a native SourceBuffer operation and preserves the media clock", async () => {
