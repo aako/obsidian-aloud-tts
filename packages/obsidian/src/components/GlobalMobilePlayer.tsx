@@ -373,7 +373,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         modal.current?.close();
         bridge.setListeningViewOpen?.(false);
         clearListening();
-        new Notice("Listening View could not open. The note is still available.");
+        new Notice(
+          "Listening View could not open. The note is still available.",
+        );
       }
     },
     [app, bridge, canReadNote, clearListening, path, player, visible],
@@ -416,12 +418,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   React.useEffect(() => {
     if (readerRequest === handledReaderRequest.current) return;
     handledReaderRequest.current = readerRequest;
-    if (!autoOpen || !mobile || !playingTrack) return;
+    if (!autoOpen || !mobile) return;
     if (document.hidden) {
       bridge.recordReaderEvent?.("reader-auto-skipped-hidden");
       return;
     }
-    if (!visible || active !== playingTrack || !canReadNote) {
+    // The native play event is asynchronous, especially on iOS. An explicit
+    // Play command does not need to wait for it before showing the reader.
+    if (!visible || !active || active !== player.activeText || !canReadNote) {
       bridge.recordReaderEvent?.("reader-auto-skipped-context");
       return;
     }
@@ -430,7 +434,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     readerRequest,
     autoOpen,
     mobile,
-    playingTrack,
+    player,
     visible,
     active,
     canReadNote,
