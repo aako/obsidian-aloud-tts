@@ -95,6 +95,45 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
+  it("opens Listening View directly from the idle dock without playing audio", async () => {
+    const player = samplePlayer(false);
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: false });
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Open Listening View" }));
+      expect(open).toHaveBeenCalledOnce();
+      expect(player.activeText).toBeNull();
+      expect(bridge.playSelection).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("button", { name: "Open Listening View" }),
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+      expect(
+        screen.getByRole("button", { name: "Open Listening View" }),
+      ).toBeTruthy();
+    } finally {
+      view.unmount();
+      open.mockRestore();
+    }
+  });
+
   it("opens the reader once for new foreground playback and respects manual dismissal", async () => {
     const player = makeObservable(samplePlayer(false), {
       activeText: observable.ref,
