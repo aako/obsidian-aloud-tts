@@ -341,6 +341,7 @@ export default class TTSPlugin extends Plugin {
         } else {
           if (active.position < 0) active.setPosition(0);
           active.play();
+          this.bridge.requestListeningViewForPlayback?.();
         }
       },
     });
