@@ -293,6 +293,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     [player, settings, bridge],
   );
   const playlist = active ? bridge.playlistTimeline : undefined;
+  const preparation =
+    listening && active && canReadNote
+      ? bridge.preparationControls?.()
+      : undefined;
+  const renderPercent = preparation?.total
+    ? Math.round((100 * preparation.recorded) / preparation.total)
+    : 0;
   const [, updateClock] = React.useState<number>();
   React.useEffect(() => {
     if (!visible || !playlist?.duration) return;
@@ -828,6 +835,48 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
             )}
         </div>
       )}
+      {disclosure.page === "render" && (
+        <>
+          {preparation ? (
+            <>
+              <p role="status" className="tts-v3-detail">
+                {preparation.recorded}/{preparation.total} chunks indexed ·{" "}
+                {preparation.settling ? "Finishing current operation" : preparation.state}
+              </p>
+              <div className="tts-v3-group">
+                {preparation.canPause && bridge.controlPreparation && (
+                  <Option
+                    onClick={() => void bridge.controlPreparation?.(preparation.id, "pause")}
+                  >
+                    Pause rendering
+                  </Option>
+                )}
+                {preparation.canResume && bridge.controlPreparation && (
+                  <Option
+                    onClick={() => void bridge.controlPreparation?.(preparation.id, "resume")}
+                  >
+                    {preparation.recorded ? "Resume rendering" : "Render article"}
+                  </Option>
+                )}
+                <Option
+                  onClick={() =>
+                    openHostPanel(() => void bridge.openArticleCache("document"))
+                  }
+                  end="›"
+                >
+                  Review audio preparation
+                </Option>
+              </div>
+              <p className="tts-v3-detail">
+                Playback is independent. Rendering retains completed audio and
+                respects the existing provider budget.
+              </p>
+            </>
+          ) : (
+            <p role="status">No matching audio preparation job.</p>
+          )}
+        </>
+      )}
       {disclosure.page === "prepare" && (
         <div className="tts-v3-group">
           <Option
@@ -905,7 +954,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const showReaderButton = !listening && !!app && mobile && canReadNote;
   const transport = (
     <div
-      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}`}
+      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${preparation ? " has-render-progress" : ""}`}
       role="group"
       aria-label="Aloud player"
     >
@@ -1002,6 +1051,21 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           }}
         />
       </div>
+      {preparation && (
+        <button
+          type="button"
+          className="tts-v3-render-progress"
+          aria-label={`Audio preparation, ${renderPercent} percent, ${preparation.state}`}
+          aria-haspopup="dialog"
+          onClick={(event) => show("render", event.currentTarget)}
+        >
+          <TransportIcon icon={preparation.state === "complete" ? "check" : "download"} />
+          <span className="tts-v3-render-track" aria-hidden="true">
+            <span style={{ width: `${renderPercent}%` }} />
+          </span>
+          <span>{renderPercent}%</span>
+        </button>
+      )}
       {panel}
     </div>
   );
