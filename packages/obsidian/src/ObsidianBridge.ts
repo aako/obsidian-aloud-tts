@@ -1355,10 +1355,22 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         start: 0,
         end: text.length,
       };
+      const previous = this.audio.activeText;
       await this.playSavedReading({
         ...opts,
         resumeChunkIndex: this.progress?.positionFor(opts),
       });
+      // An idle dock Play must not depend on an observer seeing the first
+      // native playing transition. Revision review returns without a track.
+      const started = this.audio.activeText;
+      if (
+        started &&
+        started !== previous &&
+        started.audio.sourcePath === file.path &&
+        this.activeMarkdownPath === file.path &&
+        !this.isListeningViewOpen
+      )
+        this.requestListeningViewForPlayback();
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       console.warn("Aloud: current note could not start", error);
