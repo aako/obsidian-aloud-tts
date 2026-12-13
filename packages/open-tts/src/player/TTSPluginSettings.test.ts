@@ -61,6 +61,19 @@ describe("pluginSettingsStore", () => {
     expect(reopened.settings.autoOpenListeningView).toBe(false);
   });
 
+  it("loads a persistent listening queue without duplicate or invalid IDs", async () => {
+    const save = vi.fn(async () => {});
+    const store = await pluginSettingsStore(
+      async () => ({ version: 2, listeningQueue: ["a", "b", "a", null, ""] }),
+      save,
+    );
+    expect(store.settings.listeningQueue).toEqual(["a", "b"]);
+    await store.updateSettings({ listeningQueue: ["b", "a"] });
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ listeningQueue: ["b", "a"] }),
+    );
+  });
+
   it("should load default settings when data is undefined", async () => {
     const loadData = async () => undefined;
     const saveData = async (data: unknown) => {};
