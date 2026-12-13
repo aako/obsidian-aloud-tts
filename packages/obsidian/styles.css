@@ -1970,7 +1970,10 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
 
 @container aloud-pane (width < 340px) {
   .tts-global-mobile-host .tts-v3-player.has-reader-entry .tts-v3-transport {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) 52px repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 52px repeat(
+        2,
+        minmax(0, 1fr)
+      );
   }
   .tts-global-mobile-host .has-reader-entry .tts-v3-reader-entry {
     grid-column: 1 / -1;
