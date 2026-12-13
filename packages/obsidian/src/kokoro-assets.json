@@ -1,0 +1,34 @@
+{
+  "root": "_Aloud Models/Kokoro",
+  "repository": "onnx-community/Kokoro-82M-v1.0-ONNX",
+  "revision": "468588286ebb2dd77c25b9771e5d165896538cce",
+  "weights": {
+    "fp32": {
+      "path": "onnx/model.onnx",
+      "size": 325532232,
+      "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"
+    },
+    "fp16": {
+      "path": "onnx/model_fp16.onnx",
+      "size": 163234740,
+      "sha256": "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a"
+    },
+    "q8": {
+      "path": "onnx/model_quantized.onnx",
+      "size": 92361116,
+      "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+    }
+  },
+  "voices": {
+    "am_michael": {
+      "path": "voices/am_michael.bin",
+      "size": 522240,
+      "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"
+    },
+    "am_onyx": {
+      "path": "voices/am_onyx.bin",
+      "size": 522240,
+      "sha256": "da5d135b424164916d75a68ffb4c2abce3d7d5ccc82dd1ee6cf447ce286145e6"
+    }
+  }
+}

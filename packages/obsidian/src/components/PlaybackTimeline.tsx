@@ -14,11 +14,13 @@ interface Gesture {
 
 export function PlaybackTimeline({
   state,
+  playbackRate,
   seek,
   sentenceAtTime,
   onScrub,
 }: {
   state: PlaybackPresentation;
+  playbackRate?: number;
   seek?: (seconds: number) => void;
   sentenceAtTime?: (seconds: number) => number | undefined;
   onScrub?: (scrubbing: boolean) => void;
@@ -29,8 +31,27 @@ export function PlaybackTimeline({
   const gesture = React.useRef<Gesture>();
   const lastGesture = React.useRef(-Infinity);
   const [preview, setPreview] = React.useState<number>();
+  const chunkPosition = state.position;
+  const hasChunkProgress =
+    chunkPosition !== undefined &&
+    Number.isInteger(chunkPosition) &&
+    chunkPosition >= 0 &&
+    chunkPosition < state.count;
+  const hasTiming =
+    state.duration !== undefined &&
+    Number.isFinite(state.duration) &&
+    state.duration > 0 &&
+    state.elapsed !== undefined &&
+    Number.isFinite(state.elapsed);
+  const chunkProgress = hasChunkProgress && !hasTiming;
+  const chunkNumber = (chunkPosition ?? -1) + 1;
+  const chunkLabel = chunkProgress
+    ? `Chunk ${chunkNumber} of ${state.count}`
+    : undefined;
   const duration =
-    state.duration && Number.isFinite(state.duration) ? state.duration : 0;
+    !chunkProgress && state.duration && Number.isFinite(state.duration)
+      ? state.duration
+      : 0;
   const current = state.elapsed ?? 0;
   const pending = preview ?? state.pendingTime;
   const previewPosition =
@@ -39,6 +60,14 @@ export function PlaybackTimeline({
     previewPosition === undefined
       ? playbackStatus(state)
       : `Sentence ${previewPosition + 1}`;
+  const remaining =
+    hasTiming &&
+    !state.durationIsPartial &&
+    playbackRate !== undefined &&
+    Number.isFinite(playbackRate) &&
+    playbackRate > 0
+      ? `${formatPlaybackTime((duration - (pending ?? current)) / playbackRate)} left`
+      : undefined;
   const at = (seconds: number): string =>
     `${duration ? Math.max(0, Math.min(100, (seconds / duration) * 100)) : 0}%`;
   const timeAt = (x: number): number => {
@@ -220,13 +249,20 @@ export function PlaybackTimeline({
         }}
       >
         <div className="tts-v3-rail" ref={rail} aria-hidden="true">
-          {state.preparedRanges?.map(([begin, end]) => (
+          {duration > 0 &&
+            state.preparedRanges?.map(([begin, end]) => (
+              <span
+                className="tts-v3-prepared-range"
+                key={begin}
+                style={{ left: at(begin), right: `calc(100% - ${at(end)})` }}
+              />
+            ))}
+          {chunkProgress && (
             <span
-              className="tts-v3-prepared-range"
-              key={begin}
-              style={{ left: at(begin), right: `calc(100% - ${at(end)})` }}
+              className="tts-v3-played-range"
+              style={{ width: `${(chunkNumber / state.count) * 100}%` }}
             />
-          ))}
+          )}
           {duration > 0 && (
             <>
               <span
@@ -248,9 +284,11 @@ export function PlaybackTimeline({
           type="range"
           aria-label="Seek audio"
           aria-valuetext={
-            duration
-              ? `${formatPlaybackTime(pending ?? current)} of ${formatPlaybackTime(duration)}`
-              : "Audio timing unavailable"
+            chunkLabel
+              ? `${chunkLabel}; audio timing unavailable`
+              : duration
+                ? `${formatPlaybackTime(pending ?? current)} of ${formatPlaybackTime(duration)}${state.durationIsPartial ? " cached" : ""}`
+                : "Audio timing unavailable"
           }
           aria-description={
             state.availableOffline ? "Available offline" : undefined
@@ -261,10 +299,12 @@ export function PlaybackTimeline({
           step="any"
           value={Math.min(current, duration)}
           onChange={(event) => {
-            if (!gesture.current) seek?.(event.currentTarget.valueAsNumber);
+            if (enabled && !gesture.current)
+              seek?.(event.currentTarget.valueAsNumber);
           }}
           onBlur={cancel}
           onKeyDown={(event) => {
+            if (!enabled) return;
             const target = {
               Home: 0,
               End: duration,
@@ -281,12 +321,23 @@ export function PlaybackTimeline({
         />
       </div>
       <div className="tts-v3-time-labels">
-        <span>{formatPlaybackTime(pending ?? state.elapsed)}</span>
+        <span>
+          {chunkProgress
+            ? "Chunk progress"
+            : formatPlaybackTime(pending ?? state.elapsed)}
+        </span>
         <span className={state.phase === "failed" ? "is-error" : undefined}>
           {status === "Available offline" && <span aria-hidden="true">✓ </span>}
-          {status}
+          {remaining && (!status || status === "Available offline")
+            ? remaining
+            : status}
         </span>
-        <span>{formatPlaybackTime(duration || undefined)}</span>
+        <span>
+          {chunkProgress
+            ? "Timing unavailable"
+            : formatPlaybackTime(duration || undefined)}
+          {!chunkProgress && state.durationIsPartial && " cached"}
+        </span>
       </div>
       <span className="tts-v3-sr" role="status">
         {state.phase === "starting" ? "Preparing audio" : playbackStatus(state)}
