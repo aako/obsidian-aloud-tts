@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { makeObservable, observable, runInAction } from "mobx";
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ListeningViewModal } from "./ListeningView";
 import type { AudioStore } from "open-tts";
 import type { App } from "obsidian";
-import type { PreparedPlaybackPanel } from "./PreparedPlaybackPanel";
 import {
   GlobalMobilePlayer,
   GlobalMobilePlayerHost,
@@ -46,6 +47,39 @@ function phoneBridge() {
   };
 }
 
+// The generic Obsidian test Modal has no real DOM. Give only the reader
+// modal a minimal host here, retaining the real React reader implementation.
+vi.mock("./ListeningView", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ListeningView")>();
+  return {
+    ...actual,
+    ListeningViewModal: class {
+      readonly contentEl = document.createElement("div");
+      readonly path: string;
+      readonly title = "Whose Leash";
+      readonly source = "This is an article.";
+      readonly contentStart = 0;
+      constructor(
+        _app: unknown,
+        origin: { file: { path: string } },
+        private readonly dismissed: (reason: string) => void,
+      ) {
+        this.path = origin.file.path;
+      }
+      open() {
+        document.body.append(this.contentEl);
+      }
+      close() {
+        this.closeWithReason("reader-close-host");
+      }
+      closeWithReason(reason: string) {
+        this.contentEl.remove();
+        this.dismissed(reason);
+      }
+    },
+  };
+});
+
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
     show(): void {
@@ -61,56 +95,195 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
-  it("displays the same prepared playback snapshot when returning to the source note", async () => {
+  it("opens the reader once for new foreground playback and respects manual dismissal", async () => {
+    const player = makeObservable(samplePlayer(false), {
+      activeText: observable.ref,
+    });
+    const bridge = phoneBridge();
     const settings = await createTestSettingsStore();
-    const activatePrimary = vi.fn();
-    const preparedPlayback = {
-      sourcePath: "Articles/Whose Leash.md",
-      presentation: {
-        phase: "playing",
-        position: 41,
-        count: 156,
-        duration: 1238,
-        elapsed: 252,
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
       },
-      activatePrimary,
-    } as unknown as PreparedPlaybackPanel;
-    const bridge = { ...phoneBridge(), preparedPlayback };
-    const player = samplePlayer(false);
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const renderPlayer = () => (
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />
+    );
+    const view = render(renderPlayer());
+    try {
+      expect(open).not.toHaveBeenCalled();
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      expect(open).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
+      view.rerender(renderPlayer());
+      expect(open).toHaveBeenCalledOnce();
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
+  });
+
+  it("reopens a seen track on explicit in-app Play but not on external resume", async () => {
+    const player = samplePlayer(true);
+    const track = player.activeText!;
+    const playing = observable.box(false);
+    Object.defineProperty(track, "isPlaying", {
+      get: () => playing.get(),
+    });
+    vi.mocked(track.play).mockImplementation(() => {
+      runInAction(() => playing.set(true));
+    });
+    const bridge = makeObservable(
+      {
+        ...phoneBridge(),
+        listeningViewRequest: 0,
+        recordReaderEvent: vi.fn(),
+      },
+      { listeningViewRequest: observable },
+    );
+    const settings = await createTestSettingsStore();
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
     const view = render(
       <GlobalMobilePlayer
         player={player}
         settings={settings}
         bridge={bridge}
+        app={app}
       />,
     );
-    expect(screen.getByText("42/156")).toBeTruthy();
-    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
-      "4:12 of 20:38",
-    );
-    view.rerender(
-      <GlobalMobilePlayer
-        player={player}
-        settings={settings}
-        bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
-      />,
-    );
-    expect(screen.queryByText("42/156")).toBeNull();
-    view.rerender(
+    try {
+      expect(open).not.toHaveBeenCalled();
+      // A track already present at mount must not open on external resume.
+      act(() => runInAction(() => playing.set(true)));
+      expect(open).not.toHaveBeenCalled();
+      act(() => runInAction(() => playing.set(false)));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(open).toHaveBeenCalledOnce();
+      expect(bridge.recordReaderEvent).toHaveBeenCalledWith(
+        "reader-open-resume",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+
+      // Native/AirPods resume changes playback state but sends no UI request.
+      act(() => runInAction(() => playing.set(false)));
+      act(() => runInAction(() => playing.set(true)));
+      expect(open).toHaveBeenCalledOnce();
+
+      // The in-app command requests the reader before native play resolves.
+      act(() => runInAction(() => playing.set(false)));
+      act(() =>
+        runInAction(() => {
+          bridge.listeningViewRequest++;
+        }),
+      );
+      expect(open).toHaveBeenCalledTimes(2);
+      act(() => runInAction(() => playing.set(true)));
+      expect(open).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Back to note" }));
+      await act(async () => {
+        await settings.updateSettings({ autoOpenListeningView: false });
+      });
+      act(() => runInAction(() => playing.set(false)));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
+  });
+
+  it("does not open the reader for opted-out or hidden playback", async () => {
+    const player = makeObservable(samplePlayer(false), {
+      activeText: observable.ref,
+    });
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: false });
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const renderPlayer = () => (
       <GlobalMobilePlayer
         player={player}
         settings={settings}
         bridge={bridge}
-      />,
+        app={app}
+      />
     );
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    expect(activatePrimary).toHaveBeenCalledOnce();
-    expect(player.closePlayer).not.toHaveBeenCalled();
+    const view = render(renderPlayer());
+    try {
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      expect(open).not.toHaveBeenCalled();
+      await act(async () => {
+        await settings.updateSettings({ autoOpenListeningView: true });
+      });
+      hidden.mockReturnValue(true);
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      hidden.mockReturnValue(false);
+      view.rerender(
+        <GlobalMobilePlayer
+          player={player}
+          settings={settings}
+          bridge={{ ...bridge }}
+          app={app}
+        />,
+      );
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
   });
 
   it("places the note dock below a floating phone header, not under the status bar", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
+    await settings.updateSettings({ floatingPlayerPosition: "top" });
     const noteRoot = document.createElement("div");
     noteRoot.innerHTML =
       '<div class="view-header"></div><div class="view-content"><div class="markdown-preview-view"></div></div>';
@@ -173,7 +346,73 @@ describe("global phone dock", () => {
     }
   });
 
-  it("mounts above the active note and detaches for a file picker without stopping audio", async () => {
+  it("reserves only the overlap with the visible mobile navigation bar", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ floatingPlayerPosition: "bottom" });
+    const noteRoot = document.createElement("div");
+    noteRoot.innerHTML = '<div class="view-content"></div>';
+    const nav = document.createElement("div");
+    nav.className = "mobile-navbar";
+    document.body.append(noteRoot, nav);
+    const rectangle = (top: number, bottom: number): DOMRect =>
+      ({
+        top,
+        bottom,
+        height: bottom - top,
+        left: 0,
+        right: 390,
+        width: 390,
+      }) as DOMRect;
+    const content = noteRoot.querySelector<HTMLElement>(".view-content")!;
+    content.getBoundingClientRect = () => rectangle(100, 820);
+    nav.getBoundingClientRect = () => rectangle(740, 790);
+    const view = {
+      file: { path: "Articles/Whose Leash.md" },
+      containerEl: noteRoot,
+      getViewType: () => "markdown",
+    };
+    const handlers = new Map<string, () => void>();
+    const app = {
+      workspace: {
+        activeLeaf: { view },
+        getActiveViewOfType: () => view,
+        on: (name: string, handler: () => void) => handlers.set(name, handler),
+        off: (name: string) => handlers.delete(name),
+      },
+    } as unknown as App;
+    const host = new GlobalMobilePlayerHost(
+      player,
+      settings,
+      phoneBridge(),
+      app,
+    );
+    try {
+      const dock = content.querySelector<HTMLElement>(
+        ".tts-global-mobile-host",
+      );
+      expect(dock?.style.marginBottom).toBe("80px");
+      nav.style.display = "none";
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("0px");
+      nav.style.display = "";
+      nav.getBoundingClientRect = () => rectangle(820, 870);
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("0px");
+      nav.getBoundingClientRect = () => rectangle(740, 790);
+      handlers.get("layout-change")?.();
+      expect(dock?.style.marginBottom).toBe("80px");
+      await settings.updateSettings({ floatingPlayerPosition: "top" });
+      expect(dock?.style.marginBottom).toBe("0px");
+      expect(player.activeText?.pause).not.toHaveBeenCalled();
+    } finally {
+      host.destroy();
+      noteRoot.remove();
+      nav.remove();
+    }
+  });
+
+  it("honors dock position and detaches for a file picker without stopping audio", async () => {
     const player = samplePlayer(true);
     const bridge = phoneBridge();
     const settings = await createTestSettingsStore();
@@ -215,10 +454,12 @@ describe("global phone dock", () => {
       // The dock must be BELOW the view header/status inset, not its sibling.
       expect(noteRoot.firstElementChild?.className).toBe("view-header");
       expect(container?.parentElement).toBe(content);
-      expect(content?.firstElementChild).toBe(container);
-      expect(container?.nextElementSibling?.className).toBe(
+      expect(content?.lastElementChild).toBe(container);
+      expect(container?.previousElementSibling?.className).toBe(
         "markdown-preview-view",
       );
+      await settings.updateSettings({ floatingPlayerPosition: "top" });
+      expect(content?.firstElementChild).toBe(container);
       expect(
         document.body.querySelector(":scope > .tts-global-mobile-host"),
       ).toBeNull();
@@ -329,6 +570,7 @@ describe("global phone dock", () => {
       const more = screen.getByRole("button", { name: "More Aloud controls" });
       fireEvent.pointerDown(more);
       fireEvent.click(more);
+      fireEvent.click(screen.getByText("Read from…"));
       fireEvent.click(
         screen.getByRole("button", { name: "Play from here to end" }),
       );
@@ -405,7 +647,12 @@ describe("global phone dock", () => {
       expect(
         screen.getByRole("dialog", { name: "Listening Options" }),
       ).toBeTruthy();
-      expect(screen.getByText("Manage article cache")).toBeTruthy();
+      expect(screen.getByText("Audio library")).toBeTruthy();
+      expect(screen.queryByText("Playback speed")).toBeNull();
+      expect(screen.queryByText("Stop playback")).toBeNull();
+      expect(screen.queryByText("Play whole note from start")).toBeNull();
+      expect(screen.queryByText("Playback engine")).toBeNull();
+      expect(screen.queryByText("Open Saved Prepared Player")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
@@ -414,6 +661,150 @@ describe("global phone dock", () => {
         value: previousWidth,
       });
     }
+  });
+
+  it("offers Listening View for a recorded version of the open note without claiming text alignment", async () => {
+    const player = samplePlayer(true);
+    const bridge = phoneBridge();
+    const settings = await createTestSettingsStore();
+    Object.assign(player.activeText!.audio, {
+      sourcePath: undefined,
+      recording: {
+        id: "saved",
+        path: bridge.activeMarkdownPath,
+        count: 85,
+        read: vi.fn(),
+      },
+    });
+    const app = {} as App;
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.getByText("Open Listening View")).toBeTruthy();
+    expect(screen.queryByText("Follow spoken text")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    view.rerender(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={{ ...bridge, activeMarkdownPath: "Other.md" }}
+        app={app}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.queryByText("Open Listening View")).toBeNull();
+    expect(player.activeText?.pause).not.toHaveBeenCalled();
+  });
+
+  it("shows live activity and exposes existing actions in Listening Options", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ modelProvider: "speechify" });
+    const bridge = {
+      ...phoneBridge(),
+      openPronunciationDictionary: vi.fn(),
+      readPlaybackDashboard: vi.fn(() => ({
+        pluginVersion: "test",
+        actualEngine: "playlist" as const,
+        reading: "Live: sentence group 74 of 85",
+        rendering: "Recorded vault chunks: 80/85 · running",
+        native: { playing: true, stalled: false, time: 10, ahead: 30 },
+        synthesis: {
+          provider: "speechify",
+          budget: 500000,
+          gate: {
+            initialized: true,
+            active: true,
+            queued: 2,
+            charactersUsed: 1000,
+            startsInLastMinute: 1,
+            waitMs: 0,
+          },
+        },
+      })),
+    };
+    render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
+    );
+    const more = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "More Aloud controls" }),
+      );
+    more();
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByText("Playback diagnostics"));
+    expect(
+      screen.getByText("Buffered ahead: 30.0 s of media audio."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Recorded vault chunks: 80/85 · running"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("progressbar", { name: "Local character budget used" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to advanced" }));
+    expect(screen.getByRole("dialog", { name: "Advanced" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to listening options" }),
+    );
+    fireEvent.click(screen.getByText("Pronunciation dictionary"));
+    expect(bridge.openPronunciationDictionary).toHaveBeenCalledOnce();
+    more();
+    fireEvent.click(screen.getByText("Read from…"));
+    fireEvent.click(screen.getByText("Play from clipboard (may use TTS)"));
+    expect(bridge.playClipboard).toHaveBeenCalledOnce();
+    more();
+    fireEvent.click(screen.getByText("Aloud settings"));
+    expect(bridge.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it("keeps fixed-second seeks in the navigation sheet, not in More", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    const bridge = {
+      ...phoneBridge(),
+      playlistTimeline: {
+        starts: Array.from({ length: 85 }, (_, i) => i * 5),
+        duration: 425,
+        complete: true,
+        verifiedOffline: true,
+      },
+      playlistTime: () => 60,
+      seekPlaylistTime: vi.fn(),
+    };
+    render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "More Aloud controls" }),
+    );
+    expect(screen.queryByText("−15 sec")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Go to sentence, 74 of 85" }),
+    );
+    fireEvent.click(screen.getByText("−15 sec"));
+    fireEvent.click(screen.getByText("+15 sec"));
+    expect(bridge.seekPlaylistTime.mock.calls).toEqual([[45], [75]]);
+    expect(player.activeText?.pause).not.toHaveBeenCalled();
   });
 
   it("jumps to the playing line without altering audio position", async () => {
@@ -449,7 +840,7 @@ describe("global phone dock", () => {
     }
   });
 
-  it("hides Aloud on Innermaze notes even when unrelated audio is active", async () => {
+  it("hides Aloud on excluded notes even when unrelated audio is active", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();
     const previousWidth = window.innerWidth;
@@ -471,7 +862,7 @@ describe("global phone dock", () => {
         <GlobalMobilePlayer
           player={player}
           settings={settings}
-          bridge={{ ...bridge, isInnermazeContext: true }}
+          bridge={{ ...bridge, isExcludedContext: true }}
         />,
       );
       expect(screen.queryByRole("group", { name: "Aloud player" })).toBeNull();
@@ -508,7 +899,7 @@ describe("global phone dock", () => {
     expect(
       screen.getByRole("dialog", { name: "Listening Options" }),
     ).toBeTruthy();
-    expect(screen.getByText("Manage article cache")).toBeTruthy();
+    expect(screen.getByText("Audio library")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
