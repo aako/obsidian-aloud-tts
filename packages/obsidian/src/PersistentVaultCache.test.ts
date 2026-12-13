@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { createHash, webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hashAudioInputs } from "open-tts";
 import type { DataAdapter } from "obsidian";
 import {
   cacheFolder,
+  PersistentVaultCache,
   readSnapshot,
   writeSnapshot,
 } from "./PersistentVaultCache";
@@ -56,5 +59,160 @@ describe("persistent cache snapshots", () => {
       "",
     ])
       expect(() => cacheFolder(path)).toThrow();
+  });
+});
+
+describe("existing persistent audio verification", () => {
+  beforeEach(() => vi.stubGlobal("crypto", webcrypto));
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function fixture() {
+    const text = "A cached sentence.";
+    const settings = { model: "fixture" };
+    const data = new Uint8Array([1, 2, 3]).buffer;
+    const key = hashAudioInputs(text, settings, "mp3");
+    const bytes = new Uint8Array(data);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const file = `${key}-${digest}.mp3`;
+    const reference = { file, size: data.byteLength, digest };
+    const storage = adapter();
+    await writeSnapshot(storage, `cache/${key}`, 1, reference);
+    await writeSnapshot(storage, `cache/${key}`, 2, reference);
+    const read = vi.spyOn(storage, "read");
+    const write = vi.spyOn(storage, "write");
+    const readBinary = vi.fn(async () => data.slice(0));
+    storage.readBinary = readBinary;
+    const folder = () => "cache";
+    const limit = () => 500;
+    const cache = new PersistentVaultCache(storage, folder, limit);
+    return { cache, text, settings, data, read, write, readBinary, file };
+  }
+
+  it("verifies historical keys and rejects unsafe paths", async () => {
+    const f = await fixture();
+    const key = hashAudioInputs(f.text, f.settings, "mp3");
+    const audio = await f.cache.getAudioByKey(key);
+    expect(audio?.verifiedCacheKey).toBe(key);
+    expect(audio?.data).toEqual(f.data);
+    expect(await f.cache.getAudioByKey("abc")).toBeNull();
+    await expect(f.cache.getAudioByKey("../unsafe")).rejects.toThrow(
+      "Invalid cache reference",
+    );
+    f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    await expect(f.cache.getAudioByKey(key)).rejects.toThrow("corrupt");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("looks up existing metadata once", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    expect(f.readBinary).toHaveBeenCalledWith(`cache/${f.file}`);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("joins concurrent saves of the same identity", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    await Promise.all([
+      f.cache.saveAudio(f.text, f.settings, audio),
+      f.cache.saveAudio(f.text, f.settings, audio),
+    ]);
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    expect(f.write).not.toHaveBeenCalled();
+    // A later independent call still verifies the disk, not a memoized hit.
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.readBinary).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates a shared failure and permits later explicit verification", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    f.readBinary.mockRejectedValueOnce(new Error("Unavailable"));
+    const results = await Promise.allSettled([
+      f.cache.saveAudio(f.text, f.settings, audio),
+      f.cache.saveAudio(f.text, f.settings, audio),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(f.readBinary).toHaveBeenCalledTimes(1);
+    await f.cache.saveAudio(f.text, f.settings, audio);
+    expect(f.readBinary).toHaveBeenCalledTimes(2);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("rejects corrupt audio without overwriting", async () => {
+    const f = await fixture();
+    const audio = { data: f.data, format: "mp3" as const };
+    f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    const saved = f.cache.saveAudio(f.text, f.settings, audio);
+    await expect(saved).rejects.toThrow("missing, corrupt");
+    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.write).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulk persistent cache removal", () => {
+  function fixture() {
+    const folder = "cache";
+    const digest = "a".repeat(64);
+    const first = `${folder}/123-${digest}.mp3`;
+    const second = `${folder}/456-${digest}.mp3`;
+    const files = [
+      first,
+      second,
+      "cache/123.a.json",
+      "cache/123.b.json",
+      "cache/456.a.json",
+      "cache/456.b.json",
+      "cache/article-123.a.json",
+      `${first}.temporary.tmp`,
+      `elsewhere/123-${digest}.mp3`,
+    ];
+    const list = vi.fn(async () => ({ files, folders: [] }));
+    const remove = vi.fn(async (_path: string) => undefined);
+    const storage = {
+      exists: async () => true,
+      list,
+      remove,
+    } as unknown as DataAdapter;
+    const getFolder = () => folder;
+    const limit = () => 500;
+    const cache = new PersistentVaultCache(storage, getFolder, limit);
+    return { cache, first, second, list, remove };
+  }
+
+  it("removes only selected chunk files in one listing", async () => {
+    const f = fixture();
+    await f.cache.removeChunks(["123", "456", "123"]);
+    expect(f.list).toHaveBeenCalledTimes(1);
+    expect(f.remove.mock.calls.map(([path]) => path)).toEqual([
+      f.first,
+      f.second,
+      "cache/123.a.json",
+      "cache/123.b.json",
+      "cache/456.a.json",
+      "cache/456.b.json",
+    ]);
+  });
+
+  it("validates all keys before any removal", async () => {
+    const f = fixture();
+    const result = f.cache.removeChunks(["123", "../outside"]);
+    await expect(result).rejects.toThrow("Invalid cache reference.");
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
+  });
+
+  it("does not list files when no keys are selected", async () => {
+    const f = fixture();
+    await f.cache.removeChunks([]);
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
   });
 });

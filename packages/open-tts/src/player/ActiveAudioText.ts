@@ -114,11 +114,13 @@ export class ActiveAudioTextImpl implements ActiveAudioText {
   }
 
   onTextChanged(position: number, type: "add" | "remove", text: string): void {
+    if (this.audio.recording) return;
     onMultiTextChanged([{ position, type, text }], this.audio.chunks);
   }
   onMultiTextChanged(
     changes: { position: number; type: "add" | "remove"; text: string }[],
   ): void {
+    if (this.audio.recording) return;
     onMultiTextChanged(changes, this.audio.chunks);
   }
 

@@ -9,6 +9,28 @@ export interface PcmToMp3Options {
   kbps?: number;
 }
 
+/** Adapt local neural synthesis output without retaining the input buffer. */
+export function monoFloatAudio(
+  samples: Float32Array,
+  sampleRate: number,
+): AudioData {
+  if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0)
+    throw new Error("Invalid sample rate.");
+  if (!samples.length) throw new Error("Empty audio output.");
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i];
+    if (!Number.isFinite(sample)) throw new Error("Invalid audio sample.");
+    const clipped = Math.max(-1, Math.min(1, sample));
+    pcm[i] = Math.round(clipped * (clipped < 0 ? 32768 : 32767));
+  }
+  return {
+    data: pcm.buffer,
+    format: "pcm",
+    pcmMetadata: { sampleRate, channels: 1, bitDepth: 16 },
+  };
+}
+
 /**
  * Convert AudioData to a playable format (mp3).
  * This is the main entry point for audio format conversion.

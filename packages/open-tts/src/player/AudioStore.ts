@@ -7,7 +7,13 @@ import {
 } from "./ActiveAudioText";
 import { AudioSystem } from "./AudioSystem";
 import { ChunkLoader } from "./ChunkLoader";
-import { AudioText, AudioTextOptions } from "./AudioTextChunk";
+import {
+  AudioText,
+  AudioTextChunk,
+  AudioTextOptions,
+  RecordedAudioSource,
+} from "./AudioTextChunk";
+import { randomId } from "../util/misc";
 import { splitTextForExport } from "../util/misc";
 import { concatenateMp3Buffers } from "../util/audioProcessing";
 // AudioData is returned from provider calls, but exportAudio concatenates raw bytes
@@ -23,6 +29,7 @@ export interface ExportProgress {
 interface PlayerStartOptions {
   paused?: boolean;
   cacheOnly?: boolean;
+  recording?: RecordedAudioSource;
 }
 
 /** High level track changer interface */
@@ -259,19 +266,42 @@ class AudioStoreImpl implements AudioStore {
     opts: AudioTextOptions,
     options: PlayerStartOptions = {},
   ): Promise<ActiveAudioText> {
+    const recording = options.recording;
+    if (
+      recording &&
+      (!Number.isSafeInteger(recording.count) || recording.count < 1)
+    )
+      throw new Error("Invalid recording.");
     this.closePlayer();
     const generation = this.playerGeneration;
     await this.system.audioSink.clearMedia();
     if (generation !== this.playerGeneration)
       throw new DOMException("Playback start cancelled.", "AbortError");
-    const audio: AudioText = buildTrack(opts, this.system.settings.chunkType);
+    const audio: AudioText = recording
+      ? mobx.observable({
+          id: randomId(),
+          filename: recording.path,
+          friendlyName: `${recording.path} (recorded version)`,
+          created: Date.now(),
+          recording,
+          chunks: Array.from(
+            { length: recording.count },
+            (_, index) =>
+              new AudioTextChunk({
+                rawText: "",
+                start: index,
+                end: index + 1,
+              }),
+          ),
+        })
+      : buildTrack(opts, this.system.settings.chunkType);
     mobx.runInAction(
       () =>
         (this.activeText = new ActiveAudioTextImpl(
           audio,
           this.system,
           opts.resumeChunkIndex ?? 0,
-          options.cacheOnly,
+          !!recording || options.cacheOnly,
         )),
     );
     if (!options.paused) this.activeText!.play();
