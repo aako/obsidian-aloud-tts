@@ -117,7 +117,9 @@ describe("global phone dock", () => {
       />,
     );
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Open Listening View" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open Listening View" }),
+      );
       expect(open).toHaveBeenCalledOnce();
       expect(player.activeText).toBeNull();
       expect(bridge.playSelection).not.toHaveBeenCalled();
