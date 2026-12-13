@@ -111,7 +111,7 @@ export class ArticleCache {
   >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
-  private renderingJob?: ArticleJob;
+  private renderingJob: ArticleJob | undefined = undefined;
 
   stopForRenderingChange(): void {
     this.stopQueuedBatch();
