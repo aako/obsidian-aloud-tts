@@ -457,7 +457,10 @@ export class ArticleCache {
     };
   }
 
-  async controlActivePreparation(id: string, action: "pause" | "resume"): Promise<void> {
+  async controlActivePreparation(
+    id: string,
+    action: "pause" | "resume",
+  ): Promise<void> {
     const controls = this.activePreparationControls();
     const job = this.jobs.find((item) => item.id === id);
     const active = this.system.audioStore.activeText;
@@ -484,14 +487,17 @@ export class ArticleCache {
       undefined,
   ) {
     this.loader = new ChunkLoader({ system });
-    mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(this, {
-      jobs: mobx.observable,
-      busy: mobx.observable,
-      renderingJob: mobx.observable.ref,
-      automaticChecking: mobx.observable,
-      queueProgress: mobx.observable.ref,
-      isBusy: mobx.computed,
-    });
+    mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(
+      this,
+      {
+        jobs: mobx.observable,
+        busy: mobx.observable,
+        renderingJob: mobx.observable.ref,
+        automaticChecking: mobx.observable,
+        queueProgress: mobx.observable.ref,
+        isBusy: mobx.computed,
+      },
+    );
   }
 
   async load(): Promise<void> {
