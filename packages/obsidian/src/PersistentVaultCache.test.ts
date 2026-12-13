@@ -31,6 +31,33 @@ const valid = (value: unknown): value is { ok: boolean } =>
   typeof value.ok === "boolean";
 
 describe("persistent cache snapshots", () => {
+  it("counts every file in bounded fresh quota scans", async () => {
+    const files = Array.from({ length: 19 }, (_, i) => `cache/${i}`);
+    let active = 0;
+    let peak = 0;
+    const stat = vi.fn(async (path: string) => {
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
+      return { size: Number(path.split("/").pop()) + 1 };
+    });
+    const storage = {
+      exists: async () => true,
+      list: async () => ({ files, folders: [] }),
+      stat,
+    } as unknown as DataAdapter;
+    const cache = new PersistentVaultCache(storage, () => "cache", () => 500);
+    expect(await cache.getStorageSize()).toBe(190);
+    expect(peak).toBe(8);
+    expect(stat).toHaveBeenCalledTimes(19);
+    files.push("cache/19");
+    expect(await cache.getStorageSize()).toBe(210);
+    expect(stat).toHaveBeenCalledTimes(39);
+    stat.mockRejectedValueOnce(new Error("stat failed"));
+    await expect(cache.getStorageSize()).rejects.toThrow("stat failed");
+  });
+
   it("recovers from an interrupted newer slot", async () => {
     const storage = adapter();
     await writeSnapshot(storage, "article-abc", 1, { ok: true });
