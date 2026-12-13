@@ -434,12 +434,13 @@ export class ArticleCache {
   activePreparationControls(): PreparationControls | undefined {
     const active = this.system.audioStore.activeText;
     const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
-    const status = this.activePreparationStatus();
-    if (!active || !job || !status) return undefined;
+    if (!active || !job) return undefined;
     const ownsRender = this.renderingJob === job;
     const running = job.state === "running" || job.state === "waiting";
     return {
-      ...status,
+      recorded: job.chunks.filter((chunk) => chunk.state === "cached").length,
+      total: job.chunks.length,
+      state: job.state,
       id: job.id,
       canPause: ownsRender && running,
       canResume:
