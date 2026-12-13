@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   getFrontMatterInfo,
-  Modal,
   type App,
   type Events,
   type MarkdownView,
@@ -110,64 +109,78 @@ export function listeningParagraphs(
   return paragraphs;
 }
 
-/** Obsidian retains the original leaf, editor, and selection behind the modal. */
-export class ListeningViewModal extends Modal {
+/** Keep the original leaf behind an Aloud-owned WebView dialog. */
+export class ListeningViewModal {
   readonly path: string;
   readonly title: string;
   readonly source: string;
   readonly contentStart: number;
+  readonly contentEl: HTMLDialogElement;
   private subscriptions: ReturnType<Events["on"]>[] = [];
-  private closeReason: ReaderDiagnosticEvent = "reader-close-host";
+  private previousFocus?: HTMLElement;
+  private opened = false;
 
   constructor(
-    app: App,
+    private readonly app: App,
     private readonly origin: MarkdownView,
     private readonly dismissed: (reason: ReaderDiagnosticEvent) => void,
   ) {
-    super(app);
     this.path = origin.file?.path ?? "";
     this.title = origin.file?.basename ?? "";
     this.source = origin.getViewData();
     this.contentStart = getFrontMatterInfo(this.source).contentStart;
-    this.shouldRestoreSelection = true;
-    this.containerEl.classList.add("tts-listening-host");
-    this.modalEl.classList.add("tts-listening-modal");
-    this.modalEl.setAttribute("aria-label", "Listening");
+    const doc = origin.containerEl.ownerDocument;
+    this.contentEl = doc.createElement("dialog");
+    this.contentEl.className = "tts-listening-dialog";
+    this.contentEl.setAttribute("aria-label", "Listening");
+    this.contentEl.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      this.close();
+    });
+    this.contentEl.addEventListener("close", () => this.close());
   }
 
-  onOpen(): void {
-    // The reader has its own accessible Back button. Hide the duplicate
-    // Obsidian DOM close control even when host mobile styles win the cascade.
-    // Native interface controls outside the WebView cannot be styled here.
-    for (const close of Array.from(
-      this.containerEl.querySelectorAll<HTMLElement>(".modal-close-button"),
-    )) {
-      close.style.setProperty("display", "none", "important");
+  open(): void {
+    if (this.opened) return;
+    const doc = this.contentEl.ownerDocument;
+    const focus = doc.activeElement;
+    if (focus instanceof HTMLElement) this.previousFocus = focus;
+    doc.body.append(this.contentEl);
+    this.opened = true;
+    try {
+      this.contentEl.showModal();
+      const workspace = this.app.workspace;
+      const check = (): void => {
+        if (
+          workspace.activeLeaf?.view !== this.origin ||
+          this.origin.file?.path !== this.path
+        )
+          this.closeWithReason("reader-close-workspace");
+      };
+      this.subscriptions.push(workspace.on("active-leaf-change", check));
+      this.subscriptions.push(workspace.on("file-open", check));
+      this.subscriptions.push(workspace.on("layout-change", check));
+    } catch (error) {
+      this.close();
+      throw error;
     }
-    const workspace = this.app.workspace;
-    const check = (): void => {
-      if (
-        workspace.activeLeaf?.view !== this.origin ||
-        this.origin.file?.path !== this.path
-      )
-        this.closeWithReason("reader-close-workspace");
-    };
-    this.subscriptions = [
-      workspace.on("active-leaf-change", check),
-      workspace.on("file-open", check),
-      workspace.on("layout-change", check),
-    ];
+  }
+
+  close(): void {
+    this.closeWithReason("reader-close-host");
   }
 
   closeWithReason(reason: ReaderDiagnosticEvent): void {
-    this.closeReason = reason;
-    this.close();
-  }
-
-  onClose(): void {
+    if (!this.opened) return;
+    this.opened = false;
     for (const ref of this.subscriptions) this.app.workspace.offref(ref);
     this.subscriptions = [];
-    this.dismissed(this.closeReason);
+    if (this.contentEl.open) this.contentEl.close();
+    this.contentEl.remove();
+    if (this.previousFocus?.isConnected)
+      this.previousFocus.focus({ preventScroll: true });
+    this.previousFocus = undefined;
+    this.dismissed(reason);
   }
 }
 
@@ -328,7 +341,7 @@ export function ListeningView({
           ref={back}
           onClick={() => modal.closeWithReason("reader-close-back")}
         >
-          <TransportIcon icon="chevron-left" />
+          <TransportIcon icon="x" />
         </button>
         <span>Listening</span>
         <div>
