@@ -252,6 +252,7 @@ describe("existing persistent audio verification", () => {
     const audio = await f.cache.getAudioByKey(key, false);
     expect(audio?.data).toEqual(f.data);
     expect(audio?.verifiedCacheKey).toBeUndefined();
+    expect(audio?.recordedCacheKey).toBe(key);
     f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
     // Same-size changes are deliberately detected by explicit verification,
     // not by the ordinary cache-only playback path.
