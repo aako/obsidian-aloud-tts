@@ -172,8 +172,16 @@ describe("incremental write quota", () => {
         { model: "fixture" },
         { data: new Uint8Array([1, 2, 3]).buffer, format: "mp3" },
       );
-    return { cache, scan, save, binary };
+    return { cache, scan, save, binary, storage };
   }
+
+  it("writes one immutable reference for new audio", async () => {
+    const { save, storage } = fixture();
+    const write = vi.spyOn(storage, "write");
+    await save("One reference.");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0]).toMatch(/\.b\.json$/);
+  });
 
   it("reuses one quota scan across many chunk writes, then refreshes", async () => {
     vi.useFakeTimers();
