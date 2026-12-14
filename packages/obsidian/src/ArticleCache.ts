@@ -1332,35 +1332,22 @@ export class ArticleCache {
       const processed = new Set<number>();
       let dispatchedCharacters = 0;
       let dispatchedRequests = 0;
-      while (processed.size < chunks.length) {
-        if (!stillRunning()) break;
-        const position = automatic ? this.liveJobPosition(job) : 0;
-        const index = nextPreparationIndex(chunks.length, processed, position);
-        if (index === undefined) break;
+      // Explicit foreground Render All on Speechify can pipeline three
+      // independent chunks. Keep live automatic work, bounded approvals and
+      // interrupted-attempt recovery on the existing serial path.
+      const parallel =
+        speechify && !automatic && !approved && !retryInterruptedSpeechify
+          ? 3
+          : 1;
+      const renderChunk = async (index: number): Promise<boolean> => {
         const chunk = chunks[index];
-        // Obsidian tracks source modifications. A stable revision needs no
-        // full-file read or fingerprint for each sentence. Unknown revisions
-        // retain the original conservative validation path.
-        const currentRevision = this.sourceRevision?.(job.path);
-        if (revision === undefined || currentRevision !== revision) {
-          await this.options(job, renderVoice);
-          revision = currentRevision;
-        } else if (
-          this.voice() !== renderVoice ||
-          this.system.settings.chunkType !== job.chunkType
-        ) {
-          throw new Error("Voice or chunk settings changed during rendering.");
-        }
-        if (this.vault.folder !== renderFolder)
-          throw new Error("Cache folder changed. Resume to verify audio.");
-        if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
             chunk.text,
             options,
             "mp3",
           );
-          if (!stillRunning()) break;
+          if (!stillRunning()) return false;
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
           if (!cached && approved) {
@@ -1378,7 +1365,7 @@ export class ArticleCache {
                 job.message =
                   "Approved generation limit reached. Verify before rendering more.";
               });
-              break;
+              return false;
             }
             dispatchedRequests++;
             dispatchedCharacters += count;
@@ -1402,7 +1389,7 @@ export class ArticleCache {
                 job.message =
                   "Automatic caching stopped at the provider budget or unmetered provider boundary. Cached audio is retained; use Render All explicitly for missing audio.";
               });
-              break;
+              return false;
             }
           }
           const audio =
@@ -1461,19 +1448,56 @@ export class ArticleCache {
             job.state === "paused" ||
             job.state === "cancelled"
           )
-            break;
+            return false;
           mobx.runInAction(() => {
             job.chunks[index].state = "failed";
             job.state = "failed";
             job.message =
               error instanceof Error ? error.message : "Chunk failed.";
           });
-          break;
+          if (parallel > 1) controller.abort();
+          return false;
         }
-        processed.add(index);
-        // Each original MP3 is already durable before this point. Batch only
-        // the reconstructible article index; pause/failure/completion save it.
-        if (processed.size % 10 === 0) await this.save(job);
+        return true;
+      };
+      while (processed.size < chunks.length) {
+        if (!stillRunning()) break;
+        // Obsidian tracks source modifications. A stable revision needs no
+        // full-file read or fingerprint for each sentence. Unknown revisions
+        // retain the original conservative validation path.
+        const currentRevision = this.sourceRevision?.(job.path);
+        if (revision === undefined || currentRevision !== revision) {
+          await this.options(job, renderVoice);
+          revision = currentRevision;
+        } else if (
+          this.voice() !== renderVoice ||
+          this.system.settings.chunkType !== job.chunkType
+        ) {
+          throw new Error("Voice or chunk settings changed during rendering.");
+        }
+        if (this.vault.folder !== renderFolder)
+          throw new Error("Cache folder changed. Resume to verify audio.");
+        if (!stillRunning()) break;
+        const position = automatic ? this.liveJobPosition(job) : 0;
+        const selected: number[] = [];
+        const claimed = new Set(processed);
+        for (let slot = 0; slot < parallel; slot++) {
+          const index = nextPreparationIndex(chunks.length, claimed, position);
+          if (index === undefined) break;
+          claimed.add(index);
+          selected.push(index);
+        }
+        if (!selected.length) break;
+        // All started work settles before a new batch or final checkpoint.
+        // Individual audio files remain durable before their index advances.
+        const outcomes = await Promise.all(selected.map(renderChunk));
+        const previousCount = processed.size;
+        for (const [offset, ok] of outcomes.entries()) {
+          if (ok) processed.add(selected[offset]);
+        }
+        if (Math.floor(processed.size / 10) > Math.floor(previousCount / 10))
+          await this.save(job);
+        if (outcomes.some((ok) => !ok)) break;
       }
       if (
         processed.size === chunks.length &&
