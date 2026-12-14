@@ -331,14 +331,14 @@ export function ListeningViewContent({
   const highlighted = React.useRef<HTMLElement[]>([]);
   React.useLayoutEffect(() => {
     const index = new Map<number, HTMLElement[]>();
-    for (const element of scroller.current?.querySelectorAll<HTMLElement>(
-      "[data-listening-position]",
-    ) ?? []) {
-      const key = Number(element.dataset.listeningPosition);
-      const parts = index.get(key);
-      if (parts) parts.push(element);
-      else index.set(key, [element]);
-    }
+    scroller.current
+      ?.querySelectorAll<HTMLElement>("[data-listening-position]")
+      .forEach((element) => {
+        const key = Number(element.dataset.listeningPosition);
+        const parts = index.get(key);
+        if (parts) parts.push(element);
+        else index.set(key, [element]);
+      });
     spans.current = index;
   }, [prose]);
   React.useLayoutEffect(() => {
