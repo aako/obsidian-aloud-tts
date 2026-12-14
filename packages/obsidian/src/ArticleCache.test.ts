@@ -89,6 +89,97 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("overlaps three explicit Speechify chunks and settles every save", async () => {
+    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 500_000,
+    });
+    const source = Array.from(
+      { length: 6 },
+      (_, index) => `Distinct sentence ${index} with enough words for audio.`,
+    ).join(" ");
+    readNote.mockResolvedValue(source);
+    const job = await manager.prepare({
+      text: source,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: source.length,
+    });
+    expect(job.chunks).toHaveLength(6);
+    const audio = {
+      data: new Uint8Array([0xff, 0xfb, 0, 0]).buffer as ArrayBuffer,
+      format: "mp3" as const,
+    };
+    let release!: () => void;
+    const firstBatch = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    call.mockImplementation(async () => {
+      await firstBatch;
+      return audio;
+    });
+    const render = manager.start(job);
+    try {
+      await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+      expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await render;
+    }
+    expect(call).toHaveBeenCalledTimes(6);
+    expect(manager.vault.saveAudio).toHaveBeenCalledTimes(6);
+    expect(job.state).toBe("complete");
+    expect(job.chunks.every((chunk) => chunk.state === "cached")).toBe(true);
+  });
+
+  it("pauses an explicit Speechify batch without starting another batch", async () => {
+    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 500_000,
+    });
+    const source = Array.from(
+      { length: 6 },
+      (_, index) => `Distinct sentence ${index} with enough words for audio.`,
+    ).join(" ");
+    readNote.mockResolvedValue(source);
+    const job = await manager.prepare({
+      text: source,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: source.length,
+    });
+    let release!: () => void;
+    const firstBatch = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    call.mockImplementation(async () => {
+      await firstBatch;
+      return {
+        data: new Uint8Array([0xff, 0xfb, 0, 0]).buffer as ArrayBuffer,
+        format: "mp3",
+      };
+    });
+    const render = manager.start(job);
+    try {
+      await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+      await manager.pause(job);
+    } finally {
+      release();
+      await render;
+    }
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(job.state).toBe("paused");
+    expect(job.chunks.filter((chunk) => chunk.state === "cached")).toHaveLength(
+      3,
+    );
+  });
+
   it("does not reread unchanged source for every rendered sentence", async () => {
     const { manager, call, readNote } = fixture(
       () => false,
