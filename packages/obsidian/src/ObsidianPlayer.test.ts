@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { configurableAudioCache, obsidianFileVault } from "./ObsidianPlayer";
 import { createTestSettingsStore } from "./test-utils";
+import { IndexedDBAudioStorage } from "open-tts/browser";
 
 // Mock dependencies
 vi.mock("open-tts/browser", () => ({
@@ -69,6 +70,53 @@ describe("ObsidianPlayer", () => {
         expect(persistent.saveAudio).not.toHaveBeenCalled();
         persistent.getAudio.mockResolvedValue(audio);
         expect(await cache.getAudio("Hello", local, "mp3")).toEqual(audio);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("does not open IndexedDB for successful permanent reads or writes", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "local" });
+      const open = vi.mocked(IndexedDBAudioStorage);
+      open.mockClear();
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      const persistent = {
+        getAudio: vi.fn().mockResolvedValue(audio),
+        saveAudio: vi.fn().mockResolvedValue(audio),
+      };
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+      );
+      try {
+        const options = { model: "fixture" };
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toBe(audio);
+        expect(await cache.saveAudio("Sentence.", options, audio)).toBe(audio);
+        expect(open).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("reuses the same legacy database across cache misses and settings changes", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "local" });
+      const open = vi.mocked(IndexedDBAudioStorage);
+      open.mockClear();
+      const exists = vi.fn().mockResolvedValue(false);
+      const app = { vault: { adapter: { exists } } } as any;
+      const cache = configurableAudioCache(app, settingsStore);
+      const options = { model: "fixture" };
+      try {
+        await cache.getAudio("First.", options, "mp3");
+        expect(open).toHaveBeenCalledOnce();
+        await settingsStore.updateSettings({ cacheType: "vault" });
+        await cache.getAudio("Second.", options, "mp3");
+        await settingsStore.updateSettings({ cacheType: "local" });
+        await cache.getAudio("Third.", options, "mp3");
+        expect(open).toHaveBeenCalledOnce();
       } finally {
         await cache.destroy();
       }
@@ -202,9 +250,7 @@ describe("ObsidianPlayer", () => {
       };
       const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
       try {
-        expect(await cache.saveAudio("Sentence.", options, audio)).toBe(
-          stored,
-        );
+        expect(await cache.saveAudio("Sentence.", options, audio)).toBe(stored);
         expect(persistent.saveAudio).toHaveBeenCalledOnce();
         expect(journal.audioSaved).toHaveBeenCalledWith("Sentence.", options);
         expect(writeBinary).not.toHaveBeenCalled();

@@ -8,7 +8,6 @@ import { TTSModelOptions } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
 import { AudioData, MediaFormat } from "open-tts";
 import { IndexedDBAudioStorage } from "open-tts/browser";
-import * as mobx from "mobx";
 import type { PersistentVaultCache } from "./PersistentVaultCache";
 import type { SpeechifySynthesisJournal } from "./SpeechifySynthesisJournal";
 
@@ -20,12 +19,13 @@ export function configurableAudioCache(
   recordVaultWrite?: (elapsedMs: number, outcome: AudioPipelineOutcome) => void,
 ): AudioCache & { destroy(): Promise<void> } {
   const legacyVault = obsidianFileVault(app);
-  const createCache = (): AudioCache =>
+  // The canonical store handles normal playback. Open the older database
+  // only if a lookup misses or a recovery/maintenance operation needs it.
+  let indexedDB: IndexedDBAudioStorage | undefined;
+  const recoveryCache = (): AudioCache =>
     settings.settings.cacheType === "vault"
       ? legacyVault
-      : new IndexedDBAudioStorage();
-
-  let active: AudioCache = createCache();
+      : (indexedDB ??= new IndexedDBAudioStorage());
   // The persistent store owns serialization. Track outstanding promises
   // here only to settle recovery markers and drain on normal unload.
   const pendingShared = new Map<
@@ -120,13 +120,6 @@ export function configurableAudioCache(
     }
   }
 
-  const cancelReaction = mobx.reaction(
-    () => settings.settings.cacheType,
-    () => {
-      active = createCache();
-    },
-  );
-
   return {
     async checkSynthesisAllowed(
       text: string,
@@ -188,10 +181,11 @@ export function configurableAudioCache(
         return legacy;
       }
       // In vault mode the selected store is the legacy store just checked.
+      const recovery = recoveryCache();
       const local =
-        active === legacyVault
+        recovery === legacyVault
           ? null
-          : await active.getAudio(text, settings, format);
+          : await recovery.getAudio(text, settings, format);
       if (local) {
         retryFailedSharedSave(text, settings, local, persistentError);
         return local;
@@ -208,21 +202,19 @@ export function configurableAudioCache(
       if (settings.audioPersistence === "temporary") return;
       // One durable write path for live playback and article rendering.
       // Preserve received audio in the local store only if the vault fails.
-      const recovery = active;
       const saved = await enqueueSharedSave(text, settings, audio);
       if (saved) return saved.audio;
-      await recovery.saveAudio(text, settings, audio);
+      await recoveryCache().saveAudio(text, settings, audio);
     },
     async expire(ageInMillis = 1000 * 60 * 60 * 8): Promise<void> {
       if (settings.settings.cacheType === "vault") return;
-      return active.expire(ageInMillis);
+      return recoveryCache().expire(ageInMillis);
     },
     async getStorageSize(): Promise<number> {
-      return active.getStorageSize();
+      return recoveryCache().getStorageSize();
     },
 
     async destroy() {
-      cancelReaction();
       // Drain queued writes on normal plugin unload rather than abandon them.
       await Promise.all(pendingShared.values());
     },
