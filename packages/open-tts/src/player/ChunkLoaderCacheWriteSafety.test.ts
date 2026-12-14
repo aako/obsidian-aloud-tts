@@ -44,6 +44,21 @@ function makeSystem(renderOptions: TTSModelOptions = options) {
 }
 
 describe("post-synthesis cache write failure safety", () => {
+  it("does not run cache maintenance while idle", async () => {
+    vi.useFakeTimers();
+    const { loader, storage } = makeSystem();
+    storage.getAudio.mockResolvedValue(received);
+    expect(vi.getTimerCount()).toBe(0);
+    await loader.load("Cached sentence", options);
+    expect(vi.getTimerCount()).toBe(1);
+    loader.uncache("Cached sentence");
+    expect(vi.getTimerCount()).toBe(0);
+    await loader.load("Another sentence", options);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("keeps temporary provider audio in memory and regenerates after eviction", async () => {
     const temporary = { ...options, audioPersistence: "temporary" as const };
     const { loader, storage, ttsModel } = makeSystem(temporary);
