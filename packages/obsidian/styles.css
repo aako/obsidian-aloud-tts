@@ -2029,3 +2029,31 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
   height: 100%;
   background: var(--aloud-accent);
 }
+
+/* A real workspace leaf already sits below Obsidian's safe-area header. */
+.aloud-native-listening-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.aloud-native-listening-root {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aloud-native-listening-root .tts-listening-view,
+body.is-mobile .aloud-native-listening-root .tts-listening-view {
+  --aloud-paper: color-mix(
+    in srgb,
+    var(--background-secondary, #282828) 94%,
+    var(--text-normal, #ddd)
+  );
+  flex: 1 1 auto;
+  padding-top: 0;
+  padding-bottom: 0;
+}
