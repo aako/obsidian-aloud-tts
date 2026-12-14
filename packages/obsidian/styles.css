@@ -2057,3 +2057,99 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
   padding-top: 0;
   padding-bottom: 0;
 }
+
+/* Approved native-only dock: navigator, transport, render ring, action row. */
+.aloud-native-listening-root .tts-v3-player.is-native-reader {
+  grid-template-areas: "timeline" "controls" "recording" "actions";
+}
+
+.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-transport {
+  grid-template-columns: minmax(0, 1fr) 48px 64px 48px minmax(0, 1fr);
+  gap: 2px;
+  align-items: center;
+}
+
+.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-primary {
+  min-height: 60px;
+}
+
+.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-primary svg {
+  width: 34px;
+  height: 34px;
+}
+
+.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-native-render-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 2px;
+  color: var(--aloud-accent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.tts-native-render-ring-meter {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.tts-native-render-ring-meter > span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--background-secondary, var(--aloud-paper));
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tts-native-actions {
+  grid-area: actions;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--aloud-line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.tts-native-actions > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--aloud-muted);
+  box-shadow: none;
+}
+
+.tts-native-actions > button strong {
+  color: var(--aloud-accent);
+  font-size: 17px;
+}
+
+.tts-native-actions > button small {
+  font-size: clamp(9px, 2.7vw, 12px);
+  white-space: nowrap;
+}
+
+.tts-native-actions > button:disabled {
+  opacity: 0.45;
+}
+
+@container aloud-pane (width < 300px) {
+  .aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-transport {
+    grid-template-columns: minmax(0, 1fr) 44px 48px 44px minmax(0, 1fr);
+  }
+}
