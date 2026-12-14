@@ -660,12 +660,15 @@ describe("article pre-caching", () => {
   it("seeks into a long ordered timeline in logarithmic comparisons", () => {
     const count = 65536;
     let reads = 0;
-    const starts = new Proxy(Array.from({ length: count }, (_, i) => i * 2), {
-      get(target, property, receiver) {
-        if (typeof property === "string" && /^\d+$/.test(property)) reads++;
-        return Reflect.get(target, property, receiver);
+    const starts = new Proxy(
+      Array.from({ length: count }, (_, i) => i * 2),
+      {
+        get(target, property, receiver) {
+          if (typeof property === "string" && /^\d+$/.test(property)) reads++;
+          return Reflect.get(target, property, receiver);
+        },
       },
-    });
+    );
     const timeline = {
       starts,
       duration: count * 2,
@@ -677,8 +680,12 @@ describe("article pre-caching", () => {
     expect(playlistSentenceAtTime(timeline, 2)).toBe(1);
     expect(playlistSentenceAtTime(timeline, timeline.duration)).toBe(count - 1);
     expect(playlistSentenceAtTime(timeline, -1)).toBeUndefined();
-    expect(playlistSentenceAtTime(timeline, timeline.duration + 1)).toBeUndefined();
-    expect(playlistSentenceAtTime({ ...timeline, starts: [] }, 0)).toBeUndefined();
+    expect(
+      playlistSentenceAtTime(timeline, timeline.duration + 1),
+    ).toBeUndefined();
+    expect(
+      playlistSentenceAtTime({ ...timeline, starts: [] }, 0),
+    ).toBeUndefined();
   });
 
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {

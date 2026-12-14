@@ -312,7 +312,9 @@ describe("bounded recorded playback work", () => {
   });
 
   it("prunes only appended recording chunks, preserving evicted timing", async () => {
-    const chunks = Array.from({ length: 100 }, (_, index) => createChunk(index));
+    const chunks = Array.from({ length: 100 }, (_, index) =>
+      createChunk(index),
+    );
     const active = createActiveAudioText(chunks);
     active.position = 0;
     active.audio.recording = {
