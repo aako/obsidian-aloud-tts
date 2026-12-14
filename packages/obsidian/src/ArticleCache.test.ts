@@ -951,7 +951,7 @@ describe("article pre-caching", () => {
     ).rejects.toThrow("Reading changed");
   });
 
-  it("batches article checkpoints without batching original audio saves", async () => {
+  it("writes article snapshots at lifecycle boundaries, not per chunk", async () => {
     const { manager, adapter, call, cached, readNote } = fixture();
     managers.push(manager);
     const source = Array.from(
@@ -975,9 +975,52 @@ describe("article pre-caching", () => {
     await manager.start(job, false, () => true);
     expect(job.state).toBe("complete");
     expect(manager.vault.saveAudio).toHaveBeenCalledTimes(25);
-    // Start, ten, twenty, and completion. The MP3 saves are not batched.
-    expect(adapter.write).toHaveBeenCalledTimes(4);
+    // Start and completion only. Every MP3 is still saved individually.
+    expect(adapter.write).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("recovers durable chunks beyond the last article snapshot without synthesis", async () => {
+    const { manager, files, cached, call } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const chunks = buildTrack(opts, "sentence").chunks;
+    let runningSnapshot: Map<string, string> | undefined;
+    const save = vi.mocked(manager.vault.saveAudio);
+    save.mockImplementation(async (sentence, _options, audio) => {
+      runningSnapshot ??= new Map(files);
+      const index = chunks.findIndex((chunk) => chunk.text === sentence);
+      const verified = { ...audio, verifiedCacheKey: job.chunks[index].key };
+      cached.set(sentence, verified);
+      return verified;
+    });
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(runningSnapshot).toBeDefined();
+
+    // Simulate interruption before the final manifest write. The permanent
+    // audio remains available through the storage fixture.
+    files.clear();
+    for (const [path, value] of runningSnapshot!) files.set(path, value);
+    await manager.load();
+    const resumed = manager.jobs[0];
+    expect(resumed.state).toBe("paused");
+    expect(resumed.chunks.every((chunk) => chunk.state === "missing")).toBe(
+      true,
+    );
+    call.mockClear();
+    save.mockClear();
+    await manager.start(resumed);
+    expect(resumed.state).toBe("complete");
+    expect(call).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("does not write a freshly verified persistent chunk twice", async () => {
@@ -1077,7 +1120,8 @@ describe("article pre-caching", () => {
     });
     const folder = vi.spyOn(manager.vault, "folder", "get");
     const read = vi.mocked(manager.system.storage.getAudio);
-    for (let i = 0; i < job.chunks.length; i++) read.mockResolvedValueOnce(null);
+    for (let i = 0; i < job.chunks.length; i++)
+      read.mockResolvedValueOnce(null);
     read.mockImplementationOnce(async () => {
       folder.mockReturnValue("Other cache");
       return null;

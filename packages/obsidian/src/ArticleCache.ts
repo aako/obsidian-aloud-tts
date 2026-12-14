@@ -1563,15 +1563,13 @@ export class ArticleCache {
             selected.push(index);
         }
         if (!selected.length) break;
-        // All started work settles before a new batch or final checkpoint.
-        // Individual audio files remain durable before their index advances.
+        // Each audio write is durable before its in-memory index advances.
+        // Persist the article at lifecycle boundaries, not every N chunks:
+        // resume estimates reconcile any audio saved after the last snapshot.
         const outcomes = await Promise.all(selected.map(renderChunk));
-        const previousCount = processed.size;
         for (const [offset, ok] of outcomes.entries()) {
           if (ok) processed.add(selected[offset]);
         }
-        if (Math.floor(processed.size / 10) > Math.floor(previousCount / 10))
-          await this.save(job);
         if (outcomes.some((ok) => !ok)) break;
       }
       if (
