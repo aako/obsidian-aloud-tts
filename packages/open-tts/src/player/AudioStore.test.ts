@@ -17,6 +17,27 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("local cache housekeeping", () => {
+  test("does not schedule expiration for a recovery store", async () => {
+    vi.useFakeTimers();
+    const storage: AudioCache = {
+      ...memoryStorage(),
+      automaticExpiry: false,
+    };
+    const expire = vi.spyOn(storage, "expire");
+    const store = createStore({ storage });
+    try {
+      expect(store.automaticExpiry).toBe(false);
+      expect(expire).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(7_200_000);
+      expect(expire).not.toHaveBeenCalled();
+      await store.clearStorage();
+      expect(expire).toHaveBeenCalledExactlyOnceWith(0);
+    } finally {
+      store.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   test("uses hourly expiration for a seven-day cache and skips overlapping scans", async () => {
     vi.useFakeTimers();
     const storage = memoryStorage();

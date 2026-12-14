@@ -8,6 +8,7 @@ vi.mock("open-tts/browser", () => ({
   IndexedDBAudioStorage: vi.fn(() => ({
     getAudio: vi.fn(),
     saveAudio: vi.fn(),
+    expire: vi.fn().mockResolvedValue(undefined),
     ready: vi.fn(() => Promise.resolve()),
   })),
 }));
@@ -70,6 +71,23 @@ describe("ObsidianPlayer", () => {
         expect(persistent.saveAudio).not.toHaveBeenCalled();
         persistent.getAudio.mockResolvedValue(audio);
         expect(await cache.getAudio("Hello", local, "mp3")).toEqual(audio);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("retains recovery audio during automatic expiration", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "local" });
+      const open = vi.mocked(IndexedDBAudioStorage);
+      open.mockClear();
+      const cache = configurableAudioCache({} as any, settingsStore, {} as any);
+      try {
+        expect(cache.automaticExpiry).toBe(false);
+        await cache.expire(604_800_000);
+        expect(open).not.toHaveBeenCalled();
+        await cache.expire(0);
+        expect(open).toHaveBeenCalledOnce();
       } finally {
         await cache.destroy();
       }

@@ -319,13 +319,21 @@ const CacheDuration: React.FC<{
     <>
       <div className="setting-item">
         <div className="setting-item-info">
-          <div className="setting-item-name">Cache Type</div>
+          <div className="setting-item-name">
+            {player.automaticExpiry === false ? "Recovery Cache" : "Cache Type"}
+          </div>
           <div className="setting-item-description">
-            Local device based cache (recommended), or a vault based cache in a
-            folder that is shared across devices.
-            <br />
-            Device local cache is recommended to avoid sync overhead. Vault
-            based cache is stored in a <code>.tts</code> folder in your vault.
+            {player.automaticExpiry === false ? (
+              <>
+                Used only when permanent audio storage fails, or to access older
+                cached audio. Recovery audio is not automatically deleted.
+              </>
+            ) : (
+              <>
+                Local device based cache (recommended), or a vault based cache
+                stored in a <code>.tts</code> folder in your vault.
+              </>
+            )}
           </div>
         </div>
         <div className="setting-item-control">
@@ -339,34 +347,40 @@ const CacheDuration: React.FC<{
           </select>
         </div>
       </div>
-      <div className="setting-item">
-        <div className="setting-item-info">
-          <div className="setting-item-name">Cache Duration</div>
-          <div className="setting-item-description">
-            Cache duration in hours before deleting cached audio files to save
-            space.
+      {player.automaticExpiry !== false && (
+        <div className="setting-item">
+          <div className="setting-item-info">
+            <div className="setting-item-name">Cache Duration</div>
+            <div className="setting-item-description">
+              Cache duration in hours before deleting cached audio files to save
+              space.
+            </div>
+          </div>
+          <div className="setting-item-control">
+            <input
+              type="number"
+              value={Math.round(
+                store.settings.cacheDurationMillis / 1000 / 60 / 60,
+              )}
+              onChange={onChange}
+            />
+            <span
+              style={{ minWidth: "40px" }}
+              className="setting-item-description"
+            >
+              hours
+            </span>
           </div>
         </div>
-        <div className="setting-item-control">
-          <input
-            type="number"
-            value={Math.round(
-              store.settings.cacheDurationMillis / 1000 / 60 / 60,
-            )}
-            onChange={onChange}
-          />
-          <span
-            style={{ minWidth: "40px" }}
-            className="setting-item-description"
-          >
-            hours
-          </span>
-        </div>
-      </div>
+      )}
       {/* And a line that shows the current cache usage  as well as a button to clear it */}
       <div className="setting-item">
         <div className="setting-item-info">
-          <div className="setting-item-name">Cache Disk Usage</div>
+          <div className="setting-item-name">
+            {player.automaticExpiry === false
+              ? "Recovery Cache Disk Usage"
+              : "Cache Disk Usage"}
+          </div>
           <div className="setting-item-description">
             {cacheSize.loading ? <Spinner /> : humanFileSize(cacheSize.size)}
           </div>

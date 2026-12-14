@@ -62,7 +62,10 @@ export interface AudioStore {
    */
   destroy(): void;
 
-  /** remove all cached audio */
+  /** Whether automatic age-based cache deletion is enabled. */
+  readonly automaticExpiry?: boolean;
+
+  /** Explicitly clear eligible cached audio. */
   clearStorage(): Promise<void>;
 
   /** gets the cache disk usage in bytes */
@@ -203,7 +206,11 @@ class AudioStoreImpl implements AudioStore {
   }
 
   _backgroundProcesses: { shutdown: () => void }[] = [];
-  private initializeBackgroundProcessors(): void {
+  get automaticExpiry(): boolean {
+    return this.system.storage.automaticExpiry !== false;
+  }
+
+  private initializeCacheExpiry(): void {
     // function, in case duration is changed
     const getExpiryMillis = () => this.system.settings.cacheDurationMillis;
 
@@ -250,6 +257,16 @@ class AudioStoreImpl implements AudioStore {
       },
     );
 
+    this._backgroundProcesses.push({
+      shutdown: () => {
+        cancelReaction();
+        clearInterval(expireTimer);
+      },
+    });
+  }
+
+  private initializeBackgroundProcessors(): void {
+    if (this.automaticExpiry) this.initializeCacheExpiry();
     const cancelRateReaction = mobx.reaction(
       () => this.system.settings.playbackSpeed,
       (rate) => {
@@ -261,11 +278,7 @@ class AudioStoreImpl implements AudioStore {
     );
 
     this._backgroundProcesses.push({
-      shutdown: () => {
-        cancelReaction();
-        cancelRateReaction();
-        clearInterval(expireTimer);
-      },
+      shutdown: cancelRateReaction,
     });
   }
 

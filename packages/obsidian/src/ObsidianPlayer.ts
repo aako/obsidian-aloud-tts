@@ -131,6 +131,7 @@ export function configurableAudioCache(
   }
 
   return {
+    automaticExpiry: !persistent,
     async checkSynthesisAllowed(
       text: string,
       options: TTSModelOptions,
@@ -218,6 +219,7 @@ export function configurableAudioCache(
     },
     async expire(ageInMillis = 1000 * 60 * 60 * 8): Promise<void> {
       if (settings.settings.cacheType === "vault") return;
+      if (persistent && ageInMillis !== 0) return;
       return recoveryCache().expire(ageInMillis);
     },
     async getStorageSize(): Promise<number> {

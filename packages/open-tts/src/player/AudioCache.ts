@@ -25,6 +25,8 @@ export interface AudioCache {
     settings: TTSModelOptions,
     retryInterruptedSpeechify?: boolean,
   ): Promise<void>;
+  /** Recovery stores must not automatically discard the only audio copy. */
+  readonly automaticExpiry?: boolean;
   expire(ageInMillis: number): Promise<void>;
 
   /** Get's the cache's usage in bytes */
