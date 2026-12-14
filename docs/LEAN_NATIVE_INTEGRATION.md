@@ -1,0 +1,38 @@
+# Lean native Aloud integration — 2026-12-14
+
+## Objective
+Bring the separately verified native FileView and performance changes together without rewriting the proven playback engine. This is an isolated test candidate, not a release.
+
+## Inputs
+- Common base: `0.15.1-ios.68`.
+- Native UI: `72fe05f9ef119952f33c3c86efe78caa928a461a`, CI 49335068481.
+- Performance: `fa0d4e34cb630cee9b37360aae215c532dad71c9`, CI 49336282959.
+- Only overlapping production file: `packages/obsidian/src/TTSPlugin.ts`. Combine native registration/cleanup with revision-token initialization and constructor argument; preserve the rest of both inputs. The standalone native probe is intentionally not carried into production.
+- Both input branches are preserved. Never merge their stacked PRs independently.
+
+## Development contract
+- Markdown is the source, article index is the timeline, compressed MP3 chunks are the audio. Prefer one persistent store and a small playback buffer.
+- New Speechify output: 24 kHz, 64 kbps MP3; no legacy transcoding, migration, or mixed-bitrate export project.
+- Preserve the established playback and locked-screen controls. Do not add another playback engine.
+- Read audio directly on the recorded-playback path; explicit integrity verification is separate.
+- Preserve the paid-request reservation, in-flight deduplication and recovery boundary; no automatic paid retry after an ambiguous outcome.
+- Existing local disk cache still protects generated audio if the vault write fails. Do not remove it until the replacement durable-save path and failure behavior are proven.
+- Simplify by removing responsibilities first; use measurements before adding mechanisms. No new UI or cache-format changes in this integration.
+
+## Acceptance: exact commit, then physical devices
+Use CI's PR-only test plugin artifact in the isolated Aloud V3 Test vault, not a production release. Disable the standalone FileView probe in that vault first. Open a disposable note and invoke "Open native Listening View (test)" in the command palette; automatic routing is intentionally not implemented yet.
+
+### Required
+1. Cached article, airplane mode: Play, pause, seek, rapid skips, AirPods play/pause and locked-screen skips. No provider requests. Check timing and highlight on unlock.
+2. Native view: left-edge swipe opens the actual vault drawer. Select a second note, return to Markdown editing, save, and reopen native view. Verify correct text and article identity; no extra player or accidental playback.
+3. Fresh short article: request generation once, confirm 64 kbps output, observe first-audible latency, pause/resume and persisted chunk count. Explicit Render All may use up to three requests. Keep within agreed character allowance; stop on unexpected repeated generation or rate limit.
+4. Render on Mango and play the same note on iPhone after audio arrives: check available chunks, no duplicate paid requests, no false offline-ready label.
+5. Change one sentence or pronunciation in a test note: check unaffected cached audio is retained. Do not regenerate existing large recordings for testing.
+6. Compare ios.68 and integration candidate on the same device and same cached article, with matching playback speed, screen/lock state and duration. Record CPU/memory where available and subjective thermal behavior; do not claim energy savings from CI alone.
+7. Simulate a persistent save failure using test fixtures, not by damaging real audio. Verify provider request count does not increase for the already-generated chunk.
+
+## Decision gate
+If basic playback or native navigation regresses, fix that narrow regression before expanding the candidate. If stable, next replace the cache/rendering path behind explicit contracts and remove redundant disk copies only after failure tests. Keep existing recordings and installed release untouched. No merge, tag or publication until physical acceptance and explicit release approval.
+
+## Postmortem checkpoint
+The parallel retrospective identified incremental symptom fixes, growth in storage/bridge/sink code, dual-engine prepared-audio complexity, and treating CI as device evidence. Use that lesson to constrain scope. This branch is a convergence point, not permission to introduce another subsystem.
