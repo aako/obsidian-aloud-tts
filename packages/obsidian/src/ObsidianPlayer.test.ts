@@ -178,6 +178,66 @@ describe("ObsidianPlayer", () => {
       expect(localWrites).toEqual(["shared:First sentence."]);
     });
 
+    it("writes only the permanent copy for successful article rendering", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const writeBinary = vi.fn();
+      const app = { vault: { adapter: { writeBinary } } } as any;
+      const persistent = { saveAudio: vi.fn().mockResolvedValue(undefined) };
+      const journal = { audioSaved: vi.fn().mockResolvedValue(undefined) };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+        journal as any,
+      );
+      const options = {
+        model: "simba-3.2",
+        modelProvider: "speechify" as const,
+      };
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      try {
+        await cache.saveAudio("Sentence.", options, audio, true);
+        expect(persistent.saveAudio).toHaveBeenCalledOnce();
+        expect(journal.audioSaved).toHaveBeenCalledWith("Sentence.", options);
+        expect(writeBinary).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("keeps a local recovery copy when article persistence fails", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const writeBinary = vi.fn().mockResolvedValue(undefined);
+      const exists = vi.fn().mockResolvedValue(true);
+      const app = { vault: { adapter: { exists, writeBinary } } } as any;
+      const persistent = {
+        saveAudio: vi.fn().mockRejectedValue(new Error("Unavailable")),
+      };
+      const journal = { audioSaved: vi.fn() };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+        journal as any,
+      );
+      const options = {
+        model: "simba-3.2",
+        modelProvider: "speechify" as const,
+      };
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      try {
+        await cache.saveAudio("Sentence.", options, audio, true);
+        expect(persistent.saveAudio).toHaveBeenCalledOnce();
+        expect(writeBinary).toHaveBeenCalledOnce();
+        expect(writeBinary.mock.calls[0][1]).toBe(audio.data);
+        expect(journal.audioSaved).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("reports actual shared-vault completion separately from the local save", async () => {
       const settingsStore = await createTestSettingsStore();
       let release: (() => void) | undefined;

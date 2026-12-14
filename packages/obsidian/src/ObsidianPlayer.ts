@@ -28,7 +28,7 @@ export function configurableAudioCache(
   let active: AudioCache = createCache();
   // The persistent store owns serialization. Track outstanding promises
   // here only to settle recovery markers and drain on normal unload.
-  const pendingShared = new Map<string, Promise<void>>();
+  const pendingShared = new Map<string, Promise<boolean>>();
   // Retry only vault writes that failed for audio synthesized in this session.
   // Never silently promote unrelated old .tts/IndexedDB entries whose provider
   // provenance cannot be established from the legacy cache key.
@@ -39,9 +39,9 @@ export function configurableAudioCache(
     text: string,
     options: TTSModelOptions,
     audio: AudioData,
-  ): void {
+  ): Promise<boolean> {
     const sharedCache = persistent;
-    if (!sharedCache || audio.format !== "mp3") return;
+    if (!sharedCache || audio.format !== "mp3") return Promise.resolve(false);
     const key = hashAudioInputs(text, options, audio.format);
     // Queue immediately, so article rendering can join the same vault write.
     // The microtask also handles synchronous throws from storage adapters.
@@ -52,7 +52,8 @@ export function configurableAudioCache(
       // The save reports invalid folder settings through the usual error path.
     }
     const identity = JSON.stringify([folder, key]);
-    if (pendingShared.has(identity)) return;
+    const existing = pendingShared.get(identity);
+    if (existing) return existing;
     const started = Date.now();
     const report = (outcome: AudioPipelineOutcome): void => {
       try {
@@ -78,6 +79,7 @@ export function configurableAudioCache(
         if (options.modelProvider === "speechify")
           await synthesisJournal?.audioSaved(text, options);
         failedSharedKeys.delete(key);
+        return true;
       })
       .catch((error: unknown) => {
         failedSharedKeys.add(key);
@@ -85,13 +87,15 @@ export function configurableAudioCache(
         if (!reportedErrors.has(reason)) {
           reportedErrors.add(reason);
           console.warn(
-            "Aloud: shared vault cache save failed; audio remains in the local playback cache.",
+            "Aloud: shared vault cache save failed; local recovery may be required.",
             error,
           );
         }
+        return false;
       })
       .finally(() => pendingShared.delete(identity));
     pendingShared.set(identity, queued);
+    return queued;
   }
 
   function retryFailedSharedSave(
@@ -195,12 +199,20 @@ export function configurableAudioCache(
       text: string,
       settings: TTSModelOptions,
       audio: AudioData,
+      recording = false,
     ): Promise<void> {
       if (settings.audioPersistence === "temporary") return;
-      // Never wait for iCloud hashing and file writes in the playback pipeline.
-      // Existing ios.7 local-cache semantics remain intact as the first write.
+      if (recording && persistent && audio.format === "mp3") {
+        // Explicit article work already waits for permanent storage. Avoid
+        // a second disk copy unless that write actually fails.
+        const recovery = active;
+        if (!(await enqueueSharedSave(text, settings, audio)))
+          await recovery.saveAudio(text, settings, audio);
+        return;
+      }
+      // Preserve nonblocking live playback and its local recovery copy.
       await active.saveAudio(text, settings, audio);
-      enqueueSharedSave(text, settings, audio);
+      void enqueueSharedSave(text, settings, audio);
     },
     async expire(ageInMillis = 1000 * 60 * 60 * 8): Promise<void> {
       if (settings.settings.cacheType === "vault") return;
