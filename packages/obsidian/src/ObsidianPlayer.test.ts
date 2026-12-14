@@ -348,6 +348,34 @@ describe("ObsidianPlayer", () => {
       }
     });
 
+    it("starts the permanent write before the cache destination can change", async () => {
+      const settingsStore = await createTestSettingsStore();
+      let folder = "first";
+      const destinations: string[] = [];
+      const persistent = {
+        get folder() {
+          return folder;
+        },
+        saveAudio: vi.fn(async () => {
+          destinations.push(folder);
+        }),
+      };
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+      );
+      const saving = cache.saveAudio(
+        "Sentence.",
+        { model: "test", voice: "reader" },
+        { data: new ArrayBuffer(4), format: "mp3" },
+      );
+      folder = "second";
+      await saving;
+      await cache.destroy();
+      expect(destinations).toEqual(["first"]);
+    });
+
     it("reports actual permanent-write start and completion", async () => {
       const settingsStore = await createTestSettingsStore();
       let release: (() => void) | undefined;

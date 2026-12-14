@@ -38,6 +38,8 @@ function fixture() {
   };
   const manager = {
     jobs: [article],
+    recordedCount: (job: ArticleJob) =>
+      job.chunks.filter((chunk) => chunk.state === "cached").length,
     estimate: vi.fn().mockResolvedValue(estimate),
     start: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(undefined),

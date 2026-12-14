@@ -42,13 +42,14 @@ export function configurableAudioCache(
     text: string,
     options: TTSModelOptions,
     audio: AudioData,
+    knownKey?: string,
   ): Promise<{ audio: AudioData | void } | undefined> {
     const sharedCache = persistent;
     if (!sharedCache || audio.format !== "mp3")
       return Promise.resolve(undefined);
-    const key = hashAudioInputs(text, options, audio.format);
-    // Queue immediately, so article rendering can join the same vault write.
-    // The microtask also handles synchronous throws from storage adapters.
+    const key = knownKey ?? hashAudioInputs(text, options, audio.format);
+    // Capture the destination and start the canonical write in the same turn.
+    // The async function also converts synchronous adapter throws to rejection.
     let folder: string | undefined;
     try {
       folder = sharedCache.folder;
@@ -67,17 +68,17 @@ export function configurableAudioCache(
       }
     };
     report("start");
-    const queued = Promise.resolve()
-      .then(async () => {
-        try {
-          const saved = await sharedCache.saveAudio(text, options, audio);
-          report("ok");
-          return saved;
-        } catch (error) {
-          report("error");
-          throw error;
-        }
-      })
+    const write = async () => {
+      try {
+        const saved = await sharedCache.saveAudio(text, options, audio);
+        report("ok");
+        return saved;
+      } catch (error) {
+        report("error");
+        throw error;
+      }
+    };
+    const queued = write()
       .then(async (saved) => {
         // The audio is already durable. A failed marker removal must not
         // turn a successful write into a second local audio copy.
@@ -120,14 +121,16 @@ export function configurableAudioCache(
     persistentError: unknown,
   ): void {
     if (
-      audio.format === "mp3" &&
-      !persistentError &&
-      failedSharedKeys.size > 0 &&
-      failedSharedKeys.has(hashAudioInputs(text, options, audio.format))
-    ) {
+      audio.format !== "mp3" ||
+      persistentError ||
+      failedSharedKeys.size === 0
+    )
+      return;
+    const key = hashAudioInputs(text, options, audio.format);
+    if (failedSharedKeys.has(key)) {
       // Only reuse the bytes we already have locally. No provider API calls.
       // Never overwrite/reference an iCloud copy whose metadata is unavailable.
-      enqueueSharedSave(text, options, audio);
+      enqueueSharedSave(text, options, audio, key);
     }
   }
 
