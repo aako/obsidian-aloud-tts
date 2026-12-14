@@ -123,7 +123,6 @@ export class ArticleCache {
       this.requestController?.abort();
     }
   }
-  private automaticTimer?: ReturnType<typeof setInterval>;
   private automaticDisposer?: () => void;
   private automaticChecking = false;
   private automaticAttempt?: string;
@@ -136,37 +135,47 @@ export class ArticleCache {
 
   startAutomaticCaching(): void {
     if (this.automaticDisposer || this.stopped) return;
-    const eligible = (): boolean => {
+    const eligible = (): string | undefined => {
       const active = this.system.audioStore.activeText;
-      return (
-        this.system.settings.autoRenderArticle === true &&
-        !!active?.isPlaying &&
-        !active.cacheOnly &&
-        active.position >= 0 &&
-        !!active.audio.sourcePath &&
-        active.audio.sourceStart === 0 &&
-        !this.usesTemporaryAudio()
-      );
+      if (
+        this.system.settings.autoRenderArticle !== true ||
+        !active?.isPlaying ||
+        active.cacheOnly ||
+        active.position < 0 ||
+        !active.audio.sourcePath ||
+        active.audio.sourceStart !== 0 ||
+        this.isBusy ||
+        this.automaticChecking ||
+        this.usesTemporaryAudio()
+      )
+        return undefined;
+      return JSON.stringify([
+        active.audio.id,
+        this.voice(),
+        this.system.settings.chunkType,
+      ]);
     };
+    let disposeTime: (() => void) | undefined;
     const sync = (): void => {
-      if (this.stopped || document.hidden || !eligible()) {
-        if (this.automaticTimer !== undefined)
-          clearInterval(this.automaticTimer);
-        this.automaticTimer = undefined;
-        return;
-      }
-      if (this.automaticTimer !== undefined) return;
-      // Only probe buffered runway during eligible foreground playback.
-      this.automaticTimer = setInterval(() => {
+      disposeTime?.();
+      disposeTime = undefined;
+      if (this.stopped || document.hidden) return;
+      const attempt = eligible();
+      if (!attempt || this.automaticAttempt === attempt) return;
+      const check = (): void => {
+        if (this.automaticAttempt === attempt) return;
         void this.maybeCacheActiveArticle().catch(() => {
           // Playback remains independent; manual controls can show errors.
         });
-      }, 3000);
+      };
+      disposeTime = this.system.audioSink?.observePlaybackTime?.(check);
+      check();
     };
     const dispose = mobx.reaction(eligible, sync, { fireImmediately: true });
     document.addEventListener("visibilitychange", sync);
     this.automaticDisposer = () => {
       dispose();
+      disposeTime?.();
       document.removeEventListener("visibilitychange", sync);
     };
   }
@@ -174,8 +183,6 @@ export class ArticleCache {
   private stopAutomaticCaching(): void {
     this.automaticDisposer?.();
     this.automaticDisposer = undefined;
-    if (this.automaticTimer !== undefined) clearInterval(this.automaticTimer);
-    this.automaticTimer = undefined;
   }
 
   usesTemporaryAudio(): boolean {
@@ -206,10 +213,6 @@ export class ArticleCache {
       active.audio.sourceStart !== 0
     )
       return;
-    const voice = this.voice();
-    const chunkType = this.system.settings.chunkType;
-    const attempt = JSON.stringify([active.audio.id, voice, chunkType]);
-    if (this.automaticAttempt === attempt) return;
     const sink = this.system.audioSink;
     // Do not compete with the immediate audible chunk. Short articles can
     // already have their complete remaining timeline appended.
@@ -221,6 +224,10 @@ export class ArticleCache {
       ahead > 0 &&
       sink.currentTime + ahead >= last.timelineEndSeconds - 0.25;
     if (sink.isPlaybackStalled || (ahead < 30 * rate && !hasTail)) return;
+    const voice = this.voice();
+    const chunkType = this.system.settings.chunkType;
+    const attempt = JSON.stringify([active.audio.id, voice, chunkType]);
+    if (this.automaticAttempt === attempt) return;
     this.automaticAttempt = attempt;
     mobx.runInAction(() => (this.automaticChecking = true));
     const path = active.audio.sourcePath;
@@ -499,7 +506,7 @@ export class ArticleCache {
       throw new Error("Reading changed. Open the render controls again.");
     if (action === "pause" ? !controls.canPause : !controls.canResume)
       throw new Error("Render state changed. Check its current status.");
-    // A manual pause must not be undone by the next auto-cache timer.
+    // A manual pause must not be undone by the next playback event.
     this.automaticAttempt = JSON.stringify([
       active.audio.id,
       this.voice(),
