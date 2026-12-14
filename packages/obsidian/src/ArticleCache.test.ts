@@ -90,7 +90,10 @@ afterEach(async () => {
 
 describe("article pre-caching", () => {
   it("overlaps three explicit Speechify chunks and settles every save", async () => {
-    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    const { manager, call, readNote } = fixture(
+      () => false,
+      () => "stable",
+    );
     managers.push(manager);
     Object.assign(manager.system.settings, {
       modelProvider: "speechify",
@@ -136,7 +139,10 @@ describe("article pre-caching", () => {
   });
 
   it("pauses an explicit Speechify batch without starting another batch", async () => {
-    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    const { manager, call, readNote } = fixture(
+      () => false,
+      () => "stable",
+    );
     managers.push(manager);
     Object.assign(manager.system.settings, {
       modelProvider: "speechify",
