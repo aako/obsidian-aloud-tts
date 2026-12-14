@@ -87,10 +87,7 @@ describe("persistent cache snapshots", () => {
       generation: 1,
       value: { ok: true },
     });
-    expect(read.mock.calls).toEqual([
-      ["chunk.b.json"],
-      ["chunk.a.json"],
-    ]);
+    expect(read.mock.calls).toEqual([["chunk.b.json"], ["chunk.a.json"]]);
   });
 
   it("fails closed when both snapshots are unreadable", async () => {
