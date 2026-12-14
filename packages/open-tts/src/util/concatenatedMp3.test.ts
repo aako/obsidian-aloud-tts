@@ -78,6 +78,21 @@ describe("compressed MP3 concatenation experiment", () => {
     expect(parseConcatMp3(join(data)).frames).toEqual(data);
   });
 
+  it("indexes old 128 kbps and new 64 kbps mono chunks independently", () => {
+    const old = new Uint8Array(384);
+    old.set([255, 243, 196, 192]);
+    const next = new Uint8Array(192);
+    next.set([255, 243, 132, 192]);
+    const previous = parseConcatMp3(join(old, old));
+    const current = parseConcatMp3(join(next, next));
+    expect(previous.format.bitrate).toBe(128);
+    expect(current.format.bitrate).toBe(64);
+    expect(current.format.sampleRate).toBe(24000);
+    expect(current.format.channels).toBe(1);
+    expect(current.samples).toBe(previous.samples);
+    expect(current.frames.byteLength).toBe(previous.frames.byteLength / 2);
+  });
+
   it("rejects an incompatible sample rate or bitrate", async () => {
     const incompatible = new Uint8Array(240);
     incompatible.set([255, 243, 148, 192]);
