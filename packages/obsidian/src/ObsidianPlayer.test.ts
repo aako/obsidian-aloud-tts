@@ -202,9 +202,9 @@ describe("ObsidianPlayer", () => {
       };
       const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
       try {
-        expect(
-          await cache.saveAudio("Sentence.", options, audio, true),
-        ).toBe(stored);
+        expect(await cache.saveAudio("Sentence.", options, audio, true)).toBe(
+          stored,
+        );
         expect(persistent.saveAudio).toHaveBeenCalledOnce();
         expect(journal.audioSaved).toHaveBeenCalledWith("Sentence.", options);
         expect(writeBinary).not.toHaveBeenCalled();
