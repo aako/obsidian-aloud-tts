@@ -239,6 +239,7 @@ export async function speechifySynthesize(
           model,
           ...(language ? { language } : {}),
           ...(pronunciations.length ? { pronunciations } : {}),
+          output_format: "mp3_24000_64",
           ...(characters <= 2000 ? { audio_format: "mp3" } : {}),
         }),
         ...(signal ? { signal } : {}),
