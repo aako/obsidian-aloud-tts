@@ -108,6 +108,39 @@ describe("persistent cache snapshots", () => {
     expect(stat).toHaveBeenCalledTimes(3);
   });
 
+  it("reuses a quota listing for subsequent orphan recovery", async () => {
+    vi.useFakeTimers();
+    try {
+      const storage = adapter();
+      const exists = storage.exists.bind(storage);
+      storage.exists = async (path) => path === "cache" || exists(path);
+      const files: string[] = [];
+      const list = vi.fn(async () => ({ files: [...files], folders: [] }));
+      storage.list = list;
+      storage.stat = vi.fn().mockResolvedValue({ size: 7 });
+      const cache = new PersistentVaultCache(
+        storage,
+        () => "cache",
+        () => 500,
+      );
+      const options = { model: "fixture" };
+      expect(await cache.getAudio("First.", options, "mp3")).toBeNull();
+      expect(list).toHaveBeenCalledOnce();
+      const key = hashAudioInputs("Interrupted.", options, "mp3");
+      files.push(`cache/${key}-${"a".repeat(64)}.mp3.abc.tmp`);
+      vi.setSystemTime(Date.now() + 30_001);
+      expect(await cache.getStorageSize()).toBe(7);
+      vi.setSystemTime(Date.now() + 30_001);
+      await expect(
+        cache.getAudio("Interrupted.", options, "mp3"),
+      ).rejects.toThrow("unfinished vault audio write");
+      expect(await cache.getAudio("New.", options, "mp3")).toBeNull();
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("recovers from an interrupted newer slot", async () => {
     const storage = adapter();
     await writeSnapshot(storage, "article-abc", 1, { ok: true });

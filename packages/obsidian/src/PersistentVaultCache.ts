@@ -148,6 +148,28 @@ export class PersistentVaultCache implements AudioCache {
     result: Promise<RecoveryIndex>;
   };
 
+  private indexRecovery(folder: string, files: readonly string[]): RecoveryIndex {
+    const complete = new Map<string, ChunkReference[]>();
+    const unfinished = new Set<string>();
+    for (const path of files) {
+      if (!path.startsWith(`${folder}/`)) continue;
+      const name = path.slice(folder.length + 1);
+      const final = /^([a-f0-9]+)-([a-f0-9]{64})\.mp3$/.exec(name);
+      if (final) {
+        const previous = complete.get(final[1]) ?? [];
+        previous.push({ file: name, digest: final[2], size: 0 });
+        complete.set(final[1], previous);
+      } else {
+        // A crashed write may have left the binary in its .tmp stage.
+        // Never assume an unfinished file is playable or issue paid TTS.
+        const temporary =
+          /^([a-f0-9]+)-[a-f0-9]{64}\.mp3\.[a-f0-9-]+\.tmp$/.exec(name);
+        if (temporary) unfinished.add(temporary[1]);
+      }
+    }
+    return { complete, unfinished };
+  }
+
   private async orphanIndex(folder: string): Promise<RecoveryIndex> {
     const now = Date.now();
     if (
@@ -156,28 +178,10 @@ export class PersistentVaultCache implements AudioCache {
       now - this.recoveryScan.startedAt >= 60_000
     ) {
       const result = (async (): Promise<RecoveryIndex> => {
-        const complete = new Map<string, ChunkReference[]>();
-        const unfinished = new Set<string>();
-        if (!(await this.adapter.exists(folder)))
-          return { complete, unfinished };
-        const listing = await this.adapter.list(folder);
-        for (const path of listing.files) {
-          if (!path.startsWith(`${folder}/`)) continue;
-          const name = path.slice(folder.length + 1);
-          const final = /^([a-f0-9]+)-([a-f0-9]{64})\.mp3$/.exec(name);
-          if (final) {
-            const previous = complete.get(final[1]) ?? [];
-            previous.push({ file: name, digest: final[2], size: 0 });
-            complete.set(final[1], previous);
-          } else {
-            // A crashed write may have left the binary in its .tmp stage.
-            // Never assume an unfinished file is playable or issue paid TTS.
-            const temporary =
-              /^([a-f0-9]+)-[a-f0-9]{64}\.mp3\.[a-f0-9-]+\.tmp$/.exec(name);
-            if (temporary) unfinished.add(temporary[1]);
-          }
-        }
-        return { complete, unfinished };
+        const files = (await this.adapter.exists(folder))
+          ? (await this.adapter.list(folder)).files
+          : [];
+        return this.indexRecovery(folder, files);
       })();
       this.recoveryScan = { folder, startedAt: now, result };
     }
@@ -461,8 +465,22 @@ export class PersistentVaultCache implements AudioCache {
     folder = this.folder,
     useIndexedSizes = false,
   ): Promise<number> {
+    const startedAt = Date.now();
     if (!(await this.adapter.exists(folder))) return 0;
     const listed = await this.adapter.list(folder);
+    // A quota scan already has the native directory listing. Refresh an
+    // active recovery index before it expires, rather than list again on
+    // the next miss. Never replace a newer concurrent recovery scan.
+    if (
+      this.recoveryScan?.folder === folder &&
+      startedAt - this.recoveryScan.startedAt >= 30_000
+    ) {
+      this.recoveryScan = {
+        folder,
+        startedAt,
+        result: Promise.resolve(this.indexRecovery(folder, listed.files)),
+      };
+    }
     let total = 0;
     // Keep the adapter listing authoritative, including temporary files.
     // Obsidian's existing file index avoids redundant native stat calls for
@@ -471,7 +489,9 @@ export class PersistentVaultCache implements AudioCache {
     for (let offset = 0; offset < listed.files.length; offset += batchSize) {
       const sizes = await Promise.all(
         listed.files.slice(offset, offset + batchSize).map(async (file) => {
-          const indexed = useIndexedSizes ? this.indexedSize?.(file) : undefined;
+          const indexed = useIndexedSizes
+            ? this.indexedSize?.(file)
+            : undefined;
           if (indexed !== undefined) return indexed;
           return (await this.adapter.stat(file))?.size ?? 0;
         }),
