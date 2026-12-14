@@ -711,6 +711,14 @@ export default class TTSPlugin extends Plugin {
           ),
       }),
     });
+    // Keep revision identity in memory, not another synced database.
+    const revisions = new WeakMap<TFile, number>();
+    let revision = 0;
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        if (file instanceof TFile) revisions.set(file, ++revision);
+      }),
+    );
     this.articleCache = new ArticleCache(
       this.system,
       persistent,
@@ -729,6 +737,17 @@ export default class TTSPlugin extends Plugin {
           path,
         ),
       (job) => this.progress?.lastRecordingActivity(job),
+      (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!(file instanceof TFile)) return undefined;
+        if (!revisions.has(file)) revisions.set(file, ++revision);
+        return JSON.stringify([
+          path,
+          file.stat.mtime,
+          file.stat.size,
+          revisions.get(file),
+        ]);
+      },
     );
     try {
       await this.articleCache.load();
