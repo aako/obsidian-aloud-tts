@@ -13,7 +13,10 @@ import { migrateRecordedPosition } from "./ArticleManifest";
 const text =
   "A sufficiently long opening sentence about persistent reading. Another long sentence about offline listening.";
 
-function fixture(isSourceExcluded: (path: string) => boolean = () => false) {
+function fixture(
+  isSourceExcluded: (path: string) => boolean = () => false,
+  sourceRevision?: (path: string) => string | undefined,
+) {
   const files = new Map<string, string>();
   const folders = new Set<string>();
   const adapter = {
@@ -69,7 +72,14 @@ function fixture(isSourceExcluded: (path: string) => boolean = () => false) {
   );
   vi.spyOn(vault, "saveAudio").mockResolvedValue(undefined);
   const readNote = vi.fn(async () => text);
-  const manager = new ArticleCache(system, vault, readNote, isSourceExcluded);
+  const manager = new ArticleCache(
+    system,
+    vault,
+    readNote,
+    isSourceExcluded,
+    undefined,
+    sourceRevision,
+  );
   return { manager, adapter, call, files, cached, readNote };
 }
 
@@ -79,6 +89,55 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
+  it("does not reread unchanged source for every rendered sentence", async () => {
+    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    managers.push(manager);
+    const source = Array.from(
+      { length: 20 },
+      (_, i) => `Sentence ${i} has enough words to make a distinct recording.`,
+    ).join(" ");
+    readNote.mockResolvedValue(source);
+    const job = await manager.prepare({
+      text: source,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: source.length,
+    });
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(call).toHaveBeenCalledTimes(job.chunks.length);
+    expect(job.chunks.length).toBeGreaterThan(10);
+    expect(readNote).toHaveBeenCalledTimes(4);
+  });
+
+  it("stops buying chunks when the host reports an edited source", async () => {
+    let revision = "original";
+    const { manager, call, readNote } = fixture(
+      () => false,
+      () => revision,
+    );
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    call.mockImplementationOnce(async () => {
+      revision = "edited";
+      readNote.mockResolvedValue("An edited article.");
+      return {
+        data: new Uint8Array([0xff, 0xfb, 0, 0]).buffer as ArrayBuffer,
+        format: "mp3",
+      };
+    });
+    await expect(manager.start(job)).rejects.toThrow("Article changed");
+    expect(call).toHaveBeenCalledOnce();
+    expect(job.state).toBe("failed");
+  });
+
   it("does not automatically persist temporary audio but permits an explicit save", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
