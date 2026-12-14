@@ -116,6 +116,7 @@ export class PersistentVaultCache implements AudioCache {
   // One instance per vault avoids duplicate hash-named writes and quota races.
   private saveTail: Promise<void> = Promise.resolve();
   private readonly pendingWrites = new Map<string, Promise<void>>();
+  private quota?: { folder: string; scannedAt: number; bytes: number };
   /** Scan once for many sequential misses; refresh for later iCloud changes. */
   private recoveryScan?: {
     folder: string;
@@ -212,8 +213,13 @@ export class PersistentVaultCache implements AudioCache {
       size: data.byteLength,
       digest: reference.digest,
     };
-    await writeSnapshot(this.adapter, base, 1, restored);
-    await writeSnapshot(this.adapter, base, 2, restored);
+    this.quota = undefined;
+    try {
+      await writeSnapshot(this.adapter, base, 1, restored);
+      await writeSnapshot(this.adapter, base, 2, restored);
+    } finally {
+      this.quota = undefined;
+    }
     return { data, format, verifiedCacheKey: key };
   }
 
@@ -293,7 +299,12 @@ export class PersistentVaultCache implements AudioCache {
     if (existing) return existing;
     const pending = this.enqueueWrite(() =>
       this.writeAudio(folder, key, audio),
-    ).finally(() => this.pendingWrites.delete(identity));
+    )
+      .catch((error: unknown) => {
+        this.quota = undefined;
+        throw error;
+      })
+      .finally(() => this.pendingWrites.delete(identity));
     this.pendingWrites.set(identity, pending);
     return pending;
   }
@@ -310,6 +321,7 @@ export class PersistentVaultCache implements AudioCache {
   clearPrepared(jobs?: ReadonlySet<string>): Promise<void> {
     const folder = this.folder;
     return this.enqueueWrite(async () => {
+      this.quota = undefined;
       if (!(await this.adapter.exists(folder))) return;
       const files = (await this.adapter.list(folder)).files;
       for (const path of files) {
@@ -336,16 +348,16 @@ export class PersistentVaultCache implements AudioCache {
       await this.readVerifiedAudio(folder, key, existing.value, audio.format);
       return;
     }
-    if (
-      (await this.getStorageSize(folder)) + audio.data.byteLength >
-      this.limitMB() * 1024 * 1024
-    )
-      throw new Error(
-        "Persistent cache size limit reached. Delete selected cached audio or increase the limit; nothing was evicted.",
-      );
-    await ensureFolder(this.adapter, folder);
     const checksum = await digest(audio.data);
     const file = `${key}-${checksum}.mp3`;
+    const reference = { file, size: audio.data.byteLength, digest: checksum };
+    // Include both metadata slots in the conservative reservation. The same
+    // reservation also covers temporary files left by an interrupted write.
+    const metadataBytes = new TextEncoder().encode(
+      JSON.stringify({ generation: 1, value: reference }),
+    ).byteLength;
+    await this.reserveStorage(folder, audio.data.byteLength + 2 * metadataBytes);
+    await ensureFolder(this.adapter, folder);
     const target = `${folder}/${file}`;
     if (!(await this.adapter.exists(target))) {
       const temporary = `${target}.${crypto.randomUUID()}.tmp`;
@@ -358,9 +370,34 @@ export class PersistentVaultCache implements AudioCache {
     ) {
       throw new Error("Existing unreferenced audio failed verification.");
     }
-    const reference = { file, size: audio.data.byteLength, digest: checksum };
     await writeSnapshot(this.adapter, `${folder}/${key}`, 1, reference);
     await writeSnapshot(this.adapter, `${folder}/${key}`, 2, reference);
+  }
+
+  /**
+   * The write queue is serial. Account for each local reservation immediately
+   * rather than stat every existing file for every sentence. External iCloud
+   * changes are discovered on the next scan; refresh sooner near the limit.
+   * This is a soft local quota, not a distributed cross-device reservation.
+   */
+  private async reserveStorage(folder: string, bytes: number): Promise<void> {
+    const limit = this.limitMB() * 1024 * 1024;
+    const headroom = Math.min(16 * 1024 * 1024, limit * 0.05);
+    const now = Date.now();
+    if (
+      !this.quota ||
+      this.quota.folder !== folder ||
+      now - this.quota.scannedAt >= 30_000 ||
+      this.quota.bytes + bytes > limit - headroom
+    ) {
+      const total = await this.getStorageSize(folder);
+      this.quota = { folder, scannedAt: now, bytes: total };
+    }
+    if (this.quota.bytes + bytes > limit)
+      throw new Error(
+        "Persistent cache size limit reached. Delete selected cached audio or increase the limit; nothing was evicted.",
+      );
+    this.quota.bytes += bytes;
   }
 
   async expire(): Promise<void> {
@@ -371,8 +408,8 @@ export class PersistentVaultCache implements AudioCache {
     if (!(await this.adapter.exists(folder))) return 0;
     const listed = await this.adapter.list(folder);
     let total = 0;
-    // Preserve a fresh quota scan before every write, but avoid one WebView
-    // round trip at a time. Bound fan-out for mobile adapters and iCloud.
+    // Explicit storage reporting and quota refresh always scan the disk.
+    // Bound fan-out for mobile adapters and iCloud.
     const batchSize = 8;
     for (let offset = 0; offset < listed.files.length; offset += batchSize) {
       const stats = await Promise.all(
@@ -391,6 +428,7 @@ export class PersistentVaultCache implements AudioCache {
       if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
     }
     if (!selected.size) return;
+    this.quota = undefined;
     const folder = this.folder;
     if (!(await this.adapter.exists(folder))) return;
     const files = (await this.adapter.list(folder)).files;
