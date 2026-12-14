@@ -124,6 +124,7 @@ export class ArticleCache {
     }
   }
   private automaticTimer?: ReturnType<typeof setInterval>;
+  private automaticDisposer?: () => void;
   private automaticChecking = false;
   private automaticAttempt?: string;
   private liveKeys?: {
@@ -134,15 +135,45 @@ export class ArticleCache {
   };
 
   startAutomaticCaching(): void {
-    if (this.automaticTimer !== undefined || this.stopped) return;
-    this.automaticTimer = setInterval(() => {
-      void this.maybeCacheActiveArticle().catch(() => {
-        // Playback remains independent; manual cache controls can show errors.
-      });
-    }, 3000);
+    if (this.automaticDisposer || this.stopped) return;
+    const eligible = (): boolean => {
+      const active = this.system.audioStore.activeText;
+      return (
+        this.system.settings.autoRenderArticle === true &&
+        !!active?.isPlaying &&
+        !active.cacheOnly &&
+        active.position >= 0 &&
+        !!active.audio.sourcePath &&
+        active.audio.sourceStart === 0 &&
+        !this.usesTemporaryAudio()
+      );
+    };
+    const sync = (): void => {
+      if (this.stopped || document.hidden || !eligible()) {
+        if (this.automaticTimer !== undefined)
+          clearInterval(this.automaticTimer);
+        this.automaticTimer = undefined;
+        return;
+      }
+      if (this.automaticTimer !== undefined) return;
+      // Only probe buffered runway during eligible foreground playback.
+      this.automaticTimer = setInterval(() => {
+        void this.maybeCacheActiveArticle().catch(() => {
+          // Playback remains independent; manual controls can show errors.
+        });
+      }, 3000);
+    };
+    const dispose = mobx.reaction(eligible, sync, { fireImmediately: true });
+    document.addEventListener("visibilitychange", sync);
+    this.automaticDisposer = () => {
+      dispose();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }
 
   private stopAutomaticCaching(): void {
+    this.automaticDisposer?.();
+    this.automaticDisposer = undefined;
     if (this.automaticTimer !== undefined) clearInterval(this.automaticTimer);
     this.automaticTimer = undefined;
   }
