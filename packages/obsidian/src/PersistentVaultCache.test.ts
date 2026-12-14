@@ -71,6 +71,28 @@ describe("persistent cache snapshots", () => {
     expect(saved?.value.ok).toBe(true);
   });
 
+  it("reads the final immutable snapshot first and falls back if unavailable", async () => {
+    const storage = adapter();
+    await writeSnapshot(storage, "chunk", 1, { ok: true });
+    await writeSnapshot(storage, "chunk", 2, { ok: true });
+    const read = vi.spyOn(storage, "read");
+    expect(await readSnapshot(storage, "chunk", valid, 2)).toEqual({
+      generation: 2,
+      value: { ok: true },
+    });
+    expect(read.mock.calls).toEqual([["chunk.b.json"]]);
+    await storage.write("chunk.b.json", "{broken");
+    read.mockClear();
+    expect(await readSnapshot(storage, "chunk", valid, 2)).toEqual({
+      generation: 1,
+      value: { ok: true },
+    });
+    expect(read.mock.calls).toEqual([
+      ["chunk.b.json"],
+      ["chunk.a.json"],
+    ]);
+  });
+
   it("fails closed when both snapshots are unreadable", async () => {
     const storage = adapter();
     await storage.write("article-abc.a.json", "{broken");
@@ -200,7 +222,7 @@ describe("existing persistent audio verification", () => {
     const f = await fixture();
     const audio = { data: f.data, format: "mp3" as const };
     await f.cache.saveAudio(f.text, f.settings, audio);
-    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.read).toHaveBeenCalledTimes(1);
     expect(f.readBinary).toHaveBeenCalledTimes(1);
     expect(f.readBinary).toHaveBeenCalledWith(`cache/${f.file}`);
     expect(f.write).not.toHaveBeenCalled();
@@ -213,7 +235,7 @@ describe("existing persistent audio verification", () => {
       f.cache.saveAudio(f.text, f.settings, audio),
       f.cache.saveAudio(f.text, f.settings, audio),
     ]);
-    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.read).toHaveBeenCalledTimes(1);
     expect(f.readBinary).toHaveBeenCalledTimes(1);
     expect(f.write).not.toHaveBeenCalled();
     // A later independent call still verifies the disk, not a memoized hit.
@@ -245,7 +267,7 @@ describe("existing persistent audio verification", () => {
     f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
     const saved = f.cache.saveAudio(f.text, f.settings, audio);
     await expect(saved).rejects.toThrow("missing, corrupt");
-    expect(f.read).toHaveBeenCalledTimes(2);
+    expect(f.read).toHaveBeenCalledTimes(1);
     expect(f.write).not.toHaveBeenCalled();
   });
 });
