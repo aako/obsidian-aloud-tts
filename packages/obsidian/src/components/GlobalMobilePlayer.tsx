@@ -419,7 +419,16 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         );
       }
     },
-    [app, bridge, canReadNote, clearListening, nativeSource, path, player, visible],
+    [
+      app,
+      bridge,
+      canReadNote,
+      clearListening,
+      nativeSource,
+      path,
+      player,
+      visible,
+    ],
   );
 
   // Consume the first playing transition for each track, even if opening is
@@ -1128,7 +1137,11 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         />
       </div>
       {nativeSource && (
-        <div className="tts-native-actions" role="group" aria-label="Listening actions">
+        <div
+          className="tts-native-actions"
+          role="group"
+          aria-label="Listening actions"
+        >
           <button
             type="button"
             data-disclosure="speed"
