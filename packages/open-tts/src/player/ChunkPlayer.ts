@@ -838,11 +838,14 @@ export const loadCheckLoop = (
           timeline.timelineEpoch,
         );
       }
-      if (audio.verifiedCacheKey)
+      const persistentKey =
+        audio.verifiedCacheKey ??
+        (owner.audio.recording ? audio.recordedCacheKey : undefined);
+      if (persistentKey)
         system.config.onVerifiedAppend?.(
           owner,
           position,
-          audio.verifiedCacheKey,
+          persistentKey,
           duration,
         );
       onTimeline(position);
