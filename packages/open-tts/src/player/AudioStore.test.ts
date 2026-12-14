@@ -6,7 +6,7 @@ import { AudioStore, loadAudioStore } from "./AudioStore";
 import { TTSModel, TTSModelOptions } from "../models/tts-model";
 import { DEFAULT_SETTINGS, TTSPluginSettings } from "./TTSPluginSettings";
 import { ActiveAudioText } from "./ActiveAudioText";
-import { createAudioSystem } from "./AudioSystem";
+import { createAudioSystem, type AudioSystemConfig } from "./AudioSystem";
 import { AudioTextOptions } from "./AudioTextChunk";
 import { ChunkLoader } from "./ChunkLoader";
 import { FakeAudioSink, createTestModel } from "../test-utils";
@@ -142,12 +142,19 @@ describe("AudioStore", () => {
     const provider = vi.spyOn(model, "call");
     const storage = memoryStorage();
     const lookup = vi.spyOn(storage, "getAudio");
+    const onVerifiedAppend = vi.fn();
     const read = vi.fn(async (index: number) => ({
       data: new Uint8Array([index + 1]).buffer,
       format: "mp3" as const,
+      recordedCacheKey: `key-${index}`,
     }));
     store.destroy();
-    store = createStore({ audioSink: sink, storage, textToSpeech: model });
+    store = createStore({
+      audioSink: sink,
+      storage,
+      textToSpeech: model,
+      onVerifiedAppend,
+    });
     const active = await store.startPlayer(
       { text: "", filename: "old.md", start: 0, end: 0 },
       {
@@ -164,6 +171,12 @@ describe("AudioStore", () => {
     expect(active.audio.chunks.every((chunk) => chunk.text === "")).toBe(true);
     expect(provider).not.toHaveBeenCalled();
     expect(lookup).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onVerifiedAppend).toHaveBeenCalledTimes(3));
+    expect(onVerifiedAppend.mock.calls.map((args) => args.slice(1))).toEqual([
+      [0, "key-0", 10],
+      [1, "key-1", 10],
+      [2, "key-2", 10],
+    ]);
   });
 
   test("explicit Play after a failed recorded append rebuilds the unsafe epoch", async () => {
@@ -909,12 +922,14 @@ interface MaybeStoreDependencies {
   storage?: AudioCache;
   audioSink?: AudioSink;
   ttsSettings?: TTSPluginSettings;
+  onVerifiedAppend?: AudioSystemConfig["onVerifiedAppend"];
 }
 function createStore({
   storage = memoryStorage(),
   audioSink = new FakeAudioSink(),
   textToSpeech = createTestModel(),
   ttsSettings = DEFAULT_SETTINGS,
+  onVerifiedAppend,
 }: MaybeStoreDependencies = {}): AudioStore {
   const system = createAudioSystem({
     storage: () => storage,
@@ -923,6 +938,7 @@ function createStore({
     settings: () => ttsSettings,
     config: () => ({
       backgroundLoaderIntervalMillis: 10,
+      onVerifiedAppend,
     }),
     audioStore: (sys) => {
       return loadAudioStore({
