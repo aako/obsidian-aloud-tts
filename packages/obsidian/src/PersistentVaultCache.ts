@@ -148,7 +148,10 @@ export class PersistentVaultCache implements AudioCache {
     result: Promise<RecoveryIndex>;
   };
 
-  private indexRecovery(folder: string, files: readonly string[]): RecoveryIndex {
+  private indexRecovery(
+    folder: string,
+    files: readonly string[],
+  ): RecoveryIndex {
     const complete = new Map<string, ChunkReference[]>();
     const unfinished = new Set<string>();
     for (const path of files) {
