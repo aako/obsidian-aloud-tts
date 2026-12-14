@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { activeNativeListeningFile } from "./NativeListeningContext";
 import { isVaultFileExcluded, matchesExclusion } from "./ContextExclusions";
 import * as mobx from "mobx";
 import { SleepTimer } from "./SleepTimer";
@@ -85,6 +86,7 @@ export interface ObsidianBridge
   canPlayDetachedAudio: boolean;
   /** Observable active view kind; Reader/Editor Markdown both report markdown. */
   activeViewType?: string | null;
+  nativeListeningActive?: boolean;
   activeMarkdownPath?: string | null;
   /** An excluded context must not activate note playback or controls. */
   isExcludedContext?: boolean;
@@ -194,6 +196,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   isDetachedAudio: boolean = false;
   activeViewType: string | null = null;
+  nativeListeningActive = false;
   /** Active Markdown file; reactive even when another Markdown file was open. */
   activeMarkdownPath: string | null = null;
   isExcludedContext = false;
@@ -237,6 +240,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
       activeViewType: mobx.observable,
+      nativeListeningActive: mobx.observable,
       activeMarkdownPath: mobx.observable,
       listeningViewRequest: mobx.observable,
       requestListeningViewForPlayback: mobx.action,
@@ -277,16 +281,31 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   saveDocumentAudio: () => Promise<void> = async () => {
     if (this.isExcludedContext) return;
+    const native = activeNativeListeningFile(this.app);
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (!view?.file) {
+    const file = native ?? view?.file;
+    if (!file) {
       new Notice("Open a saved note first to export its cached audio.");
       return;
     }
-    const text = view.editor.getValue();
+    let text: string;
+    try {
+      text = native
+        ? await this.app.vault.read(native)
+        : view!.editor.getValue();
+    } catch {
+      new Notice("Couldn't read the current note for export.");
+      return;
+    }
+    if (
+      native &&
+      (activeNativeListeningFile(this.app) !== native || this.isExcludedContext)
+    )
+      return;
     const cache = this.articleCache;
     const job = cache?.completedJobForReading({
-      filename: view.file.path,
-      sourcePath: view.file.path,
+      filename: file.path,
+      sourcePath: file.path,
       text,
       start: 0,
       end: text.length,
@@ -488,6 +507,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (
       view?.file?.path === file.path ||
+      activeNativeListeningFile(this.app)?.path === file.path ||
       this.audio.activeText?.audio.sourcePath === file.path ||
       this.audio.activeText?.audio.recording?.path === file.path
     )
@@ -495,10 +515,13 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   };
 
   _syncActiveViewType = () => {
-    this.activeViewType =
-      this.app.workspace.activeLeaf?.view.getViewType() || null;
+    const native = activeNativeListeningFile(this.app);
+    this.nativeListeningActive = !!native;
+    this.activeViewType = native
+      ? "markdown"
+      : this.app.workspace.activeLeaf?.view.getViewType() || null;
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    const file = view?.file;
+    const file = native ?? view?.file;
     this.activeMarkdownPath = file?.path ?? null;
     const activeFile =
       file ??
@@ -556,6 +579,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   requestListeningViewForPlayback(): void {
     if (
       !this.settings.settings.autoOpenListeningView ||
+      activeNativeListeningFile(this.app) ||
       !this.isMobile() ||
       this.isExcludedContext ||
       document.hidden
@@ -1194,6 +1218,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   playSelection(anchor?: ReadingSelectionAnchor): void {
     if (this.isExcludedContext) return;
+    if (activeNativeListeningFile(this.app)) {
+      void this.playCurrentNote();
+      return;
+    }
     const pdfView = this.getActivePdfView();
     if (pdfView) {
       void this.playPdfSelectionOrDocument(pdfView);
@@ -1354,19 +1382,21 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   async playCurrentNote(): Promise<void> {
+    const native = activeNativeListeningFile(this.app);
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    const file = view?.file;
+    const file = native ?? view?.file;
     if (this.isExcludedContext || !file) return;
     const request = this.readingRequest;
     try {
       const text =
-        view.getMode() === "preview"
+        native || view?.getMode() === "preview"
           ? await this.app.vault.read(file)
-          : view.editor.getValue();
+          : view!.editor.getValue();
       if (
         request !== this.readingRequest ||
         this.isExcludedContext ||
-        this.activeMarkdownPath !== file.path
+        this.activeMarkdownPath !== file.path ||
+        (native && activeNativeListeningFile(this.app) !== native)
       )
         return;
       if (!text.trim()) return;
@@ -1402,6 +1432,32 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   async playDocument(): Promise<void> {
     if (this.isExcludedContext) return;
+    const native = activeNativeListeningFile(this.app);
+    if (native) {
+      const request = this.readingRequest;
+      try {
+        const text = await this.app.vault.read(native);
+        if (
+          request !== this.readingRequest ||
+          activeNativeListeningFile(this.app) !== native ||
+          this.isExcludedContext ||
+          !text.trim()
+        )
+          return;
+        await this.playSavedReading({
+          text,
+          filename: native.path,
+          sourcePath: native.path,
+          start: 0,
+          end: text.length,
+          resumeChunkIndex: 0,
+        });
+      } catch (error) {
+        console.warn("Aloud: document playback failed", error);
+        new Notice("Couldn't start document playback.");
+      }
+      return;
+    }
     const view =
       this.app.workspace.getActiveViewOfType(MarkdownView) ??
       this.focusedEditorView;
@@ -1441,10 +1497,23 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const request = this.readingRequest;
     try {
       let opts: AudioTextOptions | undefined;
+      const native = activeNativeListeningFile(this.app);
       const current = this.app.workspace.getActiveViewOfType(MarkdownView);
       const reading = isMarkdownReadingView(current) ? current : null;
       if (scope === "saved") {
         opts = await this.savedOptions();
+      } else if (native && scope === "document") {
+        const text = await this.app.vault.read(native);
+        if (activeNativeListeningFile(this.app) !== native) return;
+        opts = {
+          text,
+          filename: native.path,
+          sourcePath: native.path,
+          start: 0,
+          end: text.length,
+        };
+      } else if (native && scope === "selection") {
+        throw new Error("Select a passage in the native Markdown editor.");
       } else if (scope !== "manage" && reading?.file) {
         const source = await this.app.vault.read(reading.file);
         const selection =
@@ -1504,7 +1573,9 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         ? await this.articleCache.prepare(opts)
         : selectCurrentArticleCacheJob(
             this.articleCache.jobs,
-            this.app.workspace.getActiveViewOfType(MarkdownView)?.file?.path ??
+            native?.path ??
+              this.app.workspace.getActiveViewOfType(MarkdownView)?.file
+                ?.path ??
               this.focusedEditorView?.file?.path ??
               this.audio.activeText?.audio.sourcePath,
           );
