@@ -58,7 +58,7 @@ export class ChunkLoader {
    * out of the one-minute in-memory cache. A healthy cache hit may clear it.
    */
   private readonly synthesisSafety: SessionSynthesisSafety;
-  private garbageCollector: IntervalDaemon;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
 
   private readonly cacheOnly: boolean;
   private destroyed = false;
@@ -73,10 +73,6 @@ export class ChunkLoader {
     this.cacheOnly = cacheOnly;
     this.system = system;
     this.synthesisSafety = safetyFor(system);
-
-    this.garbageCollector = IntervalDaemon(this.processGarbage.bind(this), {
-      interval: this.MAX_LOCAL_TTL_MILLIS / 2,
-    });
   }
 
   expireBefore = (
@@ -93,7 +89,7 @@ export class ChunkLoader {
    */
   uncache(text: string): void {
     this.localCache = this.localCache.filter((x) => x.text !== text);
-    if (!this.localCache.length) this.garbageCollector.stop();
+    if (!this.localCache.length) this.cancelExpiry();
   }
 
   preload(
@@ -149,7 +145,6 @@ export class ChunkLoader {
     } else {
       const audio = this.createCachedAudio(text, options, context);
       this.localCache.push(audio);
-      this.garbageCollector.startIfNot();
       return audio.result;
     }
   }
@@ -161,7 +156,7 @@ export class ChunkLoader {
 
   destroy(): void {
     this.destroyed = true;
-    this.garbageCollector.stop();
+    this.cancelExpiry();
     // Clear caches and queue on destroy
     this.localCache = [];
     // Session safety barriers deliberately survive a single loader's
@@ -179,10 +174,18 @@ export class ChunkLoader {
       text,
       options,
       requestedTime: Date.now(),
-      result: this.sharedLoad(text, options, context).catch((e) => {
-        this.destroyCachedAudio(audio);
-        throw e;
-      }),
+      result: this.sharedLoad(text, options, context).then(
+        (result) => {
+          audio.settled = true;
+          audio.requestedTime = Date.now();
+          if (this.localCache.includes(audio)) this.scheduleExpiry();
+          return result;
+        },
+        (error: unknown) => {
+          this.destroyCachedAudio(audio);
+          throw error;
+        },
+      ),
     };
     return audio;
   }
@@ -221,7 +224,7 @@ export class ChunkLoader {
     const index = this.localCache.indexOf(audio);
     if (index !== -1) {
       this.localCache.splice(index, 1);
-      if (!this.localCache.length) this.garbageCollector.stop();
+      if (!this.localCache.length) this.cancelExpiry();
     }
   }
 
@@ -260,11 +263,25 @@ export class ChunkLoader {
     }
   }
 
-  private processGarbage(): boolean {
-    this.localCache = this.localCache.filter(
-      (entry) => Date.now() - entry.requestedTime < this.MAX_LOCAL_TTL_MILLIS,
-    );
-    return this.localCache.length > 0;
+  private cancelExpiry(): void {
+    clearTimeout(this.expiryTimer);
+    this.expiryTimer = undefined;
+  }
+
+  private scheduleExpiry(): void {
+    if (this.destroyed || this.expiryTimer !== undefined) return;
+    let oldest = Infinity;
+    for (const entry of this.localCache)
+      if (entry.settled) oldest = Math.min(oldest, entry.requestedTime);
+    if (!Number.isFinite(oldest)) return;
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = undefined;
+      const cutoff = Date.now() - this.MAX_LOCAL_TTL_MILLIS;
+      this.localCache = this.localCache.filter(
+        (entry) => !entry.settled || entry.requestedTime > cutoff,
+      );
+      this.scheduleExpiry();
+    }, Math.max(0, oldest + this.MAX_LOCAL_TTL_MILLIS - Date.now()));
   }
 
   private async tryLoadTrack(
@@ -633,6 +650,8 @@ interface CachedAudio {
   readonly options: TTSModelOptions;
   /** the final result of the request across retries */
   readonly result: Promise<AudioData>;
+  /** Pending requests must not be evicted by the reuse deadline. */
+  settled?: boolean;
   /** the time the request was made. Milliseconds since Unix Epoch. May be updated to prevent deletion */
   requestedTime: number;
 }

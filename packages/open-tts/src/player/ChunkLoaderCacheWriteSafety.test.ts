@@ -75,8 +75,8 @@ describe("post-synthesis cache write failure safety", () => {
     for (const [index, chunk] of chunks.entries())
       loader.preload(chunk.text, options, index);
     expect(storage.getAudio).toHaveBeenCalledTimes(3);
-    // Only the existing in-memory eviction timer is active.
-    expect(vi.getTimerCount()).toBe(1);
+    // Pending requests require neither a queue poll nor an expiry timer.
+    expect(vi.getTimerCount()).toBe(0);
     releases[0]();
     await vi.advanceTimersByTimeAsync(0);
     expect(storage.getAudio).toHaveBeenCalledTimes(4);
@@ -102,6 +102,33 @@ describe("post-synthesis cache write failure safety", () => {
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(65_000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps in-flight audio until completion and expires it at its deadline", async () => {
+    vi.useFakeTimers();
+    const { loader, storage } = makeSystem();
+    let release!: () => void;
+    storage.getAudio.mockImplementation(
+      () =>
+        new Promise<AudioData>((resolve) => {
+          release = () => resolve(received);
+        }),
+    );
+    const first = loader.load("Slow sentence", options);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const second = loader.load("Slow sentence", options);
+    expect(storage.getAudio).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    release();
+    await Promise.all([first, second]);
+    expect(vi.getTimerCount()).toBe(1);
+    storage.getAudio.mockResolvedValue(received);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(storage.getAudio).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await loader.load("Slow sentence", options);
+    expect(storage.getAudio).toHaveBeenCalledTimes(2);
   });
 
   it("keeps temporary provider audio in memory and regenerates after eviction", async () => {
