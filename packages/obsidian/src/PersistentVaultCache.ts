@@ -33,7 +33,13 @@ export async function ensureFolder(
   const parts = path.split("/");
   for (let i = 1; i <= parts.length; i++) {
     const parent = parts.slice(0, i).join("/");
-    if (!(await adapter.exists(parent))) await adapter.mkdir(parent);
+    if (await adapter.exists(parent)) continue;
+    try {
+      await adapter.mkdir(parent);
+    } catch (error) {
+      // Another render worker may have created the folder since exists().
+      if (!(await adapter.exists(parent))) throw error;
+    }
   }
 }
 
