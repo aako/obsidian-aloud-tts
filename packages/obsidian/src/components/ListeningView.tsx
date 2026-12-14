@@ -184,23 +184,12 @@ export class ListeningViewModal {
   }
 }
 
-export function ListeningView({
-  modal,
-  article,
-  position,
-  timeForSentence,
-  seekSentence,
-  following,
-  recordedVersion = false,
-  alignmentMessage,
-  setFollowing,
-  returnRequest,
-  returnToText,
-  scrubbing,
-  more,
-  transport,
-}: {
-  modal: ListeningViewModal;
+type ListeningViewSource = Pick<
+  ListeningViewModal,
+  "source" | "contentStart" | "title"
+>;
+
+interface ListeningViewProps {
   article?: ListeningTrack;
   position?: number;
   timeForSentence?: (index: number) => number | undefined;
@@ -214,10 +203,48 @@ export function ListeningView({
   scrubbing: boolean;
   more: React.ReactNode;
   transport: React.ReactNode;
+}
+
+/** Legacy dialog adapter. The reader itself does not own the dialog lifecycle. */
+export function ListeningView({
+  modal,
+  ...props
+}: ListeningViewProps & {
+  modal: ListeningViewModal;
+}): React.ReactElement {
+  return (
+    <ListeningViewContent
+      {...props}
+      source={modal}
+      onClose={() => modal.closeWithReason("reader-close-back")}
+    />
+  );
+}
+
+/** Shared article presentation, suitable for a workspace FileView or dialog. */
+export function ListeningViewContent({
+  source,
+  onClose,
+  article,
+  position,
+  timeForSentence,
+  seekSentence,
+  following,
+  recordedVersion = false,
+  alignmentMessage,
+  setFollowing,
+  returnRequest,
+  returnToText,
+  scrubbing,
+  more,
+  transport,
+}: ListeningViewProps & {
+  source: ListeningViewSource;
+  onClose?: () => void;
 }): React.ReactElement {
   const paragraphs = React.useMemo(
-    () => listeningParagraphs(modal.source, modal.contentStart, article),
-    [modal, article],
+    () => listeningParagraphs(source.source, source.contentStart, article),
+    [source.source, source.contentStart, article],
   );
   const scroller = React.useRef<HTMLElement>(null);
   const back = React.useRef<HTMLButtonElement>(null);
@@ -271,7 +298,7 @@ export function ListeningView({
       const atBoundary =
         first !== undefined && (article?.chunks[first].start ?? -1) >= offset;
       const Tag =
-        paragraphIndex === 0 && shownTitle === modal.title ? "h1" : "p";
+        paragraphIndex === 0 && shownTitle === source.title ? "h1" : "p";
       return (
         <section key={offset}>
           {atBoundary && time !== undefined && (
@@ -324,7 +351,7 @@ export function ListeningView({
     });
   }, [
     article,
-    modal.title,
+    source.title,
     paragraphs,
     position,
     shownTitle,
@@ -335,14 +362,16 @@ export function ListeningView({
   return (
     <div className="tts-listening-view">
       <header className="tts-listening-header">
-        <button
-          aria-label="Back to note"
-          type="button"
-          ref={back}
-          onClick={() => modal.closeWithReason("reader-close-back")}
-        >
-          <TransportIcon icon="x" />
-        </button>
+        {onClose && (
+          <button
+            aria-label="Back to note"
+            type="button"
+            ref={back}
+            onClick={onClose}
+          >
+            <TransportIcon icon="x" />
+          </button>
+        )}
         <span>Listening</span>
         <div>
           <button
@@ -418,7 +447,7 @@ export function ListeningView({
           if (mouseScrolling.current) manualScroll();
         }}
       >
-        {shownTitle !== modal.title && <h1>{modal.title}</h1>}
+        {shownTitle !== source.title && <h1>{source.title}</h1>}
         {recordedVersion && (
           <p className="setting-item-description" role="status">
             Text tracking unavailable. {alignmentMessage}
