@@ -74,6 +74,35 @@ describe("ObsidianPlayer", () => {
       }
     });
 
+    it("does not consult the Speechify journal on ordinary persistent hits", async () => {
+      const settingsStore = await createTestSettingsStore();
+      const options = {
+        model: "simba-3.2",
+        voice: "reader",
+        modelProvider: "speechify" as const,
+      };
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      const persistent = { getAudio: vi.fn().mockResolvedValue(audio) };
+      const journal = { audioSaved: vi.fn() };
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+        journal as any,
+      );
+      try {
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toEqual(
+          audio,
+        );
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toEqual(
+          audio,
+        );
+        expect(journal.audioSaved).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("checks the legacy vault only once in vault mode", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });
