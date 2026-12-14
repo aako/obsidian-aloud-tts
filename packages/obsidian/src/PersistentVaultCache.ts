@@ -274,7 +274,10 @@ export class PersistentVaultCache implements AudioCache {
   }
 
   /** Read a recorded identity without consulting current text or voice settings. */
-  async getAudioByKey(key: string): Promise<AudioData | null> {
+  async getAudioByKey(
+    key: string,
+    verifyDigest = true,
+  ): Promise<AudioData | null> {
     if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
     const folder = this.folder;
     const saved = await readSnapshot(
@@ -284,7 +287,7 @@ export class PersistentVaultCache implements AudioCache {
       2,
     );
     if (!saved) return null;
-    return this.readVerifiedAudio(folder, key, saved.value, "mp3");
+    return this.readVerifiedAudio(folder, key, saved.value, "mp3", verifyDigest);
   }
 
   /** Verify the exact reference already resolved by the caller. */
@@ -293,14 +296,19 @@ export class PersistentVaultCache implements AudioCache {
     key: string,
     reference: ChunkReference,
     format: MediaFormat,
+    verifyDigest = true,
   ): Promise<AudioData> {
     try {
       const data = await this.adapter.readBinary(`${folder}/${reference.file}`);
       const valid =
         data.byteLength === reference.size &&
-        (await digest(data)) === reference.digest;
+        (!verifyDigest || (await digest(data)) === reference.digest);
       if (!valid) throw new Error("checksum mismatch");
-      return { data, format, verifiedCacheKey: key };
+      return {
+        data,
+        format,
+        ...(verifyDigest ? { verifiedCacheKey: key } : {}),
+      };
     } catch {
       throw new Error(
         "Cached audio is missing, corrupt, or awaiting iCloud download. Download the cache folder and retry. No automatic paid regeneration.",
