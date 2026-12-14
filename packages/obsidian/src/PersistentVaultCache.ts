@@ -297,9 +297,7 @@ export class PersistentVaultCache implements AudioCache {
     const identity = `${folder}/${key}`;
     const existing = this.pendingWrites.get(identity);
     if (existing) return existing;
-    const pending = this.enqueueWrite(() =>
-      this.writeAudio(folder, key, audio),
-    )
+    const pending = this.enqueueWrite(() => this.writeAudio(folder, key, audio))
       .catch((error: unknown) => {
         this.quota = undefined;
         throw error;
@@ -356,7 +354,10 @@ export class PersistentVaultCache implements AudioCache {
     const metadataBytes = new TextEncoder().encode(
       JSON.stringify({ generation: 1, value: reference }),
     ).byteLength;
-    await this.reserveStorage(folder, audio.data.byteLength + 2 * metadataBytes);
+    await this.reserveStorage(
+      folder,
+      audio.data.byteLength + 2 * metadataBytes,
+    );
     await ensureFolder(this.adapter, folder);
     const target = `${folder}/${file}`;
     if (!(await this.adapter.exists(target))) {
