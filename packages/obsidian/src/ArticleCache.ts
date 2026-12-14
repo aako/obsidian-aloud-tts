@@ -1472,19 +1472,9 @@ export class ArticleCache {
         if (processed.size % 10 === 0) await this.save(job);
       }
       if (
-        (controller.signal.aborted ||
-          this.isSourceExcluded(job.path) ||
-          (automatic && !automatic())) &&
-        ["running", "waiting"].includes(job.state)
-      )
-        mobx.runInAction(() => {
-          job.state = "paused";
-          job.message = "Reading stopped. Completed audio is retained.";
-        });
-      if (
         processed.size === chunks.length &&
         job.chunks.every((chunk) => chunk.state === "cached") &&
-        ["running", "waiting"].includes(job.state)
+        stillRunning()
       ) {
         // A fresh read at the final boundary catches changes while the last
         // request was in flight, even if a host revision signal was delayed.
@@ -1498,6 +1488,16 @@ export class ArticleCache {
               "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
           });
       }
+      if (
+        (controller.signal.aborted ||
+          this.isSourceExcluded(job.path) ||
+          (automatic && !automatic())) &&
+        ["running", "waiting"].includes(job.state)
+      )
+        mobx.runInAction(() => {
+          job.state = "paused";
+          job.message = "Reading stopped. Completed audio is retained.";
+        });
       await this.save(job);
     } catch (error) {
       if (controller.signal.aborted) {
