@@ -195,23 +195,26 @@ export class ChunkLoader {
     options: TTSModelOptions,
     context: AudioTextContext,
   ): Promise<AudioData> {
-    if (this.cacheOnly) return this.tryLoadTrack(text, options, 0, 0, context);
+    const audioKey = hashAudioInputs(text, options, "mp3");
+    if (this.cacheOnly)
+      return this.tryLoadTrack(text, options, audioKey, 0, 0, context);
     let requests = sharedRequests.get(this.system);
     if (!requests) {
       requests = new Map();
       sharedRequests.set(this.system, requests);
     }
     // Keep in-flight dedup provider-specific without invalidating stored audio.
-    const key = inFlightRequestKey(
-      text,
+    const key = providerRequestKey(
       options,
       this.system.settings.modelProvider,
+      audioKey,
     );
     const existing = requests.get(key);
     if (existing) return existing;
     const pending = this.tryLoadTrack(
       text,
       options,
+      audioKey,
       0,
       maxRetriesForRequest(options, this.system.settings.modelProvider),
       context,
@@ -290,12 +293,13 @@ export class ChunkLoader {
   private async tryLoadTrack(
     track: string,
     options: TTSModelOptions,
+    audioKey: string,
     attempt: number = 0,
     maxAttempts: number = 3,
     context: AudioTextContext = {},
   ): Promise<AudioData> {
     try {
-      return await this.loadTrack(track, options, context);
+      return await this.loadTrack(track, options, audioKey, context);
     } catch (ex) {
       console.warn("error loading track", ex);
       const errorInfo = ex instanceof TTSErrorInfo ? ex : undefined;
@@ -320,6 +324,7 @@ export class ChunkLoader {
         return await this.tryLoadTrack(
           track,
           options,
+          audioKey,
           attempt + 1,
           maxAttempts,
           context,
@@ -332,12 +337,13 @@ export class ChunkLoader {
   private async loadTrack(
     text: string,
     options: TTSModelOptions,
+    audioKey: string,
     context: AudioTextContext = {},
   ): Promise<AudioData> {
-    const requestKey = inFlightRequestKey(
-      text,
+    const requestKey = providerRequestKey(
       options,
       this.system.settings.modelProvider,
+      audioKey,
     );
     // Preserve existing safety behavior: unreadable known caches must throw
     // rather than causing a new billable generation.
@@ -631,7 +637,19 @@ export function inFlightRequestKey(
   options: TTSModelOptions,
   currentProvider: string,
 ): string {
-  return `${options.modelProvider ?? currentProvider}|${hashAudioInputs(text, options, "mp3")}`;
+  return providerRequestKey(
+    options,
+    currentProvider,
+    hashAudioInputs(text, options, "mp3"),
+  );
+}
+
+function providerRequestKey(
+  options: TTSModelOptions,
+  currentProvider: string,
+  audioKey: string,
+): string {
+  return `${options.modelProvider ?? currentProvider}|${audioKey}`;
 }
 
 /** Retry policy is bound to the queued request, not current UI settings. */

@@ -122,6 +122,7 @@ export function configurableAudioCache(
     if (
       audio.format === "mp3" &&
       !persistentError &&
+      failedSharedKeys.size > 0 &&
       failedSharedKeys.has(hashAudioInputs(text, options, audio.format))
     ) {
       // Only reuse the bytes we already have locally. No provider API calls.
@@ -167,7 +168,10 @@ export function configurableAudioCache(
           // successful saves, or reconcile a failed save from this session.
           // After an interrupted session a stale marker remains conservative.
           if (
-            failedSharedKeys.delete(hashAudioInputs(text, settings, format)) &&
+            failedSharedKeys.size > 0 &&
+            failedSharedKeys.delete(
+              saved.verifiedCacheKey ?? hashAudioInputs(text, settings, format),
+            ) &&
             settings.modelProvider === "speechify"
           ) {
             void synthesisJournal

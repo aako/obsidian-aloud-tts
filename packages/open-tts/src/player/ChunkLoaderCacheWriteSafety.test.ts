@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioSystem } from "./AudioSystem";
 import { ChunkLoader } from "./ChunkLoader";
+import * as cacheIdentity from "./AudioCache";
 import type { AudioData, TTSModelOptions } from "../models/tts-model";
 
 const options = {
@@ -44,6 +45,19 @@ function makeSystem(renderOptions: TTSModelOptions = options) {
 }
 
 describe("post-synthesis cache write failure safety", () => {
+  it("computes one request audio identity for deduplication and safety", async () => {
+    const { loader, storage, ttsModel } = makeSystem();
+    storage.getAudio.mockResolvedValue(received);
+    const hash = vi.spyOn(cacheIdentity, "hashAudioInputs");
+    expect(await loader.load("Cached sentence", options)).toBe(received);
+    expect(hash).toHaveBeenCalledExactlyOnceWith(
+      "Cached sentence",
+      options,
+      "mp3",
+    );
+    expect(ttsModel.call).not.toHaveBeenCalled();
+  });
+
   it("returns the canonical audio supplied by storage", async () => {
     const { loader, storage, ttsModel } = makeSystem();
     const stored = {

@@ -887,7 +887,9 @@ describe("article pre-caching", () => {
       manager.startTimingPersistence();
       const generation = job.generation;
       manager.recordVerifiedAppend(
-        store.activeText as NonNullable<AudioSystem["audioStore"]["activeText"]>,
+        store.activeText as NonNullable<
+          AudioSystem["audioStore"]["activeText"]
+        >,
         0,
         job.chunks[0].key,
         1,
@@ -898,7 +900,9 @@ describe("article pre-caching", () => {
       expect(job.generation).toBe(generation + 1);
       runInAction(() => (store.activeText.isPlaying = true));
       manager.recordVerifiedAppend(
-        store.activeText as NonNullable<AudioSystem["audioStore"]["activeText"]>,
+        store.activeText as NonNullable<
+          AudioSystem["audioStore"]["activeText"]
+        >,
         1,
         job.chunks[1].key,
         2,
