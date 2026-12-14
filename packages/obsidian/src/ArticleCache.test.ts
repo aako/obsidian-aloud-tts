@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { observable, runInAction } from "mobx";
+import { autorun, observable, runInAction } from "mobx";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
@@ -980,6 +980,51 @@ describe("article pre-caching", () => {
       state: "complete",
     });
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("shares observed progress counts and follows chunk state changes", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, position: 0, isPlaying: true },
+    });
+    const counts: number[] = [];
+    const dispose = autorun(() => {
+      counts.push(manager.recordedCount(job));
+    });
+    try {
+      expect(manager.activePreparationStatus()?.recorded).toBe(0);
+      runInAction(() => {
+        job.chunks[0].state = "cached";
+      });
+      expect(manager.activePreparationControls()?.recorded).toBe(1);
+      runInAction(() => {
+        job.chunks[0].duration = 3;
+        job.chunks[0].size = 100;
+      });
+      expect(counts).toEqual([0, 1]);
+      runInAction(() => {
+        job.chunks[0].state = "failed";
+        job.chunks[1].state = "cached";
+      });
+      expect(manager.activePreparationStatus()?.recorded).toBe(1);
+      expect(counts).toEqual([0, 1]);
+      runInAction(() => {
+        job.chunks[1].state = "missing";
+      });
+      expect(counts).toEqual([0, 1, 0]);
+    } finally {
+      dispose();
+    }
   });
 
   it("guards inline render controls by exact active job and never overrides budget", async () => {

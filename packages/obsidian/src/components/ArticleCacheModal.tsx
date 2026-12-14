@@ -524,9 +524,7 @@ export const ArticleCacheView = observer(
               <progress
                 aria-label="Render progress"
                 max={Math.max(1, job.chunks.length)}
-                value={
-                  job.chunks.filter((chunk) => chunk.state === "cached").length
-                }
+                value={manager.recordedCount(job)}
               />
               <p role="status">{job.message}</p>
               <button
@@ -776,10 +774,7 @@ export const ArticleCacheView = observer(
                     {item.path.split("/").pop()?.replace(/\.md$/i, "")}
                   </strong>
                   <small>
-                    {
-                      item.chunks.filter((chunk) => chunk.state === "cached")
-                        .length
-                    }
+                    {manager.recordedCount(item)}
                     /{item.chunks.length} indexed · {item.path}
                   </small>
                 </button>
@@ -817,19 +812,14 @@ export const ArticleCacheView = observer(
             </div>
             <p role="status">
               {isRendering
-                ? `Rendering: ${
-                    job.chunks.filter((chunk) => chunk.state === "cached")
-                      .length
-                  }/${job.chunks.length} job chunks. ${job.message}`
+                ? `Rendering: ${manager.recordedCount(job)}/${job.chunks.length} job chunks. ${job.message}`
                 : `Render job: ${job.state}. ${job.message}`}
             </p>
             {isRendering && (
               <progress
                 aria-label="Render progress"
                 max={Math.max(1, job.chunks.length)}
-                value={
-                  job.chunks.filter((chunk) => chunk.state === "cached").length
-                }
+                value={manager.recordedCount(job)}
               />
             )}
             <h3 className="tts-cache-section-label">Recording</h3>

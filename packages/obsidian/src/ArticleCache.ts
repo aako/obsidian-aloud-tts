@@ -469,12 +469,33 @@ export class ArticleCache {
     });
   }
 
+  // Share the derived count across the player and library while observed.
+  // No persisted counter or manual synchronization with chunk state.
+  private readonly recordedCounts = new WeakMap<
+    ArticleJob,
+    mobx.IComputedValue<number>
+  >();
+
+  recordedCount(job: ArticleJob): number {
+    let count = this.recordedCounts.get(job);
+    if (!count) {
+      count = mobx.computed(() => {
+        let recorded = 0;
+        for (const chunk of job.chunks)
+          if (chunk.state === "cached") recorded++;
+        return recorded;
+      });
+      this.recordedCounts.set(job, count);
+    }
+    return count.get();
+  }
+
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
   activePreparationStatus(): PreparationStatus | undefined {
     const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
     if (!job) return undefined;
     return {
-      recorded: job.chunks.filter((chunk) => chunk.state === "cached").length,
+      recorded: this.recordedCount(job),
       total: job.chunks.length,
       state: job.state,
     };
@@ -486,7 +507,7 @@ export class ArticleCache {
     const ownsRender = this.renderingJob === job;
     const running = job.state === "running" || job.state === "waiting";
     return {
-      recorded: job.chunks.filter((chunk) => chunk.state === "cached").length,
+      recorded: this.recordedCount(job),
       total: job.chunks.length,
       state: job.state,
       id: job.id,
