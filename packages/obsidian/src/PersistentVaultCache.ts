@@ -312,7 +312,9 @@ export class PersistentVaultCache implements AudioCache {
       return {
         data,
         format,
-        ...(verifyDigest ? { verifiedCacheKey: key } : {}),
+        ...(verifyDigest
+          ? { verifiedCacheKey: key }
+          : { recordedCacheKey: key }),
       };
     } catch {
       throw new Error(
