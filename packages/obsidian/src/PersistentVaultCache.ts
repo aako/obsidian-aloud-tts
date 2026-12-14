@@ -41,10 +41,14 @@ export async function readSnapshot<T>(
   adapter: DataAdapter,
   base: string,
   valid: (value: unknown) => value is T,
+  completeGeneration?: number,
 ): Promise<{ generation: number; value: T } | undefined> {
   const candidates: { generation: number; value: T }[] = [];
   let exists = false;
-  for (const slot of ["a", "b"]) {
+  // Immutable audio references are written as generations 1 and 2.
+  // Prefer the final slot, falling back to its peer only when needed.
+  const slots = completeGeneration === 2 ? ["b", "a"] : ["a", "b"];
+  for (const slot of slots) {
     const path = `${base}.${slot}.json`;
     if (!(await adapter.exists(path))) continue;
     exists = true;
@@ -59,8 +63,14 @@ export async function readSnapshot<T>(
         parsed.generation >= 0 &&
         "value" in parsed &&
         valid(parsed.value)
-      )
-        candidates.push({ generation: parsed.generation, value: parsed.value });
+      ) {
+        const candidate = {
+          generation: parsed.generation,
+          value: parsed.value,
+        };
+        if (candidate.generation === completeGeneration) return candidate;
+        candidates.push(candidate);
+      }
     } catch {
       /* An interrupted or not-yet-downloaded slot can use its peer. */
     }
@@ -194,7 +204,12 @@ export class PersistentVaultCache implements AudioCache {
     // Another device could have synchronized metadata during our checksum read.
     // In that case verify the authoritative metadata rather than overwrite it.
     const base = `${folder}/${key}`;
-    const existing = await readSnapshot(this.adapter, base, referenceFor(key));
+    const existing = await readSnapshot(
+      this.adapter,
+      base,
+      referenceFor(key),
+      2,
+    );
     if (existing) {
       const saved = await this.adapter.readBinary(
         `${folder}/${existing.value.file}`,
@@ -245,6 +260,7 @@ export class PersistentVaultCache implements AudioCache {
       this.adapter,
       `${folder}/${key}`,
       referenceFor(key),
+      2,
     );
     if (!saved)
       return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
@@ -259,6 +275,7 @@ export class PersistentVaultCache implements AudioCache {
       this.adapter,
       `${folder}/${key}`,
       referenceFor(key),
+      2,
     );
     if (!saved) return null;
     return this.readVerifiedAudio(folder, key, saved.value, "mp3");
@@ -341,6 +358,7 @@ export class PersistentVaultCache implements AudioCache {
       this.adapter,
       `${folder}/${key}`,
       referenceFor(key),
+      2,
     );
     if (existing) {
       await this.readVerifiedAudio(folder, key, existing.value, audio.format);
