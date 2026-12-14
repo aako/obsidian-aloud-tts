@@ -11,9 +11,14 @@ import {
 } from "./tts-model";
 
 const ENDPOINT = "https://api.speechify.ai/v1";
-// Mango verified all requests with 1.1 s minimum spacing. Start with one
-// in-flight request while durable accounting and cache persistence stay serial.
-export const speechifyRequestGate = new AzureRequestGate("Speechify", 50, 1100);
+// Mango verified three workers with 1.1 s minimum spacing. Keep the rolling
+// cap at 50 starts/minute and serialize durable budget reservations.
+export const speechifyRequestGate = new AzureRequestGate(
+  "Speechify",
+  50,
+  1100,
+  3,
+);
 
 /** Keep the shared library independent of Obsidian's native requestUrl API. */
 export interface SpeechifyHttpRequest {
