@@ -85,6 +85,29 @@ describe("persistent cache snapshots", () => {
     await expect(cache.getStorageSize()).rejects.toThrow("stat failed");
   });
 
+  it("uses host metadata on routine scans and stats unindexed files", async () => {
+    const files = ["cache/a.mp3", "cache/b.json", "cache/write.tmp"];
+    const stat = vi.fn(async () => ({ size: 7 }));
+    const storage = {
+      exists: async () => true,
+      list: async () => ({ files, folders: [] }),
+      stat,
+    } as unknown as DataAdapter;
+    const indexedSize = (path: string) =>
+      path.endsWith(".mp3") ? 100 : path.endsWith(".json") ? 20 : undefined;
+    const cache = new PersistentVaultCache(
+      storage,
+      () => "cache",
+      () => 500,
+      indexedSize,
+    );
+    expect(await cache.getStorageSize("cache", true)).toBe(127);
+    expect(stat.mock.calls).toEqual([["cache/write.tmp"]]);
+    stat.mockClear();
+    expect(await cache.getStorageSize()).toBe(21);
+    expect(stat).toHaveBeenCalledTimes(3);
+  });
+
   it("recovers from an interrupted newer slot", async () => {
     const storage = adapter();
     await writeSnapshot(storage, "article-abc", 1, { ok: true });
@@ -175,7 +198,7 @@ describe("incremental write quota", () => {
     vi.unstubAllGlobals();
   });
 
-  function fixture() {
+  function fixture(indexedSize?: (path: string) => number | undefined) {
     const storage = adapter();
     const binary = new Map<string, ArrayBuffer>();
     const exists = storage.exists.bind(storage);
@@ -197,6 +220,7 @@ describe("incremental write quota", () => {
       storage,
       () => "cache",
       () => 100,
+      indexedSize,
     );
     const scan = vi.spyOn(cache, "getStorageSize").mockResolvedValue(0);
     const save = (text: string) =>
@@ -234,6 +258,23 @@ describe("incremental write quota", () => {
     vi.setSystemTime(Date.now() + 30_001);
     await save("After refresh.");
     expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks actual storage when an indexed refresh approaches the limit", async () => {
+    vi.useFakeTimers();
+    const { scan, save, binary } = fixture(() => 0);
+    await save("First.");
+    expect(scan.mock.calls).toEqual([["cache", false]]);
+    vi.setSystemTime(Date.now() + 30_001);
+    scan.mockResolvedValueOnce(99 * 1024 * 1024);
+    scan.mockResolvedValueOnce(100 * 1024 * 1024);
+    await expect(save("Second.")).rejects.toThrow("size limit reached");
+    expect(scan.mock.calls).toEqual([
+      ["cache", false],
+      ["cache", true],
+      ["cache"],
+    ]);
+    expect(binary.size).toBe(1);
   });
 
   it("refreshes before writing near the limit and rejects an overage", async () => {

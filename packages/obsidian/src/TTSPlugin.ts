@@ -688,6 +688,10 @@ export default class TTSPlugin extends Plugin {
       adapter,
       () => this.settings.settings.persistentCacheFolder,
       () => this.settings.settings.persistentCacheMaxMB,
+      (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile ? file.stat.size : undefined;
+      },
     );
     const audio = await WebAudioSink.create(Platform.isMobile ? 20 : 60);
     audio.onPlaybackFailure = (error: unknown): void => {

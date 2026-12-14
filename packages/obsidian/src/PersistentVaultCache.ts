@@ -255,6 +255,7 @@ export class PersistentVaultCache implements AudioCache {
     readonly adapter: DataAdapter,
     private folderSetting: () => string,
     private limitMB: () => number,
+    private indexedSize?: (path: string) => number | undefined,
   ) {}
   get folder(): string {
     return cacheFolder(this.folderSetting());
@@ -422,7 +423,8 @@ export class PersistentVaultCache implements AudioCache {
   /**
    * The write queue is serial. Account for each local reservation immediately
    * rather than stat every existing file for every sentence. External iCloud
-   * changes are discovered on the next scan; refresh sooner near the limit.
+   * changes are discovered on refresh. Use the host's indexed sizes for
+   * routine refreshes, but check actual disk metadata near the limit.
    * This is a soft local quota, not a distributed cross-device reservation.
    */
   private async reserveStorage(folder: string, bytes: number): Promise<void> {
@@ -435,7 +437,13 @@ export class PersistentVaultCache implements AudioCache {
       now - this.quota.scannedAt >= 30_000 ||
       this.quota.bytes + bytes > limit - headroom
     ) {
-      const total = await this.getStorageSize(folder);
+      const useIndex =
+        this.indexedSize !== undefined &&
+        this.quota?.folder === folder &&
+        this.quota.bytes + bytes <= limit - headroom;
+      let total = await this.getStorageSize(folder, useIndex);
+      if (useIndex && total + bytes > limit - headroom)
+        total = await this.getStorageSize(folder);
       this.quota = { folder, scannedAt: now, bytes: total };
     }
     if (this.quota.bytes + bytes > limit)
@@ -449,20 +457,26 @@ export class PersistentVaultCache implements AudioCache {
     /* Persistent cache is removed only by explicit user action. */
   }
 
-  async getStorageSize(folder = this.folder): Promise<number> {
+  async getStorageSize(
+    folder = this.folder,
+    useIndexedSizes = false,
+  ): Promise<number> {
     if (!(await this.adapter.exists(folder))) return 0;
     const listed = await this.adapter.list(folder);
     let total = 0;
-    // Explicit storage reporting and quota refresh always scan the disk.
-    // Bound fan-out for mobile adapters and iCloud.
+    // Keep the adapter listing authoritative, including temporary files.
+    // Obsidian's existing file index avoids redundant native stat calls for
+    // known files. Explicit reports and near-limit checks bypass the index.
     const batchSize = 8;
     for (let offset = 0; offset < listed.files.length; offset += batchSize) {
-      const stats = await Promise.all(
-        listed.files
-          .slice(offset, offset + batchSize)
-          .map((file) => this.adapter.stat(file)),
+      const sizes = await Promise.all(
+        listed.files.slice(offset, offset + batchSize).map(async (file) => {
+          const indexed = useIndexedSizes ? this.indexedSize?.(file) : undefined;
+          if (indexed !== undefined) return indexed;
+          return (await this.adapter.stat(file))?.size ?? 0;
+        }),
       );
-      for (const stat of stats) total += stat?.size ?? 0;
+      for (const size of sizes) total += size;
     }
     return total;
   }
