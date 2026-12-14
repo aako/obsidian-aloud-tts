@@ -866,6 +866,54 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("batches playback timing until lifecycle boundaries", async () => {
+    vi.useFakeTimers();
+    const { manager } = fixture();
+    managers.push(manager);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const opts = {
+        text,
+        filename: "Article.md",
+        sourcePath: "Article.md",
+        start: 0,
+        end: text.length,
+      };
+      const job = await manager.prepare(opts);
+      const audio = buildTrack(opts, "sentence");
+      const active = observable({ audio, position: 0, isPlaying: true });
+      const store = observable({ activeText: active });
+      Object.assign(manager.system, { audioStore: store });
+      manager.startTimingPersistence();
+      const generation = job.generation;
+      manager.recordVerifiedAppend(
+        store.activeText as NonNullable<AudioSystem["audioStore"]["activeText"]>,
+        0,
+        job.chunks[0].key,
+        1,
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(job.generation).toBe(generation);
+      runInAction(() => (store.activeText.isPlaying = false));
+      expect(job.generation).toBe(generation + 1);
+      runInAction(() => (store.activeText.isPlaying = true));
+      manager.recordVerifiedAppend(
+        store.activeText as NonNullable<AudioSystem["audioStore"]["activeText"]>,
+        1,
+        job.chunks[1].key,
+        2,
+      );
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(job.generation).toBe(generation + 2);
+      await manager.stop();
+      expect(job.generation).toBe(generation + 2);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("reuses reading identity across timing changes and invalidates on key or text edits", async () => {
     const { manager } = fixture();
     managers.push(manager);

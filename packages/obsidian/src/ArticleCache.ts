@@ -102,13 +102,8 @@ export class ArticleCache {
   private verificationGeneration = 0;
   private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
-  private readonly timingSaves = new Map<
-    ArticleJob,
-    {
-      timer: ReturnType<typeof setTimeout>;
-      folder: string;
-    }
-  >();
+  private readonly dirtyTiming = new Map<ArticleJob, string>();
+  private timingDisposer?: () => void;
   private loader: ChunkLoader;
   private requestController?: AbortController;
   private renderingJob: ArticleJob | undefined = undefined;
@@ -351,10 +346,7 @@ export class ArticleCache {
       }
       chunk.duration = duration;
     });
-    if (this.timingSaves.has(job)) return;
-    const folder = this.vault.folder;
-    const timer = setTimeout(() => this.flushTiming(job), 750);
-    this.timingSaves.set(job, { timer, folder });
+    this.dirtyTiming.set(job, this.vault.folder);
   }
 
   private matchingLiveJobs(audio: ActiveAudioText["audio"]): Set<ArticleJob> {
@@ -573,6 +565,8 @@ export class ArticleCache {
   async load(): Promise<void> {
     if (this.isBusy || this.deletingAudio)
       throw new Error("Wait for the current chunk to finish.");
+    this.flushTiming();
+    await this.writes;
     this.stopped = false;
     mobx.runInAction(() => {
       this.jobs = [];
@@ -1751,21 +1745,41 @@ export class ArticleCache {
     }
   }
 
-  private flushTiming(job: ArticleJob): void {
-    const pending = this.timingSaves.get(job);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.timingSaves.delete(job);
-    if (pending.folder !== this.vault.folder || !this.jobs.includes(job))
-      return;
-    void this.save(job).catch((error: unknown) => {
-      console.warn("Aloud could not save the cached playlist timing.", error);
-    });
+  startTimingPersistence(): void {
+    if (this.timingDisposer || this.stopped) return;
+    const dispose = mobx.reaction(
+      () => {
+        const active = this.system.audioStore.activeText;
+        return [active, active?.isPlaying, active?.position === -1];
+      },
+      () => this.flushTiming(),
+      { equals: mobx.comparer.shallow },
+    );
+    const onVisibility = (): void => {
+      if (document.hidden) this.flushTiming();
+    };
+    const onPageHide = (): void => this.flushTiming();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    this.timingDisposer = () => {
+      dispose();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }
+
+  private flushTiming(): void {
+    for (const [job, folder] of this.dirtyTiming) {
+      this.dirtyTiming.delete(job);
+      if (folder !== this.vault.folder || !this.jobs.includes(job)) continue;
+      void this.save(job).catch((error: unknown) => {
+        console.warn("Aloud could not save the cached playlist timing.", error);
+      });
+    }
   }
 
   private save(job: ArticleJob): Promise<void> {
-    clearTimeout(this.timingSaves.get(job)?.timer);
-    this.timingSaves.delete(job);
+    this.dirtyTiming.delete(job);
     mobx.runInAction(() => job.generation++);
     const data: ArticleJob = JSON.parse(JSON.stringify(job));
     const folder = this.vault.folder;
@@ -1784,7 +1798,9 @@ export class ArticleCache {
   }
 
   async stop(): Promise<void> {
-    for (const job of this.timingSaves.keys()) this.flushTiming(job);
+    this.timingDisposer?.();
+    this.timingDisposer = undefined;
+    this.flushTiming();
     this.stopped = true;
     this.liveIdentity?.dispose();
     this.liveIdentity = undefined;

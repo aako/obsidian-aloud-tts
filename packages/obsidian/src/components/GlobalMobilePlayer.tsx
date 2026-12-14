@@ -345,7 +345,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       updateClock(time === undefined ? undefined : Math.floor(time));
     });
   }, [bridge, visible, player, active, playlist]);
-  const playlistElapsed = playlist ? bridge.playlistTime?.(playlist) : undefined;
+  const playlistElapsed = playlist
+    ? bridge.playlistTime?.(playlist)
+    : undefined;
   const timeForSentence = React.useCallback(
     (index: number) => playlist?.starts[index],
     [playlist],

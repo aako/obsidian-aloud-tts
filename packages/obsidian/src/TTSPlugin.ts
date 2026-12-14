@@ -815,11 +815,14 @@ export default class TTSPlugin extends Plugin {
       () => this.openPronunciationDictionary(),
     );
     this.progress.start();
+    this.articleCache?.startTimingPersistence();
     this.articleCache?.startAutomaticCaching();
     this.mediaSession = new AloudMediaSession(this.player, audio, {
       positionState: () => {
         const timeline = this.bridge.playlistTimeline;
-        const position = this.bridge.playlistTime?.();
+        const position = timeline
+          ? this.bridge.playlistTime?.(timeline)
+          : undefined;
         if (!timeline?.complete || position === undefined) return undefined;
         return {
           duration: timeline.duration,
