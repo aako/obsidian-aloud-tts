@@ -287,7 +287,13 @@ export class PersistentVaultCache implements AudioCache {
       2,
     );
     if (!saved) return null;
-    return this.readVerifiedAudio(folder, key, saved.value, "mp3", verifyDigest);
+    return this.readVerifiedAudio(
+      folder,
+      key,
+      saved.value,
+      "mp3",
+      verifyDigest,
+    );
   }
 
   /** Verify the exact reference already resolved by the caller. */
