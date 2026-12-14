@@ -362,7 +362,7 @@ export function ListeningViewContent({
   return (
     <div className="tts-listening-view">
       <header className="tts-listening-header">
-        {onClose && (
+        {onClose ? (
           <button
             aria-label="Back to note"
             type="button"
@@ -371,6 +371,8 @@ export function ListeningViewContent({
           >
             <TransportIcon icon="x" />
           </button>
+        ) : (
+          <span aria-hidden="true" />
         )}
         <span>Listening</span>
         <div>
