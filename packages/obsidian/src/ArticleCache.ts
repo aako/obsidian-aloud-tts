@@ -578,7 +578,7 @@ export class ArticleCache {
   }
 
   /** Historical recordings use their ordered keys, never current synthesis. */
-  private recordedInput(job: ArticleJob) {
+  private recordedInput(job: ArticleJob, playback = false) {
     if (!this.jobs.includes(job) || !job.chunks.length) {
       throw new Error("Select an existing recording.");
     }
@@ -601,7 +601,9 @@ export class ArticleCache {
       count: keys.length,
       read: async (index: number) => {
         await verify();
-        const audio = await this.vault.getAudioByKey(keys[index]);
+        const audio = playback
+          ? await this.vault.getAudioByKey(keys[index], false)
+          : await this.vault.getAudioByKey(keys[index]);
         await verify();
         return audio;
       },
@@ -614,7 +616,7 @@ export class ArticleCache {
   recordedSource(job: ArticleJob): RecordedAudioSource {
     if (this.isSourceExcluded(job.path))
       throw new Error("This note is excluded from Aloud.");
-    const input = this.recordedInput(job);
+    const input = this.recordedInput(job, true);
     const path = job.path;
     return {
       id: job.id,
