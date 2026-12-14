@@ -1332,7 +1332,7 @@ export class ArticleCache {
       const processed = new Set<number>();
       let dispatchedCharacters = 0;
       let dispatchedRequests = 0;
-      // Explicit foreground Render All on Speechify can pipeline three
+      // Explicit Render All on Speechify can pipeline three
       // independent chunks. Keep live automatic work, bounded approvals and
       // interrupted-attempt recovery on the existing serial path.
       const parallel =
@@ -1478,14 +1478,23 @@ export class ArticleCache {
         if (this.vault.folder !== renderFolder)
           throw new Error("Cache folder changed. Resume to verify audio.");
         if (!stillRunning()) break;
-        const position = automatic ? this.liveJobPosition(job) : 0;
         const selected: number[] = [];
-        const claimed = new Set(processed);
-        for (let slot = 0; slot < parallel; slot++) {
-          const index = nextPreparationIndex(chunks.length, claimed, position);
-          if (index === undefined) break;
-          claimed.add(index);
-          selected.push(index);
+        if (automatic) {
+          const index = nextPreparationIndex(
+            chunks.length,
+            processed,
+            this.liveJobPosition(job),
+          );
+          if (index !== undefined) selected.push(index);
+        } else {
+          // Explicit batches progress in source order. No growing Set copy
+          // or repeated search through already processed sentences.
+          for (
+            let index = processed.size;
+            index < Math.min(chunks.length, processed.size + parallel);
+            index++
+          )
+            selected.push(index);
         }
         if (!selected.length) break;
         // All started work settles before a new batch or final checkpoint.
