@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # filename: install_aloud_test.py
-# version: 1.1.0
-# timestamp: 2026-12-14 11:25:00
+# version: 1.1.1
+# timestamp: 2026-12-14 11:35:00
 
 """Install an explicitly selected successful Aloud PR artifact in the test vault."""
 import getpass
@@ -72,18 +72,23 @@ def choose_artifact(pr, token):
 
 def main():
     args = sys.argv[1:]
+    from_stdin = "--stdin" in args
+    if from_stdin:
+        args.remove("--stdin")
     if len(args) > 1 or (args and not args[0].isdigit()):
-        raise ValueError("Usage: python install_aloud_test.py [PR_NUMBER]")
+        raise ValueError("Usage: python install_aloud_test.py [--stdin] [PR_NUMBER]")
     vault = Path.cwd()
     print("[1/6] Checking test vault", flush=True)
     if vault.name != VAULT or not (vault / ".obsidian").is_dir():
         raise RuntimeError(f"Expected {VAULT!r}; current folder: {vault}")
 
-    token = os.environ.get("GH_TOKEN") or getpass.getpass(
-        "GitHub read-only token (not saved): ")
-    if not token.strip():
-        raise RuntimeError("GitHub token required.")
-    token = token.strip()
+    if from_stdin:
+        token = sys.stdin.read(4096).strip()
+    else:
+        token = (os.environ.get("GH_TOKEN") or getpass.getpass(
+            "GitHub read-only token (not saved): ")).strip()
+    if not re.fullmatch(r"(?:github_pat_|ghp_)[A-Za-z0-9_]+", token):
+        raise RuntimeError("Expected a GitHub personal access token. Check clipboard.")
 
     print("[2/6] Selecting verified CI artifact", flush=True)
     if args:
