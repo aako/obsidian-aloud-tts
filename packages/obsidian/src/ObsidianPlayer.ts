@@ -79,11 +79,21 @@ export function configurableAudioCache(
         }
       })
       .then(async (saved) => {
-        // Only a completed persistent-vault write may retire the journal.
-        // Local IndexedDB playback may be evicted or the iCloud write interrupted.
-        if (options.modelProvider === "speechify")
-          await synthesisJournal?.audioSaved(text, options);
+        // The audio is already durable. A failed marker removal must not
+        // turn a successful write into a second local audio copy.
         failedSharedKeys.delete(key);
+        if (options.modelProvider === "speechify") {
+          try {
+            await synthesisJournal?.audioSaved(text, options);
+          } catch {
+            const warning =
+              "Aloud: audio saved; Speechify recovery marker cleanup failed.";
+            if (!reportedErrors.has(warning)) {
+              reportedErrors.add(warning);
+              console.warn(warning);
+            }
+          }
+        }
         return { audio: saved };
       })
       .catch((error: unknown) => {

@@ -259,6 +259,45 @@ describe("ObsidianPlayer", () => {
       }
     });
 
+    it("does not duplicate saved audio when journal cleanup fails", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const writeBinary = vi.fn();
+      const app = { vault: { adapter: { writeBinary } } } as any;
+      const stored = {
+        data: new ArrayBuffer(8),
+        format: "mp3" as const,
+        verifiedCacheKey: "fixture",
+      };
+      const persistent = {
+        saveAudio: vi.fn().mockResolvedValue(stored),
+        getAudio: vi.fn().mockResolvedValue(stored),
+      };
+      const journal = {
+        audioSaved: vi.fn().mockRejectedValue(new Error("Unavailable")),
+      };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+        journal as any,
+      );
+      const options = {
+        model: "simba-3.2",
+        modelProvider: "speechify" as const,
+      };
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      try {
+        expect(await cache.saveAudio("Sentence.", options, audio)).toBe(stored);
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toBe(stored);
+        expect(persistent.saveAudio).toHaveBeenCalledOnce();
+        expect(journal.audioSaved).toHaveBeenCalledOnce();
+        expect(writeBinary).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("keeps a local recovery copy when permanent persistence fails", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });
