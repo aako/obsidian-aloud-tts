@@ -285,9 +285,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       new Notice("Open a saved note first to export its cached audio.");
       return;
     }
-    const text = native
-      ? await this.app.vault.read(native)
-      : view!.editor.getValue();
+    let text: string;
+    try {
+      text = native
+        ? await this.app.vault.read(native)
+        : view!.editor.getValue();
+    } catch {
+      new Notice("Couldn't read the current note for export.");
+      return;
+    }
     if (
       native &&
       (activeNativeListeningFile(this.app) !== native || this.isExcludedContext)
