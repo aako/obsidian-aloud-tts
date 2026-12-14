@@ -90,7 +90,10 @@ afterEach(async () => {
 
 describe("article pre-caching", () => {
   it("does not reread unchanged source for every rendered sentence", async () => {
-    const { manager, call, readNote } = fixture(() => false, () => "stable");
+    const { manager, call, readNote } = fixture(
+      () => false,
+      () => "stable",
+    );
     managers.push(manager);
     const source = Array.from(
       { length: 20 },
