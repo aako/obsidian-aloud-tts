@@ -982,8 +982,12 @@ export class ArticleCache {
     return stored;
   }
 
-  async estimate(job: ArticleJob): Promise<CacheEstimate> {
+  async estimate(
+    job: ArticleJob,
+    verifiedForRender?: Set<number>,
+  ): Promise<CacheEstimate> {
     const input = await this.verifiedInput(job);
+    const verified = verifiedForRender ? new Set<number>() : undefined;
     const chunks = input.chunks;
     const options = input.voiceOptions;
     let indexChanged = false;
@@ -1032,6 +1036,7 @@ export class ArticleCache {
               : await this.vault.getAudio(chunk.text, options, "mp3", false);
           if (persistent) {
             persistentCached++;
+            verified?.add(index);
             const current = job.chunks[index];
             if (
               current.state !== "cached" ||
@@ -1059,6 +1064,7 @@ export class ArticleCache {
       }
     }
     await input.verify();
+    for (const index of verified ?? []) verifiedForRender?.add(index);
     mobx.runInAction(() => {
       if (persistentCached === chunks.length) {
         this.offlineJobs.add(job);
@@ -1273,7 +1279,11 @@ export class ArticleCache {
       }
       // Automatic work uses only the live provider limits, never a budget override.
       // Avoid a second whole-article cache scan competing with live playback.
-      const estimate = automatic ? undefined : await this.estimate(job);
+      const verifiedForRender = new Set<number>();
+      const estimateFolder = this.vault.folder;
+      const estimate = automatic
+        ? undefined
+        : await this.estimate(job, verifiedForRender);
       if (controller.signal.aborted || (automatic && !automatic())) return;
       if (
         approved &&
@@ -1290,6 +1300,7 @@ export class ArticleCache {
         );
       const renderVoice = this.voice();
       const renderFolder = this.vault.folder;
+      if (renderFolder !== estimateFolder) verifiedForRender.clear();
       const options = this.system.ttsModel.convertToOptions(
         this.system.settings,
       );
@@ -1340,6 +1351,10 @@ export class ArticleCache {
           ? 3
           : 1;
       const renderChunk = async (index: number): Promise<boolean> => {
+        if (!stillRunning()) return false;
+        // The explicit estimate already read and verified these persistent
+        // bytes in this invocation. Do not read them again just to render.
+        if (verifiedForRender.has(index)) return true;
         const chunk = chunks[index];
         try {
           const cached = await this.system.storage.getAudio(
