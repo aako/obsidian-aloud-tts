@@ -72,7 +72,7 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("ObsidianBridge", () => {
-it("plays the native listening file without a Markdown editor", async () => {
+  it("plays the native listening file without a Markdown editor", async () => {
     const text = "The native reader has a saved article to play.";
     const file = Object.assign(new TFile(), {
       path: "Articles/Native.md",
