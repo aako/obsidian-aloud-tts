@@ -51,8 +51,8 @@ export async function readSnapshot<T>(
 ): Promise<{ generation: number; value: T } | undefined> {
   const candidates: { generation: number; value: T }[] = [];
   let exists = false;
-  // Immutable audio references are written as generations 1 and 2.
-  // Prefer the final slot, falling back to its peer only when needed.
+  // Immutable audio references now publish only the final slot.
+  // Existing first slots remain readable; mutable article snapshots alternate.
   const slots = completeGeneration === 2 ? ["b", "a"] : ["a", "b"];
   for (const slot of slots) {
     const path = `${base}.${slot}.json`;
@@ -236,7 +236,6 @@ export class PersistentVaultCache implements AudioCache {
     };
     this.quota = undefined;
     try {
-      await writeSnapshot(this.adapter, base, 1, restored);
       await writeSnapshot(this.adapter, base, 2, restored);
     } finally {
       this.quota = undefined;
@@ -387,15 +386,11 @@ export class PersistentVaultCache implements AudioCache {
     const checksum = await digest(audio.data);
     const file = `${key}-${checksum}.mp3`;
     const reference = { file, size: audio.data.byteLength, digest: checksum };
-    // Include both metadata slots in the conservative reservation. The same
-    // reservation also covers temporary files left by an interrupted write.
+    // The immutable chunk needs one reference, not two identical snapshots.
     const metadataBytes = new TextEncoder().encode(
-      JSON.stringify({ generation: 1, value: reference }),
+      JSON.stringify({ generation: 2, value: reference }),
     ).byteLength;
-    await this.reserveStorage(
-      folder,
-      audio.data.byteLength + 2 * metadataBytes,
-    );
+    await this.reserveStorage(folder, audio.data.byteLength + metadataBytes);
     await ensureFolder(this.adapter, folder);
     const target = `${folder}/${file}`;
     if (!(await this.adapter.exists(target))) {
@@ -409,7 +404,6 @@ export class PersistentVaultCache implements AudioCache {
     ) {
       throw new Error("Existing unreferenced audio failed verification.");
     }
-    await writeSnapshot(this.adapter, `${folder}/${key}`, 1, reference);
     await writeSnapshot(this.adapter, `${folder}/${key}`, 2, reference);
   }
 
