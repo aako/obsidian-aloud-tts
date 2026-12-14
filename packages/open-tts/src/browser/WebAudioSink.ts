@@ -1,3 +1,4 @@
+import type { MediaAppendRange } from "../player/AudioSink";
 import * as mobx from "mobx";
 import {
   AudioSink,
@@ -21,8 +22,16 @@ export class WebAudioSink implements AudioSink {
   private _sourceBuffer: SourceBuffer;
   private _objectUrl: string | undefined;
   _isPlaying = false;
-  private readonly onAppForeground = (): void => {
-    this.recordPlaybackEvent("foreground");
+  private readonly onAppForeground = (event: Event): void => {
+    this.recordPlaybackEvent(
+      event.type === "visibilitychange"
+        ? document.hidden
+          ? "visibility-hidden"
+          : "visibility-visible"
+        : event.type === "pageshow"
+          ? "page-show"
+          : "window-focus",
+    );
     // Visibility/focus/pageshow can arrive in bursts. Only a real background
     // transition invalidates elapsed foreground time; repeated visible events
     // must not keep extending the deadline of a frozen seek.
@@ -33,6 +42,7 @@ export class WebAudioSink implements AudioSink {
   onPlaybackFailure?: (error: unknown) => void;
   private _isPlaybackStalled = false;
   private stalledAtTime: number | undefined;
+  private waitingBoundaryTime: number | undefined;
   private playbackWatchdog?: ReturnType<typeof setInterval>;
   private lastObservedMediaTime: number | undefined;
   private lastMediaProgressAt: number | undefined;
@@ -46,7 +56,9 @@ export class WebAudioSink implements AudioSink {
     mediaTime: number | null;
     paused: boolean;
     hidden: boolean;
+    target?: number;
   }> = [];
+  private lastInterruption?: unknown;
 
   private readonly pipelineHistory: Array<{
     stage: AudioPipelineStage;
@@ -90,7 +102,18 @@ export class WebAudioSink implements AudioSink {
     return 0;
   }
 
-  private recordPlaybackEvent(event: string): void {
+  recordControlRequest(
+    action: "media-play" | "media-pause" | "media-next" | "media-previous",
+    position?: number,
+  ): void {
+    try {
+      this.recordPlaybackEvent(action, position);
+    } catch {
+      // Diagnostics must never block a media action.
+    }
+  }
+
+  private recordPlaybackEvent(event: string, target?: number): void {
     const value = this._audio.currentTime;
     this.playbackHistory.push({
       event,
@@ -98,12 +121,14 @@ export class WebAudioSink implements AudioSink {
       mediaTime: Number.isFinite(value) ? Math.round(value * 100) / 100 : null,
       paused: this._audio.paused,
       hidden: document.hidden,
+      target:
+        target !== undefined && Number.isFinite(target) ? target : undefined,
     });
     if (this.playbackHistory.length > 40) this.playbackHistory.shift();
   }
 
   /** Numeric media state only: no article text, vault paths, keys, or audio. */
-  getPlaybackDiagnostics(): unknown {
+  private snapshotPlayback() {
     const ranges: Array<{ start: number; end: number }> = [];
     try {
       const buffered = this._sourceBuffer.buffered;
@@ -136,6 +161,33 @@ export class WebAudioSink implements AudioSink {
       events: this.playbackHistory.slice(),
       pipeline: this.pipelineHistory.slice(),
     };
+  }
+
+  getPlaybackDiagnostics(): unknown {
+    return {
+      ...this.snapshotPlayback(),
+      lastInterruption: this.lastInterruption,
+    };
+  }
+
+  /** Preserve failure evidence independently of the rolling live history. */
+  captureInterruption(position?: number, count?: number): void {
+    try {
+      this.recordPlaybackEvent("interruption-reported");
+      this.lastInterruption = {
+        position:
+          position !== undefined && Number.isSafeInteger(position)
+            ? position
+            : undefined,
+        count:
+          count !== undefined && Number.isSafeInteger(count)
+            ? count
+            : undefined,
+        playback: this.snapshotPlayback(),
+      };
+    } catch {
+      // Failure reporting must not alter playback or recovery.
+    }
   }
 
   private resetHealthClock(): void {
@@ -241,9 +293,41 @@ export class WebAudioSink implements AudioSink {
     );
   }
 
+  hasReachedWaitingBoundary(endSeconds: number): boolean {
+    const time = this._audio.currentTime;
+    const waiting = this.waitingBoundaryTime;
+    if (
+      !this._isPlaying ||
+      !this._isPlaybackStalled ||
+      this._audio.paused ||
+      this._audio.seeking ||
+      this._audio.readyState < 2 ||
+      this._sourceBuffer.updating ||
+      waiting === undefined ||
+      !Number.isFinite(endSeconds) ||
+      !Number.isFinite(time)
+    )
+      return false;
+    try {
+      const ranges = this._sourceBuffer.buffered;
+      if (!ranges.length) return false;
+      const end = ranges.end(ranges.length - 1);
+      // Do not use the normal completion margin or trust clock motion
+      // after waiting began. All three boundaries must agree.
+      return (
+        Math.abs(end - endSeconds) <= 0.002 &&
+        Math.abs(time - end) <= 0.002 &&
+        Math.abs(waiting - end) <= 0.002
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private resetStall(): void {
     this._isPlaybackStalled = false;
     this.stalledAtTime = undefined;
+    this.waitingBoundaryTime = undefined;
   }
 
   private restoreAfterStall(): boolean {
@@ -285,9 +369,12 @@ export class WebAudioSink implements AudioSink {
   private nativePlay?: Promise<void>;
   private mediaQueue: Promise<void> = Promise.resolve();
 
-  private enqueueMedia(operation: () => Promise<void>): Promise<void> {
+  private enqueueMedia<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.mediaQueue.then(operation);
-    this.mediaQueue = pending.catch(() => undefined);
+    this.mediaQueue = pending.then(
+      () => undefined,
+      () => undefined,
+    );
     return pending;
   }
 
@@ -316,7 +403,7 @@ export class WebAudioSink implements AudioSink {
     );
   }
 
-  static async create(): Promise<WebAudioSink> {
+  static async create(maxBufferBehindSeconds = 60): Promise<WebAudioSink> {
     const preferMMS = false;
     const managedMediaSource = (window as WindowWithManagedMediaSource)
       .ManagedMediaSource;
@@ -339,12 +426,16 @@ export class WebAudioSink implements AudioSink {
 
     const sourceBuffer = audioSource.addSourceBuffer("audio/mpeg");
     await onceBuffUpdateEnd(sourceBuffer);
-    const sink = new WebAudioSink(audio, sourceBuffer);
+    const sink = new WebAudioSink(audio, sourceBuffer, maxBufferBehindSeconds);
     sink._objectUrl = objectUrl;
     return sink;
   }
 
-  constructor(_audio: HTMLAudioElement, _sourceBuffer: SourceBuffer) {
+  constructor(
+    _audio: HTMLAudioElement,
+    _sourceBuffer: SourceBuffer,
+    private readonly maxBufferBehindSeconds = 60,
+  ) {
     this._audio = _audio;
     this._sourceBuffer = _sourceBuffer;
     mobx.makeObservable(this, {
@@ -407,11 +498,21 @@ export class WebAudioSink implements AudioSink {
     }
   }
 
+  observePlaybackTime(listener: () => void): () => void {
+    this._audio.addEventListener("timeupdate", listener);
+    this._audio.addEventListener("seeked", listener);
+    return () => {
+      this._audio.removeEventListener("timeupdate", listener);
+      this._audio.removeEventListener("seeked", listener);
+    };
+  }
+
   get currentTime(): number {
     return this._audio.currentTime;
   }
 
   set currentTime(value: number) {
+    this.recordPlaybackEvent("native-seek-request", value);
     this._audio.currentTime = value;
   }
 
@@ -442,7 +543,7 @@ export class WebAudioSink implements AudioSink {
   switchMedia(data: ArrayBuffer): Promise<void> {
     return this.enqueueMedia(() => this.switchMediaNow(data)).catch(
       (error: unknown) => {
-        this.handleMediaBufferFailure();
+        this.handleMediaBufferFailure(error);
         throw error;
       },
     );
@@ -466,17 +567,28 @@ export class WebAudioSink implements AudioSink {
     this._updateTrackStatus();
   }
 
-  appendMedia(data: ArrayBuffer): Promise<void> {
+  appendMedia(data: ArrayBuffer): Promise<MediaAppendRange | void> {
     return this.enqueueMedia(() => this.appendMediaNow(data)).catch(
       (error: unknown) => {
-        this.handleMediaBufferFailure();
+        this.handleMediaBufferFailure(error);
         throw error;
       },
     );
   }
 
-  private handleMediaBufferFailure(): void {
+  private handleMediaBufferFailure(error: unknown): void {
+    const name = error instanceof Error ? error.name : "unknown";
+    const safeName = [
+      "QuotaExceededError",
+      "InvalidStateError",
+      "AbortError",
+      "NotSupportedError",
+      "TypeError",
+    ].includes(name)
+      ? name
+      : "other";
     this.recordPlaybackEvent("buffer-operation-failed");
+    this.recordPlaybackEvent(`buffer-failure-${safeName}`);
     this.pause();
     this.onPlaybackFailure?.(
       new Error(
@@ -485,38 +597,73 @@ export class WebAudioSink implements AudioSink {
     );
   }
 
-  private async appendMediaNow(data: ArrayBuffer): Promise<void> {
+  private async appendMediaNow(
+    data: ArrayBuffer,
+  ): Promise<MediaAppendRange | void> {
     await onceBuffUpdateEnd(this._sourceBuffer);
+    // Free played media before append, when WebKit still has capacity for
+    // bookkeeping. Never trim the current or future audio.
+    await this._evictOldBufferData();
     const buffered = this._sourceBuffer.buffered;
+    const start = buffered.length > 0 ? buffered.end(buffered.length - 1) : 0;
     if (buffered.length > 0) {
-      this._sourceBuffer.timestampOffset = buffered.end(buffered.length - 1);
+      this._sourceBuffer.timestampOffset = start;
       await onceBuffUpdateEnd(this._sourceBuffer);
     }
-    this._sourceBuffer.appendBuffer(data);
+    try {
+      this._sourceBuffer.appendBuffer(data);
+    } catch (error) {
+      // A synchronous quota rejection happens before append starts. Retry
+      // once only after an actual safe eviction. Async errors remain ambiguous.
+      if (
+        typeof error !== "object" ||
+        error === null ||
+        !("name" in error) ||
+        error.name !== "QuotaExceededError" ||
+        !(await this._evictOldBufferData(5))
+      )
+        throw error;
+      this.recordPlaybackEvent("buffer-quota-retry");
+      this._sourceBuffer.appendBuffer(data);
+    }
     await onceBuffUpdateEnd(this._sourceBuffer);
-    await this._evictOldBufferData();
+    const updated = this._sourceBuffer.buffered;
+    const last = updated.length - 1;
+    const end = last >= 0 ? updated.end(last) : start;
+    const contiguous = last >= 0 && updated.start(last) <= start + 0.002;
     this.loopCheckCompletion();
     this._updateTrackStatus();
+    if (contiguous && Number.isFinite(end) && end > start)
+      return { start, end };
   }
 
-  private static readonly MAX_BUFFER_BEHIND_SECS = 60;
-
-  private async _evictOldBufferData(): Promise<void> {
+  private async _evictOldBufferData(
+    keepBehind = this.maxBufferBehindSeconds,
+  ): Promise<boolean> {
     try {
       const buffered = this._sourceBuffer.buffered;
-      if (buffered.length === 0 || this.isPlaybackStalled) return;
+      if (
+        buffered.length === 0 ||
+        this.isPlaybackStalled ||
+        this._audio.seeking ||
+        this._sourceBuffer.updating ||
+        this.hasInvalidNativePosition()
+      )
+        return false;
 
       const currentTime = this._audio.currentTime;
       const bufferStart = buffered.start(0);
-      const behindAmount = currentTime - bufferStart;
-
-      if (behindAmount > WebAudioSink.MAX_BUFFER_BEHIND_SECS) {
-        const removeEnd = currentTime - WebAudioSink.MAX_BUFFER_BEHIND_SECS;
-        this._sourceBuffer.remove(bufferStart, removeEnd);
-        await onceBuffUpdateEnd(this._sourceBuffer);
-      }
+      const removeEnd = currentTime - keepBehind;
+      if (!Number.isFinite(removeEnd) || removeEnd <= bufferStart) return false;
+      this._sourceBuffer.remove(bufferStart, removeEnd);
+      await onceBuffUpdateEnd(this._sourceBuffer);
+      return (
+        this._sourceBuffer.buffered.length > 0 &&
+        this._sourceBuffer.buffered.start(0) > bufferStart
+      );
     } catch (e) {
       console.warn("Failed to evict old SourceBuffer data:", e);
+      return false;
     }
   }
 
@@ -530,6 +677,7 @@ export class WebAudioSink implements AudioSink {
   }
 
   private async clearMediaNow(): Promise<void> {
+    this.recordPlaybackEvent("buffer-reset");
     this.resetStall();
     await onceBuffUpdateEnd(this._sourceBuffer);
     if (this._sourceBuffer.buffered.length > 0) {
@@ -664,8 +812,11 @@ export class WebAudioSink implements AudioSink {
       !this._isPlaybackStalled
     ) {
       this._isPlaybackStalled = true;
-      if (Number.isFinite(this._audio.currentTime))
+      if (Number.isFinite(this._audio.currentTime)) {
         this.stalledAtTime = this._audio.currentTime;
+        if (event.type === "waiting" && !this._audio.seeking)
+          this.waitingBoundaryTime = this.stalledAtTime;
+      }
     }
     if (event.type === "error" || event.type === "emptied") {
       this.resetStall();
@@ -694,6 +845,7 @@ export class WebAudioSink implements AudioSink {
 
   _onseeked = (): void => {
     this.recordPlaybackEvent("seeked");
+    this.waitingBoundaryTime = undefined;
     // Never convert a native seek into a second implicit seek. A target
     // outside retained audio must be handled by the chunk controller or
     // surfaced as a stall, not silently clamped to a different sentence.

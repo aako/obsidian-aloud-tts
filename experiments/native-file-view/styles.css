@@ -1,0 +1,4 @@
+.aloud-native-probe { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; }
+.aloud-native-probe-toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.aloud-native-probe-toolbar span { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.aloud-native-probe-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }

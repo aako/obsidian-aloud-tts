@@ -6,14 +6,20 @@ export type PlaybackDisclosurePage =
   | "sentence"
   | "speed"
   | "more"
-  | "engine"
+  | "reading"
+  | "prepare"
+  | "render"
+  | "advanced"
   | "diagnostics";
 
 const titles: Record<PlaybackDisclosurePage, string> = {
   sentence: "Go to Sentence",
   speed: "Playback Speed",
   more: "Listening Options",
-  engine: "Playback Engine",
+  reading: "Read from",
+  prepare: "Prepare Audio",
+  render: "Audio Preparation",
+  advanced: "Advanced",
   diagnostics: "Playback Diagnostics",
 };
 
@@ -143,7 +149,11 @@ export function PlaybackDisclosure({
         {onBack && (
           <button
             type="button"
-            aria-label="Back to listening options"
+            aria-label={
+              page === "diagnostics"
+                ? "Back to advanced"
+                : "Back to listening options"
+            }
             onClick={onBack}
           >
             <TransportIcon icon="chevron-left" />

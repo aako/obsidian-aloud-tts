@@ -424,6 +424,10 @@ export class ChunkLoader {
       throw new AudioConversionRequiresRecovery();
     }
 
+    // Temporary synthesis stays in the bounded playback cache. Explicit
+    // recording saves are owned by the article library, not this loader.
+    if (options.audioPersistence === "temporary") return playable;
+
     // A storage failure is NOT a synthesis failure: retrying the whole
     // request would make another paid API call after audio was received.
     try {
@@ -618,6 +622,7 @@ export function maxRetriesForRequest(
   options: TTSModelOptions,
   currentProvider: string,
 ): number {
+  if (options.audioPersistence === "temporary") return 0;
   const provider = options.modelProvider ?? currentProvider;
   return provider === "azure" || provider === "speechify" ? 0 : 3;
 }

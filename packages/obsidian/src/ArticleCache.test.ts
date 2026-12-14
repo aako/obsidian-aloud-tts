@@ -2,13 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
-import { ArticleCache, nextPreparationIndex } from "./ArticleCache";
+import {
+  ArticleCache,
+  nextPreparationIndex,
+  playlistSentenceAtTime,
+} from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
+import { migrateRecordedPosition } from "./ArticleManifest";
 
 const text =
   "A sufficiently long opening sentence about persistent reading. Another long sentence about offline listening.";
 
-function fixture() {
+function fixture(isSourceExcluded: (path: string) => boolean = () => false) {
   const files = new Map<string, string>();
   const folders = new Set<string>();
   const adapter = {
@@ -63,8 +68,9 @@ function fixture() {
     () => 500,
   );
   vi.spyOn(vault, "saveAudio").mockResolvedValue(undefined);
-  const manager = new ArticleCache(system, vault, async () => text);
-  return { manager, adapter, call, files, cached };
+  const readNote = vi.fn(async () => text);
+  const manager = new ArticleCache(system, vault, readNote, isSourceExcluded);
+  return { manager, adapter, call, files, cached, readNote };
 }
 
 const managers: ArticleCache[] = [];
@@ -73,7 +79,483 @@ afterEach(async () => {
 });
 
 describe("article pre-caching", () => {
-  it("routes only matching complete saved readings to prepared playback", async () => {
+  it("does not automatically persist temporary audio but permits an explicit save", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    vi.spyOn(manager.system.ttsModel, "convertToOptions").mockReturnValue({
+      model: "local",
+      audioPersistence: "temporary",
+    });
+    const opts = {
+      text,
+      filename: "Local.md",
+      sourcePath: "Local.md",
+      start: 0,
+      end: text.length,
+    };
+    expect(manager.usesTemporaryAudio()).toBe(true);
+    const job = await manager.prepare(opts);
+    await manager.start(job, false, () => true);
+    expect(call).not.toHaveBeenCalled();
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(call).toHaveBeenCalledTimes(job.chunks.length);
+    expect(manager.vault.saveAudio).toHaveBeenCalledTimes(job.chunks.length);
+    expect(manager.system.storage.saveAudio).not.toHaveBeenCalled();
+  });
+
+  it("migrates only unique unchanged chunks after source edits", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const original = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const edited = "A new introductory sentence that is long enough. " + text;
+    const next = await manager.prepare({
+      text: edited,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: edited.length,
+    });
+    expect(migrateRecordedPosition(original, next, 1)).toBe(2);
+    const ambiguous = {
+      ...next,
+      chunks: [...next.chunks, original.chunks[1]],
+    };
+    expect(migrateRecordedPosition(original, ambiguous, 1)).toBeUndefined();
+    expect(migrateRecordedPosition(original, next, 99)).toBeUndefined();
+  });
+
+  it("reviews changed notes without rendering and retains the old recording", async () => {
+    const { manager, call, cached, readNote } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const original = await manager.prepare(opts);
+    for (const chunk of buildTrack(opts, "sentence").chunks)
+      cached.set(chunk.text, { data: new ArrayBuffer(4), format: "mp3" });
+    await manager.start(original, false, () => true);
+    const edited = text.replace("persistent reading", "literary criticism");
+    readNote.mockResolvedValue(edited);
+    const next = await manager.prepareCurrentRevision(original);
+    const estimate = await manager.estimate(next);
+    expect(manager.revisionBaseline(next)).toBe(original);
+    expect(estimate.revision).toEqual({
+      compatibleCached: 1,
+      changedCached: 0,
+      changedMissing: 1,
+    });
+    expect(estimate.requests).toBe(1);
+    expect(original.state).toBe("complete");
+    expect(call).not.toHaveBeenCalled();
+    await expect(
+      manager.start(next, false, undefined, false, {
+        requests: 0,
+        additionalCharacters: 0,
+      }),
+    ).rejects.toThrow("Verify again");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("persists a deduplicated queue without dispatching paid work", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Queued.md",
+      sourcePath: "Queued.md",
+      start: 0,
+      end: text.length,
+    });
+    const estimate = await manager.estimate(job);
+    await manager.queueForLater(job, estimate);
+    await manager.queueForLater(job, estimate);
+    expect(manager.queuedJobs).toEqual([job]);
+    expect(call).not.toHaveBeenCalled();
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    await reopened.load();
+    expect(reopened.queuedJobs.map((item) => item.id)).toEqual([job.id]);
+    expect(call).not.toHaveBeenCalled();
+    await reopened.removeFromQueue(reopened.queuedJobs[0]);
+    expect(reopened.queuedJobs).toHaveLength(0);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("persists pins and refuses deletion of pinned recordings", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Pinned.md",
+      sourcePath: "Pinned.md",
+      start: 0,
+      end: text.length,
+    });
+    const remove = vi.spyOn(manager.vault, "removeChunks");
+    await manager.setPinned(job, true);
+    await expect(manager.deleteAudio(job)).rejects.toThrow("Unpin");
+    expect(remove).not.toHaveBeenCalled();
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    await reopened.load();
+    expect(reopened.jobs[0].pinned).toBe(true);
+    await reopened.setPinned(reopened.jobs[0], false);
+    expect(reopened.jobs[0].pinned).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("runs a queued job only on explicit request and clears its completed entry", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Queued.md",
+      sourcePath: "Queued.md",
+      start: 0,
+      end: text.length,
+    });
+    const estimate = await manager.estimate(job);
+    await manager.queueForLater(job, estimate);
+    expect(call).not.toHaveBeenCalled();
+    await expect(manager.runNextQueued("wrong-job")).rejects.toThrow(
+      "Queue changed",
+    );
+    expect(call).not.toHaveBeenCalled();
+    await manager.runNextQueued(job.id);
+    expect(call).toHaveBeenCalledTimes(estimate.requests);
+    expect(job.state).toBe("complete");
+    expect(manager.queuedJobs).toHaveLength(0);
+  });
+
+  it("runs an explicitly approved queue in order and stops at a stale job", async () => {
+    const { manager, call, readNote } = fixture();
+    managers.push(manager);
+    const jobs = [];
+    for (const path of ["First.md", "Second.md", "Third.md"]) {
+      const job = await manager.prepare({
+        text,
+        filename: path,
+        sourcePath: path,
+        start: 0,
+        end: text.length,
+      });
+      await manager.queueForLater(job, await manager.estimate(job));
+      jobs.push(job);
+    }
+    const [first, second, third] = jobs;
+    readNote.mockImplementation(async (path?: string) =>
+      path === second.path ? "Changed note." : text,
+    );
+    await expect(
+      manager.runQueuedBatch(jobs.map((job) => job.id)),
+    ).rejects.toThrow("Article changed");
+    expect(first.state).toBe("complete");
+    expect(second.state).toBe("failed");
+    expect(third.state).toBe("paused");
+    expect(manager.queuedJobs).toEqual([second, third]);
+    expect(manager.isBusy).toBe(false);
+    expect(call).toHaveBeenCalledTimes(first.chunks.length);
+  });
+
+  it("loads the ios.57 article manifest without a migration or regeneration", async () => {
+    const { manager, adapter, call, readNote } = fixture();
+    managers.push(manager);
+    const legacy = {
+      id: "abc123",
+      path: "Old.md",
+      start: 0,
+      end: 100,
+      fingerprint: "legacy-fingerprint",
+      voice: "legacy-voice",
+      chunkType: "sentence",
+      chunks: [
+        { key: "abc456", size: 4, state: "cached" },
+        { key: "def789", size: 4, state: "cached" },
+      ],
+      state: "complete",
+      message: "Complete.",
+      generation: 3,
+    };
+    await adapter.mkdir(manager.vault.folder);
+    await adapter.write(
+      `${manager.vault.folder}/article-abc123.a.json`,
+      JSON.stringify({ generation: 3, value: legacy }),
+    );
+    vi.mocked(adapter.write).mockClear();
+    await manager.load();
+    expect(manager.jobs).toHaveLength(1);
+    const job = manager.jobs[0];
+    expect(job).toMatchObject({
+      id: legacy.id,
+      chunks: legacy.chunks,
+      state: legacy.state,
+    });
+    expect(job.pinned).toBeUndefined();
+    expect(job.queue).toBeUndefined();
+    const read = vi
+      .spyOn(manager.vault, "getAudioByKey")
+      .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
+    const source = manager.recordedSource(job);
+    expect(await source.read(0)).not.toBeNull();
+    expect(await source.read(1)).not.toBeNull();
+    expect(read.mock.calls).toEqual([["abc456"], ["def789"]]);
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(readNote).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("recovers missing recorded timing and exact source offsets in one verification", async () => {
+    const { manager, adapter, call, readNote } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const frame = new Uint8Array(288);
+    frame.set([255, 243, 164, 192]);
+    const read = vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: frame.buffer,
+      format: "mp3",
+    });
+    const expected = buildTrack(opts, "sentence").chunks;
+    expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
+      expected.map(({ start, end }) => ({ start, end })),
+    );
+    // Simulate manifests written before offsets were saved during preparation.
+    for (const chunk of job.chunks) {
+      chunk.state = "cached";
+      delete chunk.start;
+      delete chunk.end;
+    }
+    vi.mocked(adapter.write).mockClear();
+    const progress = vi.fn();
+    expect(await manager.verifyRecording(job, progress)).toEqual({
+      available: job.chunks.length,
+      total: job.chunks.length,
+      alignment: "aligned",
+    });
+    expect(job.chunks.map(({ start, end }) => ({ start, end }))).toEqual(
+      expected.map(({ start, end }) => ({ start, end })),
+    );
+    expect(job.chunks.map((chunk) => chunk.duration)).toEqual(
+      expected.map(() => 576 / 24000),
+    );
+    expect(read).toHaveBeenCalledTimes(job.chunks.length);
+    expect(readNote).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith(
+      job.chunks.length,
+      job.chunks.length,
+    );
+    expect(adapter.write).toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+    vi.mocked(adapter.write).mockClear();
+    await manager.verifyRecording(job);
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(readNote).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not guess offsets when the saved audio keys differ", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    for (const chunk of job.chunks) {
+      delete chunk.start;
+      delete chunk.end;
+    }
+    job.chunks[0].key = "abcdef";
+    vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: new ArrayBuffer(4),
+      format: "mp3",
+    });
+    expect(await manager.verifyRecording(job)).toMatchObject({
+      alignment: "identity-mismatch",
+    });
+    expect(job.chunks.every((chunk) => chunk.start === undefined)).toBe(true);
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(
+      true,
+    );
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not commit partial metadata when verification is cancelled", async () => {
+    const { manager, adapter, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    const frame = new Uint8Array(288);
+    frame.set([255, 243, 164, 192]);
+    for (const chunk of job.chunks) chunk.state = "cached";
+    vi.spyOn(manager.vault, "getAudioByKey").mockResolvedValue({
+      data: frame.buffer,
+      format: "mp3",
+    });
+    vi.mocked(adapter.write).mockClear();
+    const controller = new AbortController();
+    await expect(
+      manager.verifyRecording(job, () => controller.abort(), controller.signal),
+    ).rejects.toThrow();
+    expect(job.chunks.every((chunk) => chunk.duration === undefined)).toBe(
+      true,
+    );
+    expect(adapter.write).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("reads historical playback by ordered keys and rechecks exclusions", async () => {
+    let excluded = false;
+    const { manager, call, readNote } = fixture(() => excluded);
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    const source = manager.recordedSource(job);
+    readNote.mockRejectedValue(new Error("Note unavailable"));
+    const read = vi
+      .spyOn(manager.vault, "getAudioByKey")
+      .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
+    expect(await source.read(1)).not.toBeNull();
+    expect(read).toHaveBeenCalledWith(job.chunks[1].key);
+    excluded = true;
+    await expect(source.read(0)).rejects.toThrow("context changed");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("blocks excluded articles before preparing or dispatching synthesis", async () => {
+    let excluded = false;
+    const { manager, call } = fixture(() => excluded);
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Private.md",
+      sourcePath: "Private.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    excluded = true;
+    await expect(manager.prepare(opts)).rejects.toThrow("excluded");
+    await expect(manager.start(job)).rejects.toThrow("excluded");
+    expect(call).not.toHaveBeenCalled();
+    excluded = false;
+    expect(await manager.prepare(opts)).toBe(job);
+  });
+
+  it("reuses a complete Speechify article when only unrelated rules change", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 0,
+    });
+    let rules = "";
+    vi.spyOn(manager.system.ttsModel, "convertToOptions").mockImplementation(
+      () => ({
+        model: "simba-3.2",
+        voice: "reader",
+        ...(rules ? { speechifyPronunciations: rules } : {}),
+      }),
+    );
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const audio = buildTrack(opts, "sentence");
+    for (const chunk of audio.chunks)
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+      });
+    const original = await manager.prepare(opts);
+    await manager.start(original, false, () => true);
+    expect(original.state).toBe("complete");
+
+    rules = "Lacan = ipa: /l ə k ˈɑː n/";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(await manager.playbackOptions(original)).toEqual(opts);
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, isPlaying: true, position: 1 },
+    });
+    expect(manager.completedJobForActiveReading()).toBe(original);
+
+    // The word "reading" occurs in the first sentence only.
+    rules += "\nreading = reed ing";
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    expect(manager.completedJobForActiveReading()).toBeUndefined();
+    await expect(manager.playbackOptions(original)).rejects.toThrow(
+      "pronunciation changed",
+    );
+    const revised = await manager.prepare(opts);
+    expect(revised.id).not.toBe(original.id);
+    expect(revised.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(revised.chunks[1].key).toBe(original.chunks[1].key);
+    rules += "\nanotherunusedword = unused";
+    expect(await manager.prepare(opts)).toBe(revised);
+
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(2);
+
+    // ios.57 language overrides must obey the same revision semantics.
+    rules = "Lacan = lang: fr-FR";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.completedJobForReading(opts)).toBe(original);
+    rules += "\nreading = lang: fr-FR";
+    const localized = await manager.prepare(opts);
+    expect(localized.chunks[0].key).not.toBe(original.chunks[0].key);
+    expect(localized.chunks[1].key).toBe(original.chunks[1].key);
+    expect(manager.completedJobForReading(opts)).toBeUndefined();
+    rules = "";
+    expect(await manager.prepare(opts)).toBe(original);
+    expect(manager.jobs).toHaveLength(3);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("routes only matching complete saved readings to cache-only playback", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
     const opts = {
@@ -102,6 +584,57 @@ describe("article pre-caching", () => {
       manager.completedJobForReading({ ...opts, end: text.length - 1 }),
     ).toBeUndefined();
     expect(call).toHaveBeenCalledTimes(requests);
+  });
+
+  it("persists verified timing in article jobs and derives offsets without audio reads on reopen", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const vault = manager.vault;
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const track = buildTrack(opts);
+    const active = { audio: track, position: 0 } as NonNullable<
+      AudioSystem["audioStore"]["activeText"]
+    >;
+    manager.system.audioStore.activeText = active;
+    const key = job.chunks[0].key;
+    job.chunks[0].key = "bad";
+    expect(manager.activePlaylist(active)).toBeUndefined();
+    manager.recordVerifiedAppend(active, 0, "bad", 10);
+    expect(job.chunks[0].duration).toBeUndefined();
+    job.chunks[0].key = key;
+    manager.recordVerifiedAppend(active, 1, job.chunks[1].key, 2.5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, "wrong-key", 5);
+    expect(manager.activePlaylist(active)?.duration).toBe(0);
+    manager.recordVerifiedAppend(active, 0, job.chunks[0].key, 1.25);
+    await manager.stop();
+
+    const reopened = new ArticleCache(
+      manager.system,
+      manager.vault,
+      async () => text,
+    );
+    managers.push(reopened);
+    const reads = vi.spyOn(vault, "getAudio");
+    await reopened.load();
+    const timeline = reopened.activePlaylist(active)!;
+    expect(timeline).toMatchObject({
+      starts: [0, 1.25],
+      duration: 3.75,
+      complete: true,
+      verifiedOffline: false,
+    });
+    expect(playlistSentenceAtTime(timeline, 1.25)).toBe(1);
+    expect(playlistSentenceAtTime(timeline, 3.8)).toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("prioritizes the current listening path and fills earlier gaps", () => {
@@ -156,6 +689,122 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("guards inline render controls by exact active job and never overrides budget", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    Object.assign(manager.system.audioStore, {
+      activeText: { audio, position: 0, isPlaying: false },
+    });
+    expect(manager.activePreparationControls()).toMatchObject({
+      id: job.id,
+      canPause: false,
+      canResume: true,
+    });
+    const start = vi.spyOn(manager, "start").mockResolvedValue(undefined);
+    await expect(
+      manager.controlActivePreparation("other", "resume"),
+    ).rejects.toThrow("Reading changed");
+    expect(start).not.toHaveBeenCalled();
+    await manager.controlActivePreparation(job.id, "resume");
+    expect(start).toHaveBeenCalledWith(job);
+    Object.assign(manager.system.audioStore, { activeText: null });
+    expect(manager.activePreparationControls()).toBeUndefined();
+    await expect(
+      manager.controlActivePreparation(job.id, "pause"),
+    ).rejects.toThrow("Reading changed");
+  });
+
+  it("batches article checkpoints without batching original audio saves", async () => {
+    const { manager, adapter, call, cached, readNote } = fixture();
+    managers.push(manager);
+    const source = Array.from(
+      { length: 25 },
+      (_, index) => `Distinct sentence number ${index} about the article.`,
+    ).join(" ");
+    readNote.mockResolvedValue(source);
+    const opts = {
+      text: source,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: source.length,
+    };
+    const job = await manager.prepare(opts);
+    const chunks = buildTrack(opts, "sentence").chunks;
+    expect(chunks).toHaveLength(25);
+    for (const chunk of chunks)
+      cached.set(chunk.text, { data: new ArrayBuffer(4), format: "mp3" });
+    vi.mocked(adapter.write).mockClear();
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("complete");
+    expect(manager.vault.saveAudio).toHaveBeenCalledTimes(25);
+    // Start, ten, twenty, and completion. The MP3 saves are not batched.
+    expect(adapter.write).toHaveBeenCalledTimes(4);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not write a freshly verified persistent chunk twice", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    for (const [index, chunk] of audio.chunks.entries()) {
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+        verifiedCacheKey: job.chunks[index].key,
+      });
+    }
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("complete");
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not mark audio saved in a changed vault folder", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const folder = vi.spyOn(manager.vault, "folder", "get");
+    vi.mocked(manager.system.storage.getAudio).mockImplementationOnce(
+      async () => {
+        folder.mockReturnValue("Other cache");
+        return {
+          data: new ArrayBuffer(4),
+          format: "mp3",
+          verifiedCacheKey: job.chunks[0].key,
+        };
+      },
+    );
+    await manager.start(job, false, () => true);
+    expect(job.state).toBe("failed");
+    expect(job.chunks[0].state).not.toBe("cached");
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("does not mark an interrupted pass complete from old job records", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);
@@ -182,38 +831,6 @@ describe("article pre-caching", () => {
     });
     await manager.start(job, false, () => keepGoing);
     expect(job.state).toBe("paused");
-    expect(call).not.toHaveBeenCalled();
-  });
-
-  it("prepares WAV only from verified persistent audio without synthesis", async () => {
-    const { manager, call } = fixture();
-    managers.push(manager);
-    const job = await manager.prepare({
-      text,
-      filename: "Article.md",
-      sourcePath: "Article.md",
-      start: 0,
-      end: text.length,
-    });
-    const read = vi.spyOn(manager.vault, "getAudio").mockResolvedValue({
-      data: new ArrayBuffer(4),
-      format: "mp3",
-    });
-    const decode = vi.fn().mockResolvedValue({
-      length: 2,
-      duration: 2 / 8000,
-      sampleRate: 8000,
-      numberOfChannels: 1,
-      getChannelData: () => new Float32Array(2),
-    });
-    Object.assign(manager.system, { audioSink: { decodeAudioData: decode } });
-    const result = await manager.prepareCachedWav(job);
-    expect(result.chunks).toHaveLength(job.chunks.length);
-    expect(read).toHaveBeenCalledTimes(job.chunks.length);
-    expect(read.mock.calls.every((args) => args[3] === false)).toBe(true);
-    expect(call).not.toHaveBeenCalled();
-    read.mockResolvedValue(null);
-    await expect(manager.prepareCachedWav(job)).rejects.toThrow("unavailable");
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -262,7 +879,10 @@ describe("article pre-caching", () => {
         bufferedAheadSeconds: 10,
         isPlaybackStalled: false,
       };
-      Object.assign(manager.system.settings, { playbackSpeed: 1 });
+      Object.assign(manager.system.settings, {
+        playbackSpeed: 1,
+        autoRenderArticle: true,
+      });
       Object.assign(manager.system, { audioSink: sink });
       Object.assign(manager.system.audioStore, {
         activeText: { audio: selected, isPlaying: true, position: 0 },
@@ -276,10 +896,19 @@ describe("article pre-caching", () => {
       await manager.maybeCacheActiveArticle();
       expect(start).not.toHaveBeenCalled();
       sink.bufferedAheadSeconds = 65;
+      Object.assign(manager.system.settings, { autoRenderArticle: false });
+      await manager.maybeCacheActiveArticle();
+      expect(start).not.toHaveBeenCalled();
+      expect(manager.jobs).toHaveLength(0);
+      Object.assign(manager.system.settings, { autoRenderArticle: true });
       await manager.maybeCacheActiveArticle();
       await manager.maybeCacheActiveArticle();
       expect(start).toHaveBeenCalledOnce();
       expect(manager.jobs).toHaveLength(1);
+      const keepGoing = start.mock.calls[0][2];
+      expect(keepGoing?.()).toBe(true);
+      Object.assign(manager.system.settings, { autoRenderArticle: false });
+      expect(keepGoing?.()).toBe(false);
     } finally {
       hidden.mockRestore();
     }
@@ -300,8 +929,54 @@ describe("article pre-caching", () => {
     expect(job.state).toBe("paused");
   });
 
-  it("plans a complete article without calling the speech provider", async () => {
+  it("preserves shared source chunks when deleting selected audio", async () => {
     const { manager, call } = fixture();
+    managers.push(manager);
+    const article = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const first = await manager.prepare(article);
+    const shared = await manager.prepare({
+      ...article,
+      sourcePath: "Shared.md",
+    });
+    const otherText = "A completely unrelated passage about orchestras.";
+    const other = await manager.prepare({
+      ...article,
+      sourcePath: "Other.md",
+      text: otherText,
+      end: otherText.length,
+    });
+    for (const job of [first, shared, other]) {
+      job.state = "complete";
+      for (const chunk of job.chunks) chunk.state = "cached";
+    }
+    const generation = other.generation;
+    const remove = vi.spyOn(manager.vault, "removeChunks");
+    remove.mockResolvedValue(undefined);
+    const clear = vi.spyOn(manager.vault, "clearPrepared");
+    clear.mockResolvedValue(undefined);
+    await manager.deleteAudio(first);
+    expect(remove).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledWith(new Set([first.id]));
+    expect(first.state).toBe("complete");
+    expect(shared.state).toBe("complete");
+    expect(other.state).toBe("complete");
+    expect(other.generation).toBe(generation);
+    expect(other.chunks.every((chunk) => chunk.state === "cached")).toBe(true);
+    await manager.deleteAudio(other);
+    expect(remove).toHaveBeenCalledWith(other.chunks.map((chunk) => chunk.key));
+    expect(other.state).toBe("paused");
+    expect(shared.state).toBe("complete");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("plans a complete article without calling the speech provider", async () => {
+    const { manager, call, readNote } = fixture();
     managers.push(manager);
     const job = await manager.prepare({
       text,
@@ -316,6 +991,7 @@ describe("article pre-caching", () => {
     expect(estimate.characters).toBeGreaterThan(0);
     expect(estimate.persistentCached).toBe(0);
     expect(estimate.localOnlyCached).toBe(0);
+    expect(readNote).toHaveBeenCalledTimes(2);
     expect(call).not.toHaveBeenCalled();
     expect(job.state).toBe("paused");
   });
