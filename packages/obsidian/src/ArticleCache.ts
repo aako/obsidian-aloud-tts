@@ -518,7 +518,7 @@ export class ArticleCache {
       undefined,
     private sourceRevision?: (path: string) => string | undefined,
   ) {
-    this.loader = new ChunkLoader({ system, recording: true });
+    this.loader = new ChunkLoader({ system });
     mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(
       this,
       {

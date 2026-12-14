@@ -13,8 +13,6 @@ export interface AudioCache {
     text: string,
     settings: TTSModelOptions,
     audio: AudioData,
-    /** Article rendering can await permanent storage; live playback cannot. */
-    recording?: boolean,
   ): Promise<AudioData | void>;
   /** Optional crash-recovery guard (used by Obsidian Speechify only). */
   checkSynthesisAllowed?(

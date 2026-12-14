@@ -145,7 +145,7 @@ describe("ObsidianPlayer", () => {
       }
     });
 
-    it("writes generated audio locally first and queues a shared vault copy", async () => {
+    it("writes generated audio to the permanent vault", async () => {
       const settingsStore = await createTestSettingsStore();
       const localWrites: Array<string> = [];
       const persistent = {
@@ -167,7 +167,7 @@ describe("ObsidianPlayer", () => {
         format: "mp3" as const,
       };
       await cache.saveAudio("First sentence.", options, audio);
-      // Shared saves drain on unload, and never trigger another paid request.
+      // Permanent saves finish before returning and require no paid retry.
       await cache.destroy();
       expect(persistent.saveAudio).toHaveBeenCalledOnce();
       expect(persistent.saveAudio).toHaveBeenCalledWith(
@@ -178,7 +178,7 @@ describe("ObsidianPlayer", () => {
       expect(localWrites).toEqual(["shared:First sentence."]);
     });
 
-    it("writes only the permanent copy for successful article rendering", async () => {
+    it("writes only the permanent copy for successful synthesis", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });
       const writeBinary = vi.fn();
@@ -202,7 +202,7 @@ describe("ObsidianPlayer", () => {
       };
       const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
       try {
-        expect(await cache.saveAudio("Sentence.", options, audio, true)).toBe(
+        expect(await cache.saveAudio("Sentence.", options, audio)).toBe(
           stored,
         );
         expect(persistent.saveAudio).toHaveBeenCalledOnce();
@@ -213,7 +213,7 @@ describe("ObsidianPlayer", () => {
       }
     });
 
-    it("keeps a local recovery copy when article persistence fails", async () => {
+    it("keeps a local recovery copy when permanent persistence fails", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });
       const writeBinary = vi.fn().mockResolvedValue(undefined);
@@ -235,7 +235,7 @@ describe("ObsidianPlayer", () => {
       };
       const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
       try {
-        await cache.saveAudio("Sentence.", options, audio, true);
+        await cache.saveAudio("Sentence.", options, audio);
         expect(persistent.saveAudio).toHaveBeenCalledOnce();
         expect(writeBinary).toHaveBeenCalledOnce();
         expect(writeBinary.mock.calls[0][1]).toBe(audio.data);
@@ -245,7 +245,7 @@ describe("ObsidianPlayer", () => {
       }
     });
 
-    it("reports actual shared-vault completion separately from the local save", async () => {
+    it("reports actual permanent-write start and completion", async () => {
       const settingsStore = await createTestSettingsStore();
       let release: (() => void) | undefined;
       const persistent = {
@@ -264,21 +264,26 @@ describe("ObsidianPlayer", () => {
         undefined,
         record,
       );
-      await cache.saveAudio(
+      const saving = cache.saveAudio(
         "Hello.",
         { model: "test", voice: "reader" },
         { data: new ArrayBuffer(4), format: "mp3" },
       );
-      expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start"]);
-      release?.();
-      await cache.destroy();
+      try {
+        await vi.waitFor(() => expect(release).toBeDefined());
+        expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start"]);
+      } finally {
+        release?.();
+        await saving;
+        await cache.destroy();
+      }
       expect(record.mock.calls.map((entry) => entry[1])).toEqual([
         "start",
         "ok",
       ]);
     });
 
-    it("does not block local playback on slow or failing shared-cache writes", async () => {
+    it("joins concurrent saves and waits for the durable copy", async () => {
       const settingsStore = await createTestSettingsStore();
       let release: ((value: void) => void) | undefined;
       const persistent = {
@@ -299,13 +304,21 @@ describe("ObsidianPlayer", () => {
         data: new Uint8Array([1, 2, 3]).buffer,
         format: "mp3" as const,
       };
-      // The foreground call resolves without waiting for iCloud persistence.
-      await cache.saveAudio("Hello.", options, audio);
-      await cache.saveAudio("Hello.", options, audio);
-      await Promise.resolve();
-      expect(persistent.saveAudio).toHaveBeenCalledOnce();
-      release?.();
-      await cache.destroy();
+      let settled = false;
+      const first = cache.saveAudio("Hello.", options, audio).then(() => {
+        settled = true;
+      });
+      const second = cache.saveAudio("Hello.", options, audio);
+      try {
+        await vi.waitFor(() => expect(release).toBeDefined());
+        expect(persistent.saveAudio).toHaveBeenCalledOnce();
+        expect(settled).toBe(false);
+      } finally {
+        release?.();
+        await Promise.all([first, second]);
+        await cache.destroy();
+      }
+      expect(settled).toBe(true);
     });
   });
 

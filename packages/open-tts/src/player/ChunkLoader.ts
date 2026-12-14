@@ -62,20 +62,16 @@ export class ChunkLoader {
   private garbageCollector: IntervalDaemon;
 
   private readonly cacheOnly: boolean;
-  private readonly recording: boolean;
   private destroyed = false;
 
   constructor({
     system,
     cacheOnly = false,
-    recording = false,
   }: {
     system: AudioSystem;
     cacheOnly?: boolean;
-    recording?: boolean;
   }) {
     this.cacheOnly = cacheOnly;
-    this.recording = recording;
     this.system = system;
     this.synthesisSafety = safetyFor(system);
 
@@ -442,10 +438,7 @@ export class ChunkLoader {
       const stored = await measureAudioStage(
         this.system.audioSink,
         "cache-write",
-        () =>
-          this.recording
-            ? this.system.storage.saveAudio(text, options, playable, true)
-            : this.system.storage.saveAudio(text, options, playable),
+        () => this.system.storage.saveAudio(text, options, playable),
       );
       this.synthesisSafety.unsavedSynthesisKeys.delete(requestKey);
       if (stored) return stored;

@@ -204,21 +204,14 @@ export function configurableAudioCache(
       text: string,
       settings: TTSModelOptions,
       audio: AudioData,
-      recording = false,
     ): Promise<AudioData | void> {
       if (settings.audioPersistence === "temporary") return;
-      if (recording && persistent && audio.format === "mp3") {
-        // Explicit article work already waits for permanent storage. Avoid
-        // a second disk copy unless that write actually fails.
-        const recovery = active;
-        const saved = await enqueueSharedSave(text, settings, audio);
-        if (saved) return saved.audio;
-        await recovery.saveAudio(text, settings, audio);
-        return;
-      }
-      // Preserve nonblocking live playback and its local recovery copy.
-      await active.saveAudio(text, settings, audio);
-      void enqueueSharedSave(text, settings, audio);
+      // One durable write path for live playback and article rendering.
+      // Preserve received audio in the local store only if the vault fails.
+      const recovery = active;
+      const saved = await enqueueSharedSave(text, settings, audio);
+      if (saved) return saved.audio;
+      await recovery.saveAudio(text, settings, audio);
     },
     async expire(ageInMillis = 1000 * 60 * 60 * 8): Promise<void> {
       if (settings.settings.cacheType === "vault") return;

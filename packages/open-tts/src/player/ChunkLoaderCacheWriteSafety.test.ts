@@ -22,10 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeSystem(
-  renderOptions: TTSModelOptions = options,
-  recording = false,
-) {
+function makeSystem(renderOptions: TTSModelOptions = options) {
   const storage = {
     getAudio: vi.fn().mockResolvedValue(null),
     saveAudio: vi.fn().mockRejectedValue(new Error("test-private-path")),
@@ -41,34 +38,14 @@ function makeSystem(
     storage,
     ttsModel,
   } as unknown as AudioSystem;
-  const loader = new ChunkLoader({ system, recording });
+  const loader = new ChunkLoader({ system });
   loaders.push(loader);
   return { loader, storage, ttsModel };
 }
 
 describe("post-synthesis cache write failure safety", () => {
-  it("requests permanent-first storage only for article rendering", async () => {
-    const { loader, storage } = makeSystem(options, true);
-    storage.saveAudio.mockResolvedValue(undefined);
-    await loader.load("Article sentence", options);
-    expect(storage.saveAudio).toHaveBeenCalledWith(
-      "Article sentence",
-      options,
-      received,
-      true,
-    );
-    const live = makeSystem();
-    live.storage.saveAudio.mockResolvedValue(undefined);
-    await live.loader.load("Live sentence", options);
-    expect(live.storage.saveAudio).toHaveBeenCalledWith(
-      "Live sentence",
-      options,
-      received,
-    );
-  });
-
-  it("returns the canonical audio supplied by the recording store", async () => {
-    const { loader, storage, ttsModel } = makeSystem(options, true);
+  it("returns the canonical audio supplied by storage", async () => {
+    const { loader, storage, ttsModel } = makeSystem();
     const stored = {
       data: new ArrayBuffer(8),
       format: "mp3" as const,
