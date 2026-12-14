@@ -1438,7 +1438,7 @@ export class ArticleCache {
             throw new Error("Cache folder changed. Resume to verify audio.");
           // A direct persistent hit already verified the exact bytes and key.
           // Memory/legacy hits and synthesized results still require a save.
-          if (cached?.verifiedCacheKey !== job.chunks[index].key)
+          if (audio.verifiedCacheKey !== job.chunks[index].key)
             await this.vault.saveAudio(chunk.text, options, audio);
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
