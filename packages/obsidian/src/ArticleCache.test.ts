@@ -612,7 +612,7 @@ describe("article pre-caching", () => {
       .spyOn(manager.vault, "getAudioByKey")
       .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
     expect(await source.read(1)).not.toBeNull();
-    expect(read).toHaveBeenCalledWith(job.chunks[1].key);
+    expect(read).toHaveBeenCalledWith(job.chunks[1].key, false);
     excluded = true;
     await expect(source.read(0)).rejects.toThrow("context changed");
     expect(read).toHaveBeenCalledTimes(1);
