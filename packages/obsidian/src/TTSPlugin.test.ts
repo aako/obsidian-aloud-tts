@@ -80,6 +80,7 @@ vi.mock("obsidian", () => ({
     registerEvent() {}
     registerEditorExtension() {}
   },
+  FileView: class {},
   Modal: class {},
   Notice: vi.fn(),
   addIcon: vi.fn(),
