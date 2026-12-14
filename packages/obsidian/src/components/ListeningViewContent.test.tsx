@@ -31,7 +31,8 @@ describe("host-independent listening presentation", () => {
   });
 
   it("updates only current sentence markers and catches up on visibility return", () => {
-    const source = "The first sentence. The second sentence.";
+    const source =
+      "The first sentence has enough words to stand alone. The second sentence also has enough words to stand alone.";
     const track = buildTrack(
       { text: source, filename: "Example.md", start: 0, end: source.length },
       "sentence",
