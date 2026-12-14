@@ -4,6 +4,7 @@ import { hashAudioInputs } from "open-tts";
 import type { DataAdapter } from "obsidian";
 import {
   cacheFolder,
+  ensureFolder,
   PersistentVaultCache,
   readSnapshot,
   writeSnapshot,
@@ -31,6 +32,28 @@ const valid = (value: unknown): value is { ok: boolean } =>
   typeof value.ok === "boolean";
 
 describe("persistent cache snapshots", () => {
+  it("permits simultaneous folder creation but propagates genuine failures", async () => {
+    const folders = new Set<string>();
+    const storage = {
+      exists: async (path: string) => folders.has(path),
+      mkdir: async (path: string) => {
+        if (folders.has(path)) throw new Error("already exists");
+        folders.add(path);
+      },
+    } as unknown as DataAdapter;
+    await Promise.all([
+      ensureFolder(storage, "cache/journal"),
+      ensureFolder(storage, "cache/journal"),
+    ]);
+    expect([...folders]).toEqual(["cache", "cache/journal"]);
+    storage.mkdir = async () => {
+      throw new Error("permission denied");
+    };
+    await expect(ensureFolder(storage, "missing")).rejects.toThrow(
+      "permission denied",
+    );
+  });
+
   it("counts every file in bounded fresh quota scans", async () => {
     const files = Array.from({ length: 19 }, (_, i) => `cache/${i}`);
     let active = 0;
