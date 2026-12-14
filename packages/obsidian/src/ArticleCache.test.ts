@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { observable, runInAction } from "mobx";
 import type { DataAdapter } from "obsidian";
 import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
@@ -1043,6 +1044,52 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
     expect(job.chunks[0].state).toBe("cached");
     expect(job.state).toBe("paused");
+  });
+
+  it("only polls automatic preparation during eligible visible playback", async () => {
+    const { manager } = fixture();
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const audio = buildTrack(
+      {
+        text,
+        filename: "Article.md",
+        sourcePath: "Article.md",
+        start: 0,
+        end: text.length,
+      },
+      "sentence",
+    );
+    const active = observable({ audio, isPlaying: true, position: 0 });
+    const store = observable({ activeText: null as typeof active | null });
+    Object.assign(manager.system, { audioStore: store });
+    Object.assign(manager.system.settings, { autoRenderArticle: true });
+    const poll = vi
+      .spyOn(manager, "maybeCacheActiveArticle")
+      .mockResolvedValue(undefined);
+    try {
+      manager.startAutomaticCaching();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(poll).not.toHaveBeenCalled();
+      runInAction(() => (store.activeText = active));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(poll).toHaveBeenCalledTimes(1);
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(poll).toHaveBeenCalledTimes(1);
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(poll).toHaveBeenCalledTimes(2);
+      runInAction(() => (active.isPlaying = false));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(poll).toHaveBeenCalledTimes(2);
+    } finally {
+      await manager.stop();
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("starts automatic work once for a full saved note with enough runway, not for a selection", async () => {
