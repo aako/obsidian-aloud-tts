@@ -207,20 +207,33 @@ class AudioStoreImpl implements AudioStore {
     // function, in case duration is changed
     const getExpiryMillis = () => this.system.settings.cacheDurationMillis;
 
-    // expire on startup
-    this.system.storage.expire(getExpiryMillis());
+    // Expiration is housekeeping, not part of playback. Never overlap scans.
+    let expiring = false;
+    const expire = async (): Promise<void> => {
+      if (expiring) return;
+      expiring = true;
+      try {
+        await this.system.storage.expire(getExpiryMillis());
+      } catch {
+        console.warn("Aloud could not expire its local playback cache.");
+      } finally {
+        expiring = false;
+      }
+    };
+    void expire();
 
     let expireTimer: ReturnType<typeof setInterval> | undefined;
     const restartInterval = () => {
       clearInterval(expireTimer);
       const ageInMillis = getExpiryMillis();
       const checkFrequency = ageInMillis / 16;
-      // check at most once per minute, and at least once per hour
-      const minCheckFrequency = 1000; //* 60;
-      const maxCheckFrequency = 1000 * 60; //* 60;
+      // The configured retention is approximate; check at most once per
+      // minute and at least once per hour, not once per second.
+      const minCheckFrequency = 60_000;
+      const maxCheckFrequency = 3_600_000;
       expireTimer = setInterval(
         () => {
-          this.system.storage.expire(ageInMillis);
+          void expire();
         },
         Math.min(
           maxCheckFrequency,
