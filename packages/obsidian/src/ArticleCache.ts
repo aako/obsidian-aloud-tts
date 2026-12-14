@@ -1442,6 +1442,10 @@ export class ArticleCache {
             await this.vault.saveAudio(chunk.text, options, audio);
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
+          // The article renderer no longer needs its private in-memory copy
+          // after the persistent write succeeds. The live player has its own
+          // bounded playback buffer. Preserve failed writes for recovery.
+          this.loader.uncache(chunk.text);
           mobx.runInAction(() => {
             job.chunks[index] = {
               ...job.chunks[index],
