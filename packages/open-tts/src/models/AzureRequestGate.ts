@@ -51,7 +51,11 @@ export function validAzureLedger(value: unknown): value is AzureLedger {
 }
 
 export class AzureRequestGate {
-  constructor(private readonly serviceName = "Azure") {}
+  constructor(
+    private readonly serviceName = "Azure",
+    private readonly maxStartsPerMinute = 12,
+    private readonly minStartIntervalMs = 0,
+  ) {}
   ledger: AzureLedger = {
     month: currentMonth(),
     characters: 0,
@@ -93,7 +97,12 @@ export class AzureRequestGate {
     );
     const until = Math.max(
       this.ledger.blockedUntil,
-      recent.length >= 12 ? recent[0] + 60_001 : 0,
+      recent.length >= this.maxStartsPerMinute
+        ? recent[recent.length - this.maxStartsPerMinute] + 60_001
+        : 0,
+      recent.length
+        ? recent[recent.length - 1] + this.minStartIntervalMs
+        : 0,
     );
     return {
       initialized: this.initialized,
@@ -180,7 +189,12 @@ export class AzureRequestGate {
     );
     const until = Math.max(
       this.ledger.blockedUntil,
-      recent.length >= 12 ? recent[0] + 60_001 : 0,
+      recent.length >= this.maxStartsPerMinute
+        ? recent[recent.length - this.maxStartsPerMinute] + 60_001
+        : 0,
+      recent.length
+        ? recent[recent.length - 1] + this.minStartIntervalMs
+        : 0,
     );
     if (until > now) {
       for (const item of this.queue) item.options.onWait?.();
