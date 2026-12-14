@@ -238,6 +238,22 @@ describe("existing persistent audio verification", () => {
     expect(f.write).not.toHaveBeenCalled();
   });
 
+  it("reads recorded playback without hashing but retains strict explicit verification", async () => {
+    const f = await fixture();
+    const key = hashAudioInputs(f.text, f.settings, "mp3");
+    const audio = await f.cache.getAudioByKey(key, false);
+    expect(audio?.data).toEqual(f.data);
+    expect(audio?.verifiedCacheKey).toBeUndefined();
+    f.readBinary.mockResolvedValue(new Uint8Array([3, 2, 1]).buffer);
+    // Same-size changes are deliberately detected by explicit verification,
+    // not by the ordinary cache-only playback path.
+    expect(await f.cache.getAudioByKey(key, false)).not.toBeNull();
+    await expect(f.cache.getAudioByKey(key)).rejects.toThrow("corrupt");
+    f.readBinary.mockResolvedValue(new ArrayBuffer(2));
+    await expect(f.cache.getAudioByKey(key, false)).rejects.toThrow("corrupt");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
   it("looks up existing metadata once", async () => {
     const f = await fixture();
     const audio = { data: f.data, format: "mp3" as const };
