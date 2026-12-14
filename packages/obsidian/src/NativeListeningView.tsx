@@ -61,8 +61,8 @@ export class NativeListeningView extends FileView {
       if (this.bridge.isFileExcluded?.(file)) {
         this.clear();
         this.contentEl.createEl("p", { text: "Listening is disabled here." });
-        this.contentEl.createEl("button", { text: "Open note" }).onclick =
-          () => void this.edit(file);
+        this.contentEl.createEl("button", { text: "Open note" }).onclick = () =>
+          void this.edit(file);
         return;
       }
       if (!this.root) {
@@ -93,8 +93,8 @@ export class NativeListeningView extends FileView {
       if (epoch !== this.epoch) return;
       this.clear();
       this.contentEl.createEl("p", { text: "Couldn't read the note." });
-      this.contentEl.createEl("button", { text: "Open note" }).onclick =
-        () => void this.edit(file);
+      this.contentEl.createEl("button", { text: "Open note" }).onclick = () =>
+        void this.edit(file);
     }
   }
 
