@@ -10,6 +10,7 @@ import {
 } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
 import { migrateRecordedPosition } from "./ArticleManifest";
+import * as manifest from "./ArticleManifest";
 
 const text =
   "A sufficiently long opening sentence about persistent reading. Another long sentence about offline listening.";
@@ -863,6 +864,41 @@ describe("article pre-caching", () => {
     expect(playlistSentenceAtTime(timeline, 3.8)).toBeUndefined();
     expect(reads).not.toHaveBeenCalled();
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("reuses reading identity across timing changes and invalidates on key or text edits", async () => {
+    const { manager } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    const active = { audio, position: 0 } as NonNullable<
+      AudioSystem["audioStore"]["activeText"]
+    >;
+    manager.system.audioStore.activeText = active;
+    const compare = vi.spyOn(manifest, "sameChunkKeys");
+    try {
+      expect(manager.activePlaylist(active)).toBeDefined();
+      expect(compare).toHaveBeenCalledOnce();
+      manager.recordVerifiedAppend(active, 0, job.chunks[0].key, 1);
+      expect(manager.activePlaylist(active)?.duration).toBe(1);
+      expect(compare).toHaveBeenCalledOnce();
+      const key = job.chunks[1].key;
+      runInAction(() => (job.chunks[1].key = "changed"));
+      expect(manager.activePlaylist(active)).toBeUndefined();
+      runInAction(() => (job.chunks[1].key = key));
+      expect(manager.activePlaylist(active)).toBeDefined();
+      runInAction(() => audio.chunks[0].updateText("Changed sentence."));
+      expect(manager.activePlaylist(active)).toBeUndefined();
+    } finally {
+      compare.mockRestore();
+    }
   });
 
   it("prioritizes the current listening path and fills earlier gaps", () => {

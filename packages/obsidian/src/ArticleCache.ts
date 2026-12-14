@@ -126,11 +126,12 @@ export class ArticleCache {
   private automaticDisposer?: () => void;
   private automaticChecking = false;
   private automaticAttempt?: string;
-  private liveKeys?: {
-    audioId: string;
+  private liveIdentity?: {
+    audio: ActiveAudioText["audio"];
     voice: string;
-    texts: string[];
-    keys: string[];
+    chunkType: ArticleJob["chunkType"];
+    matches: mobx.IComputedValue<Set<ArticleJob>>;
+    dispose: () => void;
   };
 
   startAutomaticCaching(): void {
@@ -282,7 +283,7 @@ export class ArticleCache {
       active.audio.sourceFingerprint === job.fingerprint &&
       active.audio.chunks.length === job.chunks.length &&
       this.system.settings.chunkType === job.chunkType &&
-      this.matchesLiveVoice(job, active.audio)
+      this.matchingLiveJobs(active.audio).has(job)
     );
   }
 
@@ -341,18 +342,14 @@ export class ArticleCache {
     )
       return;
     mobx.runInAction(() => {
-      job.chunks[index] = {
-        ...chunk,
-        state: "cached",
-        size: active.audio.chunks[index].audio?.data.byteLength ?? chunk.size,
-        start: active.audio.recording
-          ? chunk.start
-          : active.audio.chunks[index].start,
-        end: active.audio.recording
-          ? chunk.end
-          : active.audio.chunks[index].end,
-        duration,
-      };
+      chunk.state = "cached";
+      chunk.size =
+        active.audio.chunks[index].audio?.data.byteLength ?? chunk.size;
+      if (!active.audio.recording) {
+        chunk.start = active.audio.chunks[index].start;
+        chunk.end = active.audio.chunks[index].end;
+      }
+      chunk.duration = duration;
     });
     if (this.timingSaves.has(job)) return;
     const folder = this.vault.folder;
@@ -360,31 +357,44 @@ export class ArticleCache {
     this.timingSaves.set(job, { timer, folder });
   }
 
-  private matchesLiveVoice(
-    job: ArticleJob,
-    audio: { id: string; chunks: { text: string }[] },
-  ): boolean {
+  private matchingLiveJobs(audio: ActiveAudioText["audio"]): Set<ArticleJob> {
     const voice = this.voice();
-    if (voiceFamily(job.voice) !== voiceFamily(voice)) return false;
-    const previous = this.liveKeys;
+    const chunkType = this.system.settings.chunkType;
+    const previous = this.liveIdentity;
     if (
-      previous?.audioId !== audio.id ||
-      previous.voice !== voice ||
-      previous.texts.length !== audio.chunks.length ||
-      audio.chunks.some((chunk, i) => chunk.text !== previous.texts[i])
-    ) {
-      const options = this.system.ttsModel.convertToOptions(
-        this.system.settings,
+      previous?.audio === audio &&
+      previous.voice === voice &&
+      previous.chunkType === chunkType
+    )
+      return previous.matches.get();
+
+    previous?.dispose();
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const matches = mobx.computed(() => {
+      const keys = audio.chunks.map((chunk) =>
+        hashAudioInputs(chunk.text, options, "mp3"),
       );
-      const texts = audio.chunks.map((chunk) => chunk.text);
-      this.liveKeys = {
-        audioId: audio.id,
-        voice,
-        texts,
-        keys: texts.map((text) => hashAudioInputs(text, options, "mp3")),
-      };
-    }
-    return sameChunkKeys(job, this.liveKeys!.keys);
+      return new Set(
+        this.jobs.filter(
+          (job) =>
+            job.path === audio.sourcePath &&
+            job.start === audio.sourceStart &&
+            job.end === audio.sourceEnd &&
+            job.fingerprint === audio.sourceFingerprint &&
+            job.chunkType === chunkType &&
+            voiceFamily(job.voice) === voiceFamily(voice) &&
+            sameChunkKeys(job, keys),
+        ),
+      );
+    });
+    // Retain one observed identity computation even outside UI rendering.
+    // MobX invalidates it on actual text/key edits, not on audio progress.
+    const dispose = mobx.reaction(
+      () => matches.get(),
+      () => undefined,
+    );
+    this.liveIdentity = { audio, voice, chunkType, matches, dispose };
+    return matches.get();
   }
 
   completedJobForActiveReading(): ArticleJob | undefined {
@@ -1130,7 +1140,7 @@ export class ArticleCache {
             duration !== current.duration ||
             current.start !== next.start)
         ) {
-          job.chunks[index] = { ...next, duration };
+          Object.assign(current, next, { duration });
           indexChanged = true;
         }
       }
@@ -1508,12 +1518,10 @@ export class ArticleCache {
           // bounded playback buffer. Preserve failed writes for recovery.
           this.loader.uncache(chunk.text);
           mobx.runInAction(() => {
-            job.chunks[index] = {
-              ...job.chunks[index],
-              state: "cached",
-              size: audio.data.byteLength,
-              duration: job.chunks[index].duration ?? codedDuration(audio),
-            };
+            const indexed = job.chunks[index];
+            indexed.state = "cached";
+            indexed.size = audio.data.byteLength;
+            indexed.duration ??= codedDuration(audio);
             if (job.state === "waiting") job.state = "running";
           });
         } catch (error) {
@@ -1757,7 +1765,8 @@ export class ArticleCache {
   async stop(): Promise<void> {
     for (const job of this.timingSaves.keys()) this.flushTiming(job);
     this.stopped = true;
-    this.liveKeys = undefined;
+    this.liveIdentity?.dispose();
+    this.liveIdentity = undefined;
     this.stopAutomaticCaching();
     this.stopQueuedBatch();
     this.requestController?.abort();
