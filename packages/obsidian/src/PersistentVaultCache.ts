@@ -48,6 +48,7 @@ export async function readSnapshot<T>(
   base: string,
   valid: (value: unknown) => value is T,
   completeGeneration?: number,
+  readFirst = false,
 ): Promise<{ generation: number; value: T } | undefined> {
   const candidates: { generation: number; value: T }[] = [];
   let exists = false;
@@ -56,10 +57,14 @@ export async function readSnapshot<T>(
   const slots = completeGeneration === 2 ? ["b", "a"] : ["a", "b"];
   for (const slot of slots) {
     const path = `${base}.${slot}.json`;
-    if (!(await adapter.exists(path))) continue;
-    exists = true;
+    if (!readFirst) {
+      if (!(await adapter.exists(path))) continue;
+      exists = true;
+    }
     try {
-      const parsed: unknown = JSON.parse(await adapter.read(path));
+      const content = await adapter.read(path);
+      exists = true;
+      const parsed: unknown = JSON.parse(content);
       if (
         parsed &&
         typeof parsed === "object" &&
@@ -78,6 +83,9 @@ export async function readSnapshot<T>(
         candidates.push(candidate);
       }
     } catch {
+      // A successful read already proves existence. Only consult the
+      // adapter on failure to distinguish absent from unavailable metadata.
+      if (readFirst && !exists) exists = await adapter.exists(path);
       /* An interrupted or not-yet-downloaded slot can use its peer. */
     }
   }
@@ -284,6 +292,7 @@ export class PersistentVaultCache implements AudioCache {
       `${folder}/${key}`,
       referenceFor(key),
       2,
+      !verifyDigest,
     );
     if (!saved) return null;
     return this.readVerifiedAudio(

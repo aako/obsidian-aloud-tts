@@ -113,6 +113,39 @@ describe("persistent cache snapshots", () => {
     expect(read.mock.calls).toEqual([["chunk.b.json"], ["chunk.a.json"]]);
   });
 
+  it("avoids existence probes on successful recorded metadata reads", async () => {
+    const storage = adapter();
+    await writeSnapshot(storage, "chunk", 2, { ok: true });
+    const exists = vi.spyOn(storage, "exists");
+    const read = vi.spyOn(storage, "read");
+    expect(await readSnapshot(storage, "chunk", valid, 2, true)).toEqual({
+      generation: 2,
+      value: { ok: true },
+    });
+    expect(exists).not.toHaveBeenCalled();
+    expect(read.mock.calls).toEqual([["chunk.b.json"]]);
+  });
+
+  it("distinguishes absent and unavailable metadata on the read-first path", async () => {
+    const storage = adapter();
+    expect(
+      await readSnapshot(storage, "missing", valid, 2, true),
+    ).toBeUndefined();
+    await writeSnapshot(storage, "chunk", 2, { ok: true });
+    const read = vi.spyOn(storage, "read");
+    read.mockRejectedValue(new Error("Not downloaded"));
+    await expect(
+      readSnapshot(storage, "chunk", valid, 2, true),
+    ).rejects.toThrow("unavailable or corrupt");
+    read.mockRestore();
+    await writeSnapshot(storage, "chunk", 1, { ok: true });
+    await storage.write("chunk.b.json", "{broken");
+    expect(await readSnapshot(storage, "chunk", valid, 2, true)).toEqual({
+      generation: 1,
+      value: { ok: true },
+    });
+  });
+
   it("fails closed when both snapshots are unreadable", async () => {
     const storage = adapter();
     await storage.write("article-abc.a.json", "{broken");
