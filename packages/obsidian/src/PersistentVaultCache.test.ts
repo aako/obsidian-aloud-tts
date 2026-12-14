@@ -93,6 +93,68 @@ describe("persistent cache snapshots", () => {
   });
 });
 
+describe("incremental write quota", () => {
+  beforeEach(() => vi.stubGlobal("crypto", webcrypto));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function fixture() {
+    const storage = adapter();
+    const binary = new Map<string, ArrayBuffer>();
+    const exists = storage.exists.bind(storage);
+    storage.exists = async (path) =>
+      path === "cache" || binary.has(path) || (await exists(path));
+    storage.writeBinary = async (path, bytes) => {
+      binary.set(path, bytes.slice(0));
+    };
+    storage.readBinary = async (path) => {
+      const bytes = binary.get(path);
+      if (!bytes) throw new Error("Missing fixture audio");
+      return bytes.slice(0);
+    };
+    storage.rename = async (from, to) => {
+      binary.set(to, await storage.readBinary(from));
+      binary.delete(from);
+    };
+    const cache = new PersistentVaultCache(
+      storage,
+      () => "cache",
+      () => 100,
+    );
+    const scan = vi.spyOn(cache, "getStorageSize").mockResolvedValue(0);
+    const save = (text: string) =>
+      cache.saveAudio(
+        text,
+        { model: "fixture" },
+        { data: new Uint8Array([1, 2, 3]).buffer, format: "mp3" },
+      );
+    return { cache, scan, save, binary };
+  }
+
+  it("reuses one quota scan across many chunk writes, then refreshes", async () => {
+    vi.useFakeTimers();
+    const { scan, save, binary } = fixture();
+    for (let i = 0; i < 20; i++) await save(`Sentence ${i}.`);
+    expect(scan).toHaveBeenCalledOnce();
+    expect(binary.size).toBe(20);
+    vi.setSystemTime(Date.now() + 30_001);
+    await save("After refresh.");
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes before writing near the limit and rejects an overage", async () => {
+    const { scan, save, binary } = fixture();
+    scan.mockResolvedValueOnce(99 * 1024 * 1024);
+    await save("First.");
+    scan.mockResolvedValueOnce(100 * 1024 * 1024);
+    await expect(save("Second.")).rejects.toThrow("size limit reached");
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(binary.size).toBe(1);
+  });
+});
+
 describe("existing persistent audio verification", () => {
   beforeEach(() => vi.stubGlobal("crypto", webcrypto));
   afterEach(() => vi.unstubAllGlobals());
