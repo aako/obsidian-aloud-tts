@@ -774,8 +774,8 @@ export const ArticleCacheView = observer(
                     {item.path.split("/").pop()?.replace(/\.md$/i, "")}
                   </strong>
                   <small>
-                    {manager.recordedCount(item)}
-                    /{item.chunks.length} indexed · {item.path}
+                    {manager.recordedCount(item)}/{item.chunks.length} indexed ·{" "}
+                    {item.path}
                   </small>
                 </button>
               ))}

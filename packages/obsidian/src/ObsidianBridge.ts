@@ -133,7 +133,7 @@ export interface ObsidianBridge
   controlPreparation?(id: string, action: "pause" | "resume"): Promise<void>;
   readonly stablePlaybackStalled?: boolean;
   readonly playlistTimeline?: ArticlePlaylistTimeline;
-  playlistTime?(): number | undefined;
+  playlistTime?(timeline?: ArticlePlaylistTimeline): number | undefined;
   observePlaylistTime?(listener: () => void): () => void;
   seekPlaylistTime?(seconds: number): void;
   readonly savedPositionInNote?: number;
@@ -840,9 +840,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     return active ? this.articleCache?.activePlaylist(active) : undefined;
   }
 
-  playlistTime(): number | undefined {
+  playlistTime(timeline = this.playlistTimeline): number | undefined {
     const active = this.audio.activeText;
-    const timeline = this.playlistTimeline;
     if (!active || !timeline) return undefined;
     if (active.position < 0)
       return timeline.complete ? timeline.duration : undefined;

@@ -923,6 +923,46 @@ describe("global phone dock", () => {
     expect(bridge.openSettings).toHaveBeenCalledOnce();
   });
 
+  it("reuses the rendered playlist timeline on native clock events", async () => {
+    const player = samplePlayer(true);
+    const settings = await createTestSettingsStore();
+    let notify: (() => void) | undefined;
+    const timeline = {
+      starts: Array.from({ length: 85 }, (_, i) => i * 5),
+      duration: 425,
+      complete: true,
+      verifiedOffline: true,
+    };
+    const playlistTime = vi.fn(() => 60);
+    const detach = vi.fn();
+    const bridge = {
+      ...phoneBridge(),
+      playlistTimeline: timeline,
+      playlistTime,
+      observePlaylistTime: (listener: () => void) => {
+        notify = listener;
+        return detach;
+      },
+    };
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+      />,
+    );
+    expect(notify).toBeDefined();
+    playlistTime.mockClear();
+    act(() => notify?.());
+    expect(playlistTime).toHaveBeenCalledWith(timeline);
+    playlistTime.mockClear();
+    player.activeText = null;
+    act(() => notify?.());
+    expect(playlistTime).not.toHaveBeenCalled();
+    view.unmount();
+    expect(detach).toHaveBeenCalled();
+  });
+
   it("keeps fixed-second seeks in the navigation sheet, not in More", async () => {
     const player = samplePlayer(true);
     const settings = await createTestSettingsStore();

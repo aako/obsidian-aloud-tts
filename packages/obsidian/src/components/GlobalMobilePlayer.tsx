@@ -338,14 +338,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     : 0;
   const [, updateClock] = React.useState<number>();
   React.useEffect(() => {
-    if (!visible || !playlist?.duration) return;
+    if (!visible || !active || !playlist?.duration) return;
     return bridge.observePlaylistTime?.(() => {
-      if (document.hidden) return;
-      const time = bridge.playlistTime?.();
+      if (document.hidden || player.activeText !== active) return;
+      const time = bridge.playlistTime?.(playlist);
       updateClock(time === undefined ? undefined : Math.floor(time));
     });
-  }, [bridge, visible, playlist?.duration]);
-  const playlistElapsed = playlist ? bridge.playlistTime?.() : undefined;
+  }, [bridge, visible, player, active, playlist]);
+  const playlistElapsed = playlist ? bridge.playlistTime?.(playlist) : undefined;
   const timeForSentence = React.useCallback(
     (index: number) => playlist?.starts[index],
     [playlist],
