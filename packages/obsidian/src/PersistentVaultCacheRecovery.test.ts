@@ -67,14 +67,15 @@ describe("restart recovery of already-written vault audio", () => {
       await cache.getAudio("Sentence with paid audio", options, "mp3"),
     ).toEqual({ format: "mp3", data: audio, verifiedCacheKey: key });
     const reference = JSON.parse(
-      textFiles.get(`${folder}/${key}.a.json`) ?? "",
+      textFiles.get(`${folder}/${key}.b.json`) ?? "",
     );
     expect(reference.value).toEqual({
       file: `${key}-${checksum(audio)}.mp3`,
       digest: checksum(audio),
       size: audio.byteLength,
     });
-    expect(textFiles.has(`${folder}/${key}.b.json`)).toBe(true);
+    expect(textFiles.has(`${folder}/${key}.a.json`)).toBe(false);
+    expect(textFiles.size).toBe(1);
     const fresh = new PersistentVaultCache(
       adapter,
       () => folder,
