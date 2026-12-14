@@ -1000,12 +1000,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       onClick={(event) => show("more", event.currentTarget)}
     >
       <TransportIcon icon="ellipsis" />
+      {nativeSource && <small>More</small>}
     </button>
   );
   const showReaderButton = !listening && !!app && mobile && canReadNote;
   const transport = (
     <div
-      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${showRenderProgress ? " has-render-progress" : ""}`}
+      className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${showRenderProgress && !nativeSource ? " has-render-progress" : ""}${nativeSource ? " is-native-reader" : ""}`}
       role="group"
       aria-label="Aloud player"
     >
@@ -1077,19 +1078,43 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           disabled={position === undefined || position >= count - 1}
           run={() => step(1)}
         />
-        <div className="tts-v3-secondary-controls">
+        {nativeSource ? (
           <button
             type="button"
-            className="tts-v3-speed"
-            data-disclosure="speed"
+            className="tts-native-render-ring"
+            aria-label={
+              preparation
+                ? `Audio preparation, ${renderPercent} percent, ${preparation.state}`
+                : "Render article audio"
+            }
             aria-haspopup="dialog"
-            aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
-            onClick={(event) => show("speed", event.currentTarget)}
+            onClick={(event) => show("render", event.currentTarget)}
           >
-            {playbackRateLabel(rate)}
+            <span
+              className="tts-native-render-ring-meter"
+              style={{
+                background: `conic-gradient(var(--aloud-accent) ${renderPercent}%, var(--aloud-line) 0)`,
+              }}
+            >
+              <span>{preparation ? `${renderPercent}%` : "—"}</span>
+            </span>
+            <small>Render</small>
           </button>
-          {!listening && more}
-        </div>
+        ) : (
+          <div className="tts-v3-secondary-controls">
+            <button
+              type="button"
+              className="tts-v3-speed"
+              data-disclosure="speed"
+              aria-haspopup="dialog"
+              aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+              onClick={(event) => show("speed", event.currentTarget)}
+            >
+              {playbackRateLabel(rate)}
+            </button>
+            {!listening && more}
+          </div>
+        )}
         <button
           hidden
           data-disclosure="diagnostics"
@@ -1102,7 +1127,51 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           }}
         />
       </div>
-      {showRenderProgress && (
+      {nativeSource && (
+        <div className="tts-native-actions" role="group" aria-label="Listening actions">
+          <button
+            type="button"
+            data-disclosure="speed"
+            aria-label={`Playback speed, ${playbackRateLabel(rate)}`}
+            onClick={(event) => show("speed", event.currentTarget)}
+          >
+            <strong>{playbackRateLabel(rate)}</strong>
+            <small>Speed</small>
+          </button>
+          <button
+            type="button"
+            disabled={!active || !bridge.openSleepTimer}
+            onClick={() => openHostPanel(() => bridge.openSleepTimer?.())}
+          >
+            <TransportIcon icon="timer" />
+            <small>Sleep</small>
+          </button>
+          <button
+            type="button"
+            disabled={
+              settings.settings.modelProvider !== "speechify" ||
+              !bridge.openPronunciationDictionary
+            }
+            onClick={() =>
+              openHostPanel(() => bridge.openPronunciationDictionary?.())
+            }
+          >
+            <TransportIcon icon="book-open" />
+            <small>Dictionary</small>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              openHostPanel(() => void bridge.openArticleCache("manage"))
+            }
+          >
+            <TransportIcon icon="library" />
+            <small>Library</small>
+          </button>
+          {more}
+        </div>
+      )}
+      {showRenderProgress && !nativeSource && (
         <button
           type="button"
           className="tts-v3-render-progress"
@@ -1148,7 +1217,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     returnRequest,
     returnToText,
     scrubbing,
-    more,
+    more: nativeSource ? null : more,
     transport,
   };
   if (nativeSource)
