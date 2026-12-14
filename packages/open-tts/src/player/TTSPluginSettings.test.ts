@@ -11,6 +11,69 @@ describe("pluginSettingsStore", () => {
     requestUrl: vi.fn(),
     debounce: () => vi.fn(),
   }));
+  it("notifies the host before changing rendering identity, not playback speed", async () => {
+    const before = vi.fn(() => store.settings.openai_ttsVoice);
+    const store = await pluginSettingsStore(
+      async () => DEFAULT_SETTINGS,
+      async () => {},
+      before,
+    );
+    const original = store.settings.openai_ttsVoice;
+    await store.updateSettings({ playbackSpeed: 1.5 });
+    expect(before).not.toHaveBeenCalled();
+    await store.updateSettings({ openai_ttsVoice: "another-voice" });
+    expect(before).toHaveBeenCalledOnce();
+    expect(before.mock.results[0].value).toBe(original);
+    await store.updateSettings({ chunkType: "paragraph" });
+    expect(before).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires explicit opt-in for full article background rendering", async () => {
+    for (const [value, expected] of [
+      [undefined, false],
+      ["true", false],
+      [false, false],
+      [true, true],
+    ] as const) {
+      const store = await pluginSettingsStore(
+        async () => ({ version: 2, autoRenderArticle: value }),
+        async () => {},
+      );
+      expect(store.settings.autoRenderArticle).toBe(expected);
+    }
+  });
+
+  it("enables automatic Listening View on upgrade and preserves explicit opt-out", async () => {
+    const save = vi.fn(async () => {});
+    const upgraded = await pluginSettingsStore(
+      async () => ({ version: 2 }),
+      save,
+    );
+    expect(upgraded.settings.autoOpenListeningView).toBe(true);
+    await upgraded.updateSettings({ autoOpenListeningView: false });
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ autoOpenListeningView: false }),
+    );
+    const reopened = await pluginSettingsStore(
+      async () => ({ version: 2, autoOpenListeningView: false }),
+      save,
+    );
+    expect(reopened.settings.autoOpenListeningView).toBe(false);
+  });
+
+  it("loads a persistent listening queue without duplicate or invalid IDs", async () => {
+    const save = vi.fn(async () => {});
+    const store = await pluginSettingsStore(
+      async () => ({ version: 2, listeningQueue: ["a", "b", "a", null, ""] }),
+      save,
+    );
+    expect(store.settings.listeningQueue).toEqual(["a", "b"]);
+    await store.updateSettings({ listeningQueue: ["b", "a"] });
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ listeningQueue: ["b", "a"] }),
+    );
+  });
+
   it("should load default settings when data is undefined", async () => {
     const loadData = async () => undefined;
     const saveData = async (data: unknown) => {};

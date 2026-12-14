@@ -39,6 +39,7 @@ export const TTSControlMenuContent = observer(
   }: TTSControlMenuProps): React.ReactElement => {
     const active =
       bridge?.activeMarkdownPath &&
+      !player.activeText?.audio.recording &&
       player.activeText?.audio.sourcePath !== bridge.activeMarkdownPath
         ? null
         : player.activeText;
@@ -91,42 +92,18 @@ export const TTSControlMenuContent = observer(
               {bridge.preparationProgressLabel()}
             </div>
           )}
-          {bridge?.setPlaybackEngine && (
-            <div className="tts-menu-row">
-              <label>
-                Preferred engine{" "}
-                <select
-                  aria-label="Playback engine"
-                  value={bridge.preferredPlaybackEngine ?? "stable"}
-                  onChange={(event) => {
-                    const engine = event.target.value;
-                    if (engine === "stable" || engine === "experimental") {
-                      onClose();
-                      void bridge.setPlaybackEngine?.(engine);
-                    }
-                  }}
-                >
-                  <option value="stable">Stable</option>
-                  <option value="experimental">Experimental</option>
-                </select>
-              </label>
-              {active && <span> · Streaming</span>}
-            </div>
+          {active && bridge?.openSleepTimer && (
+            <button
+              type="button"
+              className="menu-item tappable"
+              onClick={() => {
+                onClose();
+                bridge.openSleepTimer?.();
+              }}
+            >
+              Sleep Timer · {bridge.sleepTimerLabel?.() ?? "Off"}
+            </button>
           )}
-          {active?.audio.sourcePath &&
-            bridge?.switchToPreparedPlayback &&
-            bridge.preferredPlaybackEngine === "experimental" && (
-              <button
-                type="button"
-                className="menu-item tappable"
-                onClick={() => {
-                  onClose();
-                  void bridge.switchToPreparedPlayback?.();
-                }}
-              >
-                Open prepared player (cached article)
-              </button>
-            )}
           {/* Playback controls group */}
           <div className="menu-group tts-menu-playback-group">
             <div className="tts-menu-row tts-menu-playback">

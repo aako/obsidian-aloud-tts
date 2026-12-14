@@ -14,10 +14,12 @@ export type TTSPluginSettings = {
   cacheDurationMillis: number;
   persistentCacheFolder: string;
   persistentCacheMaxMB: number;
+  autoRenderArticle: boolean;
   azureMonthlyBudget: number;
   googleChirpMonthlyBudget: number;
   speechifyMonthlyBudget: number;
   speechifyPronunciations?: string;
+  contextExclusions?: string;
   /** Experimental extra end-of-sentence pause, in milliseconds. 0 preserves existing audio. */
   googleChirpSentencePauseMs: number;
   showPlayerView: PlayerViewMode;
@@ -25,6 +27,8 @@ export type TTSPluginSettings = {
   floatingPlayerWidth: "compact" | "full";
   showEditorActionButton: boolean;
   autoScrollPlayerView: boolean;
+  autoOpenListeningView: boolean;
+  listeningQueue: string[];
   version: number;
   audioFolder: string;
   audioExportDestination: AudioExportDestination;
@@ -263,9 +267,11 @@ export const DEFAULT_SETTINGS: TTSPluginSettings = {
   cacheType: "local",
   persistentCacheFolder: "_Aloud Audio Cache",
   persistentCacheMaxMB: 1024,
+  autoRenderArticle: false,
   azureMonthlyBudget: 450000,
   googleChirpMonthlyBudget: 900000,
   speechifyPronunciations: "",
+  contextExclusions: "",
   speechifyMonthlyBudget: 0, // Explicit opt-in; Speechify starter credits are not monthly.
   googleChirpSentencePauseMs: 0,
   googleChirpApiKey: "",
@@ -279,6 +285,8 @@ export const DEFAULT_SETTINGS: TTSPluginSettings = {
   floatingPlayerWidth: "compact",
   showEditorActionButton: true,
   autoScrollPlayerView: true,
+  autoOpenListeningView: true,
+  listeningQueue: [],
   // gemini
   gemini_apiKey: "",
   gemini_ttsModel: "gemini-2.5-flash-preview-tts",
@@ -361,6 +369,7 @@ export interface TTSPluginSettingsStore {
 export async function pluginSettingsStore(
   loadData: () => Promise<unknown>,
   saveData: (data: unknown) => Promise<void>,
+  beforeRenderingChange?: () => void,
 ): Promise<TTSPluginSettingsStore> {
   const store = observable(
     {
@@ -384,6 +393,17 @@ export async function pluginSettingsStore(
         const model = REGISTRY[store.settings.modelProvider];
         const optionsBefore = model.convertToOptions(store.settings);
         const providerBefore = store.settings.modelProvider;
+        if (beforeRenderingChange) {
+          const next = { ...store.settings, ...update };
+          const nextOptions =
+            REGISTRY[next.modelProvider].convertToOptions(next);
+          if (
+            next.modelProvider !== providerBefore ||
+            next.chunkType !== store.settings.chunkType ||
+            JSON.stringify(nextOptions) !== JSON.stringify(optionsBefore)
+          )
+            beforeRenderingChange();
+        }
         Object.assign(store.settings, update);
         const optionsAfter = model.convertToOptions(store.settings);
         if (
@@ -442,6 +462,18 @@ const parsePluginSettings = (toParse: unknown): TTSPluginSettings => {
   if (data.version < 2) {
     data = migrateToVersion2(data);
   }
+  data.autoRenderArticle = data.autoRenderArticle === true;
+  data.autoOpenListeningView = data.autoOpenListeningView !== false;
+  data.listeningQueue = Array.isArray(data.listeningQueue)
+    ? Array.from(
+        new Set<string>(
+          data.listeningQueue.filter(
+            (id: unknown): id is string =>
+              typeof id === "string" && id.trim().length > 0,
+          ),
+        ),
+      )
+    : [];
   return data;
 };
 

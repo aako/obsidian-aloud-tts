@@ -10,12 +10,7 @@ import {
 import {
   audioDigest as digest,
   preparedFileBelongsTo,
-  readPreparedAudio,
-  writePreparedAudio,
-  type PreparedCacheMetrics,
-  type PreparedChunkReadMetrics,
 } from "./PreparedAudioCache";
-import type { PreparedMp3 } from "open-tts";
 
 export function cacheFolder(value: string): string {
   const folder = value.trim().replace(/\/$/, "");
@@ -38,7 +33,13 @@ export async function ensureFolder(
   const parts = path.split("/");
   for (let i = 1; i <= parts.length; i++) {
     const parent = parts.slice(0, i).join("/");
-    if (!(await adapter.exists(parent))) await adapter.mkdir(parent);
+    if (await adapter.exists(parent)) continue;
+    try {
+      await adapter.mkdir(parent);
+    } catch (error) {
+      // Another render worker may have created the folder since exists().
+      if (!(await adapter.exists(parent))) throw error;
+    }
   }
 }
 
@@ -46,10 +47,14 @@ export async function readSnapshot<T>(
   adapter: DataAdapter,
   base: string,
   valid: (value: unknown) => value is T,
+  completeGeneration?: number,
 ): Promise<{ generation: number; value: T } | undefined> {
   const candidates: { generation: number; value: T }[] = [];
   let exists = false;
-  for (const slot of ["a", "b"]) {
+  // Immutable audio references now publish only the final slot.
+  // Existing first slots remain readable; mutable article snapshots alternate.
+  const slots = completeGeneration === 2 ? ["b", "a"] : ["a", "b"];
+  for (const slot of slots) {
     const path = `${base}.${slot}.json`;
     if (!(await adapter.exists(path))) continue;
     exists = true;
@@ -64,8 +69,14 @@ export async function readSnapshot<T>(
         parsed.generation >= 0 &&
         "value" in parsed &&
         valid(parsed.value)
-      )
-        candidates.push({ generation: parsed.generation, value: parsed.value });
+      ) {
+        const candidate = {
+          generation: parsed.generation,
+          value: parsed.value,
+        };
+        if (candidate.generation === completeGeneration) return candidate;
+        candidates.push(candidate);
+      }
     } catch {
       /* An interrupted or not-yet-downloaded slot can use its peer. */
     }
@@ -100,17 +111,19 @@ interface RecoveryIndex {
   unfinished: Set<string>;
 }
 
-function validReference(value: unknown): value is ChunkReference {
-  if (!value || typeof value !== "object") return false;
-  const item = value as Partial<ChunkReference>;
-  return (
-    typeof item.file === "string" &&
-    /^[a-f0-9]+-[a-f0-9]{64}\.mp3$/.test(item.file) &&
-    typeof item.size === "number" &&
-    item.size > 0 &&
-    typeof item.digest === "string" &&
-    /^[a-f0-9]{64}$/.test(item.digest)
-  );
+function referenceFor(key: string) {
+  return (value: unknown): value is ChunkReference => {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Partial<ChunkReference>;
+    return (
+      typeof item.digest === "string" &&
+      /^[a-f0-9]{64}$/.test(item.digest) &&
+      item.file === `${key}-${item.digest}.mp3` &&
+      typeof item.size === "number" &&
+      Number.isSafeInteger(item.size) &&
+      item.size > 0
+    );
+  };
 }
 
 /** Permanent read-through storage; expiry never removes article audio. */
@@ -118,6 +131,8 @@ export class PersistentVaultCache implements AudioCache {
   // Coordinate automatic playback saves with explicit article-precache saves.
   // One instance per vault avoids duplicate hash-named writes and quota races.
   private saveTail: Promise<void> = Promise.resolve();
+  private readonly pendingWrites = new Map<string, Promise<void>>();
+  private quota?: { folder: string; scannedAt: number; bytes: number };
   /** Scan once for many sequential misses; refresh for later iCloud changes. */
   private recoveryScan?: {
     folder: string;
@@ -195,7 +210,12 @@ export class PersistentVaultCache implements AudioCache {
     // Another device could have synchronized metadata during our checksum read.
     // In that case verify the authoritative metadata rather than overwrite it.
     const base = `${folder}/${key}`;
-    const existing = await readSnapshot(this.adapter, base, validReference);
+    const existing = await readSnapshot(
+      this.adapter,
+      base,
+      referenceFor(key),
+      2,
+    );
     if (existing) {
       const saved = await this.adapter.readBinary(
         `${folder}/${existing.value.file}`,
@@ -207,16 +227,20 @@ export class PersistentVaultCache implements AudioCache {
         throw new Error(
           "Synced audio metadata refers to unavailable audio. No automatic paid regeneration.",
         );
-      return { data: saved, format };
+      return { data: saved, format, verifiedCacheKey: key };
     }
     const restored = {
       file: reference.file,
       size: data.byteLength,
       digest: reference.digest,
     };
-    await writeSnapshot(this.adapter, base, 1, restored);
-    await writeSnapshot(this.adapter, base, 2, restored);
-    return { data, format };
+    this.quota = undefined;
+    try {
+      await writeSnapshot(this.adapter, base, 2, restored);
+    } finally {
+      this.quota = undefined;
+    }
+    return { data, format, verifiedCacheKey: key };
   }
 
   constructor(
@@ -233,36 +257,65 @@ export class PersistentVaultCache implements AudioCache {
     settings: TTSModelOptions,
     format: MediaFormat,
     recoverOrphans = true,
-    metrics?: PreparedChunkReadMetrics,
   ): Promise<AudioData | null> {
     if (format !== "mp3") return null;
     const key = hashAudioInputs(text, settings, format);
     const folder = this.folder;
-    let at = metrics ? performance.now() : 0;
     const saved = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
-      validReference,
+      referenceFor(key),
+      2,
     );
-    if (metrics) metrics.chunkLookupMs += performance.now() - at;
     if (!saved)
       return recoverOrphans ? this.recoverOrphan(folder, key, format) : null;
+    return this.readVerifiedAudio(folder, key, saved.value, format);
+  }
+
+  /** Read a recorded identity without consulting current text or voice settings. */
+  async getAudioByKey(
+    key: string,
+    verifyDigest = true,
+  ): Promise<AudioData | null> {
+    if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
+    const folder = this.folder;
+    const saved = await readSnapshot(
+      this.adapter,
+      `${folder}/${key}`,
+      referenceFor(key),
+      2,
+    );
+    if (!saved) return null;
+    return this.readVerifiedAudio(
+      folder,
+      key,
+      saved.value,
+      "mp3",
+      verifyDigest,
+    );
+  }
+
+  /** Verify the exact reference already resolved by the caller. */
+  private async readVerifiedAudio(
+    folder: string,
+    key: string,
+    reference: ChunkReference,
+    format: MediaFormat,
+    verifyDigest = true,
+  ): Promise<AudioData> {
     try {
-      at = metrics ? performance.now() : 0;
-      const data = await this.adapter.readBinary(
-        `${folder}/${saved.value.file}`,
-      );
-      if (metrics) {
-        metrics.chunkReads++;
-        metrics.chunkReadMs += performance.now() - at;
-        at = performance.now();
-      }
+      const data = await this.adapter.readBinary(`${folder}/${reference.file}`);
       const valid =
-        data.byteLength === saved.value.size &&
-        (await digest(data)) === saved.value.digest;
-      if (metrics) metrics.chunkVerifyMs += performance.now() - at;
+        data.byteLength === reference.size &&
+        (!verifyDigest || (await digest(data)) === reference.digest);
       if (!valid) throw new Error("checksum mismatch");
-      return { data, format };
+      return {
+        data,
+        format,
+        ...(verifyDigest
+          ? { verifiedCacheKey: key }
+          : { recordedCacheKey: key }),
+      };
     } catch {
       throw new Error(
         "Cached audio is missing, corrupt, or awaiting iCloud download. Download the cache folder and retry. No automatic paid regeneration.",
@@ -270,12 +323,26 @@ export class PersistentVaultCache implements AudioCache {
     }
   }
 
-  saveAudio(
+  async saveAudio(
     text: string,
     settings: TTSModelOptions,
     audio: AudioData,
   ): Promise<void> {
-    return this.enqueueWrite(() => this.writeAudio(text, settings, audio));
+    if (audio.format !== "mp3" || !audio.data.byteLength)
+      throw new Error("Invalid cached audio.");
+    const folder = this.folder;
+    const key = hashAudioInputs(text, settings, audio.format);
+    const identity = `${folder}/${key}`;
+    const existing = this.pendingWrites.get(identity);
+    if (existing) return existing;
+    const pending = this.enqueueWrite(() => this.writeAudio(folder, key, audio))
+      .catch((error: unknown) => {
+        this.quota = undefined;
+        throw error;
+      })
+      .finally(() => this.pendingWrites.delete(identity));
+    this.pendingWrites.set(identity, pending);
+    return pending;
   }
 
   private enqueueWrite<T>(write: () => Promise<T>): Promise<T> {
@@ -287,38 +354,10 @@ export class PersistentVaultCache implements AudioCache {
     return task;
   }
 
-  getPrepared(
-    folder: string,
-    key: string,
-    count: number,
-    metrics: PreparedCacheMetrics,
-  ): Promise<PreparedMp3 | null> {
-    return readPreparedAudio(this.adapter, folder, key, count, metrics);
-  }
-
-  savePrepared(
-    folder: string,
-    key: string,
-    prepared: PreparedMp3,
-    isCurrent: () => boolean,
-  ): Promise<boolean> {
-    return this.enqueueWrite(() =>
-      writePreparedAudio(
-        this.adapter,
-        folder,
-        key,
-        prepared,
-        async (bytes) =>
-          (await this.getStorageSize(folder)) + bytes <=
-          this.limitMB() * 1048576,
-        isCurrent,
-      ),
-    );
-  }
-
   clearPrepared(jobs?: ReadonlySet<string>): Promise<void> {
     const folder = this.folder;
     return this.enqueueWrite(async () => {
+      this.quota = undefined;
       if (!(await this.adapter.exists(folder))) return;
       const files = (await this.adapter.list(folder)).files;
       for (const path of files) {
@@ -332,33 +371,29 @@ export class PersistentVaultCache implements AudioCache {
   }
 
   private async writeAudio(
-    text: string,
-    settings: TTSModelOptions,
+    folder: string,
+    key: string,
     audio: AudioData,
   ): Promise<void> {
-    if (audio.format !== "mp3" || !audio.data.byteLength)
-      throw new Error("Invalid cached audio.");
-    const folder = this.folder;
-    const key = hashAudioInputs(text, settings, audio.format);
     const existing = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
-      validReference,
+      referenceFor(key),
+      2,
     );
     if (existing) {
-      await this.getAudio(text, settings, audio.format);
+      await this.readVerifiedAudio(folder, key, existing.value, audio.format);
       return;
     }
-    if (
-      (await this.getStorageSize()) + audio.data.byteLength >
-      this.limitMB() * 1024 * 1024
-    )
-      throw new Error(
-        "Persistent cache size limit reached. Delete selected cached audio or increase the limit; nothing was evicted.",
-      );
-    await ensureFolder(this.adapter, folder);
     const checksum = await digest(audio.data);
     const file = `${key}-${checksum}.mp3`;
+    const reference = { file, size: audio.data.byteLength, digest: checksum };
+    // The immutable chunk needs one reference, not two identical snapshots.
+    const metadataBytes = new TextEncoder().encode(
+      JSON.stringify({ generation: 2, value: reference }),
+    ).byteLength;
+    await this.reserveStorage(folder, audio.data.byteLength + metadataBytes);
+    await ensureFolder(this.adapter, folder);
     const target = `${folder}/${file}`;
     if (!(await this.adapter.exists(target))) {
       const temporary = `${target}.${crypto.randomUUID()}.tmp`;
@@ -366,10 +401,38 @@ export class PersistentVaultCache implements AudioCache {
       if ((await digest(await this.adapter.readBinary(temporary))) !== checksum)
         throw new Error("Cache write verification failed.");
       await this.adapter.rename(temporary, target);
+    } else if (
+      (await digest(await this.adapter.readBinary(target))) !== checksum
+    ) {
+      throw new Error("Existing unreferenced audio failed verification.");
     }
-    const reference = { file, size: audio.data.byteLength, digest: checksum };
-    await writeSnapshot(this.adapter, `${folder}/${key}`, 1, reference);
     await writeSnapshot(this.adapter, `${folder}/${key}`, 2, reference);
+  }
+
+  /**
+   * The write queue is serial. Account for each local reservation immediately
+   * rather than stat every existing file for every sentence. External iCloud
+   * changes are discovered on the next scan; refresh sooner near the limit.
+   * This is a soft local quota, not a distributed cross-device reservation.
+   */
+  private async reserveStorage(folder: string, bytes: number): Promise<void> {
+    const limit = this.limitMB() * 1024 * 1024;
+    const headroom = Math.min(16 * 1024 * 1024, limit * 0.05);
+    const now = Date.now();
+    if (
+      !this.quota ||
+      this.quota.folder !== folder ||
+      now - this.quota.scannedAt >= 30_000 ||
+      this.quota.bytes + bytes > limit - headroom
+    ) {
+      const total = await this.getStorageSize(folder);
+      this.quota = { folder, scannedAt: now, bytes: total };
+    }
+    if (this.quota.bytes + bytes > limit)
+      throw new Error(
+        "Persistent cache size limit reached. Delete selected cached audio or increase the limit; nothing was evicted.",
+      );
+    this.quota.bytes += bytes;
   }
 
   async expire(): Promise<void> {
@@ -380,26 +443,37 @@ export class PersistentVaultCache implements AudioCache {
     if (!(await this.adapter.exists(folder))) return 0;
     const listed = await this.adapter.list(folder);
     let total = 0;
-    for (const file of listed.files)
-      total += (await this.adapter.stat(file))?.size ?? 0;
+    // Explicit storage reporting and quota refresh always scan the disk.
+    // Bound fan-out for mobile adapters and iCloud.
+    const batchSize = 8;
+    for (let offset = 0; offset < listed.files.length; offset += batchSize) {
+      const stats = await Promise.all(
+        listed.files
+          .slice(offset, offset + batchSize)
+          .map((file) => this.adapter.stat(file)),
+      );
+      for (const stat of stats) total += stat?.size ?? 0;
+    }
     return total;
   }
 
   async removeChunks(keys: string[]): Promise<void> {
-    if (!(await this.adapter.exists(this.folder))) return;
-    const files = (await this.adapter.list(this.folder)).files;
-    for (const key of keys) {
+    const selected = new Set(keys);
+    for (const key of selected) {
       if (!/^[a-f0-9]+$/.test(key)) throw new Error("Invalid cache reference.");
-      for (const path of files) {
-        const name = path.slice(this.folder.length + 1);
-        if (
-          path.startsWith(`${this.folder}/`) &&
-          (name === `${key}.a.json` ||
-            name === `${key}.b.json` ||
-            new RegExp(`^${key}-[a-f0-9]{64}\\.mp3$`).test(name))
-        )
-          await this.adapter.remove(path);
-      }
+    }
+    if (!selected.size) return;
+    this.quota = undefined;
+    const folder = this.folder;
+    if (!(await this.adapter.exists(folder))) return;
+    const files = (await this.adapter.list(folder)).files;
+    for (const path of files) {
+      if (!path.startsWith(`${folder}/`)) continue;
+      const name = path.slice(folder.length + 1);
+      const match = /^([a-f0-9]+)(?:\.[ab]\.json|-[a-f0-9]{64}\.mp3)$/.exec(
+        name,
+      );
+      if (match && selected.has(match[1])) await this.adapter.remove(path);
     }
   }
 }

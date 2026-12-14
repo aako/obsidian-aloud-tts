@@ -1,19 +1,40 @@
 import * as mobx from "mobx";
+import { previewRetention, type RetentionPreview } from "./ArticleRetention";
 import { relocatedVaultPath } from "./util/VaultPathRelocation";
-import { zippedMP3Chunks } from "./CachedAudioZip";
-import { assemblePreparedWav, type PreparedWav } from "./PreparedWav";
 import {
-  preparedAudioKey,
-  type CachedPreparedMp3,
-  type PreparedCacheMetrics,
-} from "./PreparedAudioCache";
+  type ArticleJob,
+  type ArticlePlaylistTimeline,
+  voiceFamily,
+  sameChunkKeys,
+  playlistTimeline,
+  validDuration,
+  codedDuration,
+  validJob,
+  nextPreparationIndex,
+  recordingAlignmentStatus,
+  type RecordingAlignmentStatus,
+} from "./ArticleManifest";
+
+export type { ArticleJob, ArticlePlaylistTimeline } from "./ArticleManifest";
+export {
+  nextPreparationIndex,
+  playlistSentenceAtTime,
+  playlistTimeline,
+} from "./ArticleManifest";
+import { zippedMP3Chunks } from "./CachedAudioZip";
+import {
+  articleExportName,
+  exportStandaloneMp3,
+  writeAudioExport,
+} from "./ArticleExport";
 import {
   AudioSystem,
   AudioTextOptions,
   AudioData,
+  type ActiveAudioText,
+  type RecordedAudioSource,
   DecodedAudioData,
   type TTSModelOptions,
-  assemblePreparedMp3,
   ChunkLoader,
   azureCharacters,
   azureRequestGate,
@@ -34,28 +55,17 @@ import {
   writeSnapshot,
 } from "./PersistentVaultCache";
 
-export interface ArticleJob {
-  id: string;
-  path: string;
-  start: number;
-  end: number;
-  fingerprint: string;
-  voice: string;
-  chunkType: "sentence" | "paragraph";
-  chunks: {
-    key: string;
-    size: number;
-    state: "missing" | "cached" | "failed";
-  }[];
-  state: "paused" | "running" | "waiting" | "cancelled" | "complete" | "failed";
-  message: string;
-  generation: number;
-}
-
 interface PreparationStatus {
   recorded: number;
   total: number;
   state: ArticleJob["state"];
+}
+
+export interface PreparationControls extends PreparationStatus {
+  id: string;
+  canPause: boolean;
+  canResume: boolean;
+  settling: boolean;
 }
 
 export interface CacheEstimate {
@@ -74,82 +84,118 @@ export interface CacheEstimate {
   approximateBytes: number;
   remaining: number;
   exceedsBudget: boolean;
-}
-
-function validJob(value: unknown): value is ArticleJob {
-  if (!value || typeof value !== "object") return false;
-  const job = value as ArticleJob;
-  return (
-    typeof job.id === "string" &&
-    /^[a-f0-9]+$/.test(job.id) &&
-    typeof job.path === "string" &&
-    typeof job.fingerprint === "string" &&
-    typeof job.voice === "string" &&
-    Number.isSafeInteger(job.start) &&
-    job.start >= 0 &&
-    Number.isSafeInteger(job.end) &&
-    job.end >= job.start &&
-    ["sentence", "paragraph"].includes(job.chunkType) &&
-    Array.isArray(job.chunks) &&
-    job.chunks.every(
-      (chunk) =>
-        chunk &&
-        /^[a-f0-9]+$/.test(chunk.key) &&
-        Number.isFinite(chunk.size) &&
-        chunk.size >= 0 &&
-        ["missing", "cached", "failed"].includes(chunk.state),
-    ) &&
-    Number.isSafeInteger(job.generation) &&
-    job.generation >= 0
-  );
-}
-
-/** Prefer unprocessed chunks at/after the live position, then older gaps. */
-export function nextPreparationIndex(
-  count: number,
-  processed: ReadonlySet<number>,
-  position: number,
-): number | undefined {
-  let start = 0;
-  if (Number.isSafeInteger(position) && position >= 0)
-    start = Math.min(position, count);
-  for (let index = start; index < count; index++)
-    if (!processed.has(index)) return index;
-  for (let index = 0; index < start; index++)
-    if (!processed.has(index)) return index;
-  return undefined;
+  revision?: {
+    compatibleCached: number;
+    changedCached: number;
+    changedMissing: number;
+  };
 }
 
 export class ArticleCache {
   jobs: ArticleJob[] = [];
   private busy = false;
+  private queueBatch?: AbortController;
+  queueProgress:
+    | { done: number; total: number; currentId: string }
+    | undefined = undefined;
   private stopped = false;
-  private preparedGeneration = 0;
+  private verificationGeneration = 0;
   private deletingAudio = false;
   private writes: Promise<void> = Promise.resolve();
+  private readonly timingSaves = new Map<
+    ArticleJob,
+    {
+      timer: ReturnType<typeof setTimeout>;
+      folder: string;
+    }
+  >();
   private loader: ChunkLoader;
   private requestController?: AbortController;
+  private renderingJob: ArticleJob | undefined = undefined;
+
+  stopForRenderingChange(): void {
+    this.stopQueuedBatch();
+    this.requestController?.abort();
+  }
+
+  stopExcludedWork(): void {
+    if (this.renderingJob && this.isSourceExcluded(this.renderingJob.path)) {
+      this.requestController?.abort();
+    }
+  }
   private automaticTimer?: ReturnType<typeof setInterval>;
+  private automaticDisposer?: () => void;
   private automaticChecking = false;
   private automaticAttempt?: string;
+  private liveKeys?: {
+    audioId: string;
+    voice: string;
+    texts: string[];
+    keys: string[];
+  };
 
   startAutomaticCaching(): void {
-    if (this.automaticTimer !== undefined || this.stopped) return;
-    this.automaticTimer = setInterval(() => {
-      void this.maybeCacheActiveArticle().catch(() => {
-        // Playback remains independent; manual cache controls can show errors.
-      });
-    }, 3000);
+    if (this.automaticDisposer || this.stopped) return;
+    const eligible = (): boolean => {
+      const active = this.system.audioStore.activeText;
+      return (
+        this.system.settings.autoRenderArticle === true &&
+        !!active?.isPlaying &&
+        !active.cacheOnly &&
+        active.position >= 0 &&
+        !!active.audio.sourcePath &&
+        active.audio.sourceStart === 0 &&
+        !this.usesTemporaryAudio()
+      );
+    };
+    const sync = (): void => {
+      if (this.stopped || document.hidden || !eligible()) {
+        if (this.automaticTimer !== undefined)
+          clearInterval(this.automaticTimer);
+        this.automaticTimer = undefined;
+        return;
+      }
+      if (this.automaticTimer !== undefined) return;
+      // Only probe buffered runway during eligible foreground playback.
+      this.automaticTimer = setInterval(() => {
+        void this.maybeCacheActiveArticle().catch(() => {
+          // Playback remains independent; manual controls can show errors.
+        });
+      }, 3000);
+    };
+    const dispose = mobx.reaction(eligible, sync, { fireImmediately: true });
+    document.addEventListener("visibilitychange", sync);
+    this.automaticDisposer = () => {
+      dispose();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }
 
   private stopAutomaticCaching(): void {
+    this.automaticDisposer?.();
+    this.automaticDisposer = undefined;
     if (this.automaticTimer !== undefined) clearInterval(this.automaticTimer);
     this.automaticTimer = undefined;
   }
 
+  usesTemporaryAudio(): boolean {
+    return (
+      this.system.ttsModel.convertToOptions(this.system.settings)
+        .audioPersistence === "temporary"
+    );
+  }
+
   /** One attempt per reading session/voice; never expand a selection into paid work. */
   async maybeCacheActiveArticle(): Promise<void> {
-    if (this.stopped || this.busy || this.automaticChecking || document.hidden)
+    if (
+      this.stopped ||
+      this.isBusy ||
+      this.deletingAudio ||
+      this.automaticChecking ||
+      this.system.settings.autoRenderArticle !== true ||
+      document.hidden ||
+      this.usesTemporaryAudio()
+    )
       return;
     const active = this.system.audioStore.activeText;
     if (
@@ -176,10 +222,11 @@ export class ArticleCache {
       sink.currentTime + ahead >= last.timelineEndSeconds - 0.25;
     if (sink.isPlaybackStalled || (ahead < 30 * rate && !hasTail)) return;
     this.automaticAttempt = attempt;
-    this.automaticChecking = true;
+    mobx.runInAction(() => (this.automaticChecking = true));
     const path = active.audio.sourcePath;
     const current = (): boolean =>
       !this.stopped &&
+      this.system.settings.autoRenderArticle === true &&
       this.system.audioStore.activeText === active &&
       active.position >= 0 &&
       active.audio.sourcePath === path &&
@@ -205,32 +252,132 @@ export class ArticleCache {
         !current() ||
         this.busy ||
         job.state === "complete" ||
-        job.state === "cancelled"
+        job.state === "cancelled" ||
+        !!job.queue ||
+        !!this.revisionBaseline(job)
       )
         return;
       await this.start(job, false, current);
     } finally {
-      this.automaticChecking = false;
+      mobx.runInAction(() => (this.automaticChecking = false));
     }
   }
   get isBusy(): boolean {
-    return this.busy;
+    return this.busy || !!this.queueProgress;
   }
 
-  private liveJobPosition(job: ArticleJob): number {
-    const active = this.system.audioStore.activeText;
-    if (
-      active &&
+  private matchesReading(job: ArticleJob, active: ActiveAudioText): boolean {
+    if (active.audio.recording) return active.audio.recording.id === job.id;
+    return (
       active.audio.sourcePath === job.path &&
       active.audio.sourceStart === job.start &&
       active.audio.sourceEnd === job.end &&
       active.audio.sourceFingerprint === job.fingerprint &&
       active.audio.chunks.length === job.chunks.length &&
-      this.voice() === job.voice &&
-      this.system.settings.chunkType === job.chunkType
+      this.system.settings.chunkType === job.chunkType &&
+      this.matchesLiveVoice(job, active.audio)
+    );
+  }
+
+  private liveJobPosition(job: ArticleJob): number {
+    const active = this.system.audioStore.activeText;
+    return active && this.matchesReading(job, active) ? active.position : -1;
+  }
+
+  // Local verification is deliberately separate from synced job state.
+  private readonly offlineJobs = mobx.observable.set<ArticleJob>();
+  private readonly activeTimelines = new WeakMap<
+    ActiveAudioText,
+    mobx.IComputedValue<ArticlePlaylistTimeline | undefined>
+  >();
+
+  activePlaylist(active: ActiveAudioText): ArticlePlaylistTimeline | undefined {
+    let timeline = this.activeTimelines.get(active);
+    if (!timeline) {
+      timeline = mobx.computed(
+        () => {
+          const job = this.jobs.find((candidate) =>
+            this.matchesReading(candidate, active),
+          );
+          if (!job) return undefined;
+          return playlistTimeline(job.chunks, this.offlineJobs.has(job));
+        },
+        { keepAlive: false },
+      );
+      this.activeTimelines.set(active, timeline);
+    }
+    return timeline.get();
+  }
+
+  recordVerifiedAppend(
+    active: ActiveAudioText,
+    index: number,
+    key: string,
+    duration: number,
+  ): void {
+    if (this.stopped || this.deletingAudio || !validDuration(duration)) return;
+    const job = this.jobs.find((candidate) =>
+      this.matchesReading(candidate, active),
+    );
+    const chunk = job?.chunks[index];
+    if (
+      !job ||
+      !chunk ||
+      chunk.key !== key ||
+      this.system.audioStore.activeText !== active
     )
-      return active.position;
-    return -1;
+      return;
+    if (
+      chunk.state === "cached" &&
+      chunk.duration !== undefined &&
+      Math.abs(chunk.duration - duration) < 0.001
+    )
+      return;
+    mobx.runInAction(() => {
+      job.chunks[index] = {
+        ...chunk,
+        state: "cached",
+        size: active.audio.chunks[index].audio?.data.byteLength ?? chunk.size,
+        start: active.audio.recording
+          ? chunk.start
+          : active.audio.chunks[index].start,
+        end: active.audio.recording
+          ? chunk.end
+          : active.audio.chunks[index].end,
+        duration,
+      };
+    });
+    if (this.timingSaves.has(job)) return;
+    const folder = this.vault.folder;
+    const timer = setTimeout(() => this.flushTiming(job), 750);
+    this.timingSaves.set(job, { timer, folder });
+  }
+
+  private matchesLiveVoice(
+    job: ArticleJob,
+    audio: { id: string; chunks: { text: string }[] },
+  ): boolean {
+    const voice = this.voice();
+    if (voiceFamily(job.voice) !== voiceFamily(voice)) return false;
+    const previous = this.liveKeys;
+    if (
+      previous?.audioId !== audio.id ||
+      previous.voice !== voice ||
+      previous.texts.length !== audio.chunks.length ||
+      audio.chunks.some((chunk, i) => chunk.text !== previous.texts[i])
+    ) {
+      const options = this.system.ttsModel.convertToOptions(
+        this.system.settings,
+      );
+      const texts = audio.chunks.map((chunk) => chunk.text);
+      this.liveKeys = {
+        audioId: audio.id,
+        voice,
+        texts,
+        keys: texts.map((text) => hashAudioInputs(text, options, "mp3")),
+      };
+    }
+    return sameChunkKeys(job, this.liveKeys!.keys);
   }
 
   completedJobForActiveReading(): ArticleJob | undefined {
@@ -244,28 +391,65 @@ export class ArticleCache {
     const fingerprint = readingFingerprint(opts.text);
     const voice = this.voice();
     const chunkType = this.system.settings.chunkType;
-    const job = this.jobs.find(
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const candidates = this.jobs.filter(
       (item) =>
         item.state === "complete" &&
         item.path === opts.sourcePath &&
         item.start === opts.start &&
         item.end === opts.end &&
         item.fingerprint === fingerprint &&
-        item.voice === voice &&
+        voiceFamily(item.voice) === voiceFamily(voice) &&
         item.chunkType === chunkType,
     );
-    if (!job) return undefined;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
-    const chunks = buildTrack(opts, chunkType).chunks;
-    if (
-      chunks.length !== job.chunks.length ||
-      chunks.some(
-        (chunk, i) =>
-          hashAudioInputs(chunk.text, options, "mp3") !== job.chunks[i].key,
-      )
-    )
-      return undefined;
-    return job;
+    if (!candidates.length) return undefined;
+    const keys = buildTrack(opts, chunkType).chunks.map((chunk) =>
+      hashAudioInputs(chunk.text, options, "mp3"),
+    );
+    return candidates.find((job) => sameChunkKeys(job, keys));
+  }
+
+  hasHistoricalRecording(opts: AudioTextOptions): boolean {
+    return this.jobs.some(
+      (prior) =>
+        prior.path === opts.sourcePath &&
+        prior.start === opts.start &&
+        (opts.start === 0 || prior.end === opts.end) &&
+        prior.chunks.some((chunk) => chunk.state === "cached"),
+    );
+  }
+
+  /** A previous recording is evidence of a revision, not of available bytes. */
+  revisionBaseline(job: ArticleJob): ArticleJob | undefined {
+    const keys = job.chunks.map((chunk) => chunk.key);
+    const candidates = [...this.jobs].reverse();
+    return candidates.find(
+      (prior) =>
+        prior.id !== job.id &&
+        prior.path === job.path &&
+        prior.start === job.start &&
+        (job.start === 0 || prior.end === job.end) &&
+        prior.chunks.some((chunk) => chunk.state === "cached") &&
+        !sameChunkKeys(prior, keys),
+    );
+  }
+
+  /** Explicitly prepare the current whole note, not an obsolete range. */
+  async prepareCurrentRevision(job: ArticleJob): Promise<ArticleJob> {
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const path = job.path;
+    const folder = this.vault.folder;
+    const text = await this.readNote(path);
+    if (path !== job.path || folder !== this.vault.folder)
+      throw new Error("Article context changed. Try again.");
+    return this.prepare({
+      filename: path,
+      sourcePath: path,
+      text,
+      start: 0,
+      end: text.length,
+    });
   }
 
   /** Recorded job state, not a fresh iCloud verification or native buffer. */
@@ -278,20 +462,83 @@ export class ArticleCache {
       state: job.state,
     };
   }
+  activePreparationControls(): PreparationControls | undefined {
+    const active = this.system.audioStore.activeText;
+    const job = this.jobs.find((item) => this.liveJobPosition(item) >= 0);
+    if (!active || !job) return undefined;
+    const ownsRender = this.renderingJob === job;
+    const running = job.state === "running" || job.state === "waiting";
+    return {
+      recorded: job.chunks.filter((chunk) => chunk.state === "cached").length,
+      total: job.chunks.length,
+      state: job.state,
+      id: job.id,
+      canPause: ownsRender && running,
+      canResume:
+        !this.isBusy &&
+        !this.automaticChecking &&
+        !this.deletingAudio &&
+        !this.stopped &&
+        !active.audio.recording &&
+        !this.isSourceExcluded(job.path) &&
+        !job.queue &&
+        (job.state === "paused" || job.state === "cancelled") &&
+        !this.revisionBaseline(job),
+      settling: ownsRender && !running,
+    };
+  }
+
+  async controlActivePreparation(
+    id: string,
+    action: "pause" | "resume",
+  ): Promise<void> {
+    const controls = this.activePreparationControls();
+    const job = this.jobs.find((item) => item.id === id);
+    const active = this.system.audioStore.activeText;
+    if (!controls || controls.id !== id || !job || !active)
+      throw new Error("Reading changed. Open the render controls again.");
+    if (action === "pause" ? !controls.canPause : !controls.canResume)
+      throw new Error("Render state changed. Check its current status.");
+    // A manual pause must not be undone by the next auto-cache timer.
+    this.automaticAttempt = JSON.stringify([
+      active.audio.id,
+      this.voice(),
+      this.system.settings.chunkType,
+    ]);
+    if (action === "pause") await this.pause(job);
+    else await this.start(job);
+  }
+
   constructor(
     readonly system: AudioSystem,
     readonly vault: PersistentVaultCache,
     private readNote: (path: string) => Promise<string>,
+    private isSourceExcluded: (path: string) => boolean = () => false,
+    private lastActivity: (job: ArticleJob) => number | undefined = () =>
+      undefined,
+    private sourceRevision?: (path: string) => string | undefined,
   ) {
     this.loader = new ChunkLoader({ system });
-    mobx.makeObservable(this, { jobs: mobx.observable });
+    mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(
+      this,
+      {
+        jobs: mobx.observable,
+        busy: mobx.observable,
+        renderingJob: mobx.observable.ref,
+        automaticChecking: mobx.observable,
+        queueProgress: mobx.observable.ref,
+        isBusy: mobx.computed,
+      },
+    );
   }
 
   async load(): Promise<void> {
-    if (this.busy) throw new Error("Wait for the current chunk to finish.");
+    if (this.isBusy || this.deletingAudio)
+      throw new Error("Wait for the current chunk to finish.");
     this.stopped = false;
     mobx.runInAction(() => {
       this.jobs = [];
+      this.offlineJobs.clear();
     });
     if (!(await this.vault.adapter.exists(this.vault.folder))) return;
     const files = (await this.vault.adapter.list(this.vault.folder)).files;
@@ -313,24 +560,47 @@ export class ArticleCache {
     }
   }
 
-  private async options(job: ArticleJob): Promise<AudioTextOptions> {
+  private async options(
+    job: ArticleJob,
+    expectedVoice?: string,
+  ): Promise<AudioTextOptions> {
     const text = (await this.readNote(job.path)).slice(job.start, job.end);
     if (readingFingerprint(text) !== job.fingerprint)
       throw new Error(
         "Article changed. Create a new estimate; this job was not regenerated.",
       );
     const voice = this.voice();
-    if (voice !== job.voice || this.system.settings.chunkType !== job.chunkType)
+    if (
+      voiceFamily(voice) !== voiceFamily(job.voice) ||
+      this.system.settings.chunkType !== job.chunkType ||
+      (expectedVoice !== undefined && voice !== expectedVoice)
+    )
       throw new Error(
         "Voice or chunk settings changed. Restore the original settings or create a new estimate.",
       );
-    return {
+    const opts = {
       filename: job.path,
       sourcePath: job.path,
       start: job.start,
       end: job.end,
       text,
     };
+    // A running render has already checked every key against its captured
+    // configuration. Subsequent iterations check that configuration instead
+    // of re-hashing the entire article for each sentence.
+    if (expectedVoice === undefined) {
+      const options = this.system.ttsModel.convertToOptions(
+        this.system.settings,
+      );
+      const keys = buildTrack(opts, job.chunkType).chunks.map((chunk) =>
+        hashAudioInputs(chunk.text, options, "mp3"),
+      );
+      if (!sameChunkKeys(job, keys))
+        throw new Error(
+          "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
+        );
+    }
+    return opts;
   }
 
   /** Validate the exact note and voice before starting playback or export. */
@@ -338,114 +608,236 @@ export class ArticleCache {
     return this.options(job);
   }
 
-  /** Export only verified cached bytes. Absolutely no network synthesis requests. */
-  /** Prototype: verified reads only, no synthesis or orphan repair. */
-  async prepareCachedWav(
-    job: ArticleJob,
-    progress: (done: number, total: number) => void = () => undefined,
-  ): Promise<PreparedWav> {
-    const plan = await this.preparedInput(job);
-    const result = await assemblePreparedWav(
-      plan.count,
-      plan.read,
-      plan.decode,
-      progress,
-    );
-    await plan.verify();
-    return result;
-  }
-
-  async prepareCachedMp3(
-    job: ArticleJob,
-    progress: (done: number, total: number) => void = () => undefined,
-    saving: () => void = () => undefined,
-  ): Promise<CachedPreparedMp3> {
-    const preparation: PreparedCacheMetrics = {
-      cache: "miss",
-      bytes: 0,
-      lookupMs: 0,
-      readMs: 0,
-      verifyMs: 0,
-      saveMs: 0,
-      chunkReads: 0,
-      chunkLookupMs: 0,
-      chunkReadMs: 0,
-      chunkVerifyMs: 0,
-      decodes: 0,
-      encodeCalls: 0,
-      decodeMs: 0,
-      encodeMs: 0,
-      timelineMs: 0,
-      assemblyMs: 0,
-    };
-    const plan = await this.preparedInput(job, preparation);
-    const key = await preparedAudioKey(
-      job.id,
-      plan.text,
-      job.start,
-      job.end,
-      job.voice,
-      job.chunkType,
-      plan.voiceOptions,
-      plan.keys,
-    );
-    const cached = await this.vault.getPrepared(
-      plan.folder,
-      key,
-      plan.count,
-      preparation,
-    );
-    if (cached) {
-      await plan.verify();
-      return { ...cached, preparation };
+  /** Historical recordings use their ordered keys, never current synthesis. */
+  private recordedInput(job: ArticleJob, playback = false) {
+    if (!this.jobs.includes(job) || !job.chunks.length) {
+      throw new Error("Select an existing recording.");
     }
-    const result = await assemblePreparedMp3(
-      plan.count,
-      plan.read,
-      plan.decode,
-      progress,
-      preparation,
-    );
-    await plan.verify();
-    saving();
-    const at = performance.now();
-    try {
+    const folder = this.vault.folder;
+    const generation = this.verificationGeneration;
+    const keys = job.chunks.map((chunk) => chunk.key);
+    const verify = async (): Promise<void> => {
       if (
-        !(await this.vault.savePrepared(
-          plan.folder,
-          key,
-          result,
-          plan.isCurrent,
-        ))
-      )
-        preparation.cache = "unsaved";
-    } catch {
-      // A disposable copy should never block verified playback on a full or
-      // temporarily read-only vault. The in-memory source is already complete.
-      preparation.cache = "unsaved";
-    }
-    preparation.saveMs = performance.now() - at;
-    preparation.bytes = result.mp3.byteLength;
-    await plan.verify();
-    return { ...result, preparation };
+        this.stopped ||
+        this.deletingAudio ||
+        !this.jobs.includes(job) ||
+        this.vault.folder !== folder ||
+        this.verificationGeneration !== generation ||
+        !sameChunkKeys(job, keys)
+      ) {
+        throw new Error("Recorded audio context changed. Try again.");
+      }
+    };
+    return {
+      count: keys.length,
+      read: async (index: number) => {
+        await verify();
+        const audio = playback
+          ? await this.vault.getAudioByKey(keys[index], false)
+          : await this.vault.getAudioByKey(keys[index]);
+        await verify();
+        return audio;
+      },
+      decode: (data: ArrayBuffer) =>
+        this.system.audioSink.decodeAudioData(data),
+      verify,
+    };
   }
 
-  private async preparedInput(
+  recordedSource(job: ArticleJob): RecordedAudioSource {
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const input = this.recordedInput(job, true);
+    const path = job.path;
+    return {
+      id: job.id,
+      path,
+      count: input.count,
+      alignment: {
+        start: job.start,
+        end: job.end,
+        fingerprint: job.fingerprint,
+        chunks: job.chunks.map(({ start, end }) => ({ start, end })),
+      },
+      read: async (index) => {
+        if (
+          job.path !== path ||
+          this.isSourceExcluded(job.path) ||
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= input.count
+        )
+          throw new Error("Recording context changed. No synthesis requested.");
+        const audio = await input.read(index);
+        if (job.path !== path || this.isSourceExcluded(job.path))
+          throw new Error("Recording context changed. No synthesis requested.");
+        return audio;
+      },
+    };
+  }
+
+  async verifyRecording(
     job: ArticleJob,
-    metrics?: PreparedCacheMetrics,
+    progress: (done: number, total: number) => void = () => undefined,
+    signal?: AbortSignal,
   ): Promise<{
-    text: string;
-    folder: string;
+    available: number;
+    total: number;
+    alignment: RecordingAlignmentStatus;
+  }> {
+    const input = this.recordedInput(job);
+    const path = job.path;
+    const fingerprint = job.fingerprint;
+    const start = job.start;
+    const end = job.end;
+    const chunkType = job.chunkType;
+    const durations = new Map<number, number>();
+    let available = 0;
+    for (let index = 0; index < input.count; index++) {
+      signal?.throwIfAborted();
+      try {
+        const audio = await input.read(index);
+        if (audio) {
+          available++;
+          if (!validDuration(job.chunks[index].duration)) {
+            const duration = codedDuration(audio);
+            if (validDuration(duration)) durations.set(index, duration);
+          }
+        }
+      } catch {
+        // An unreadable chunk is not verified. Context failures remain fatal.
+        await input.verify();
+      }
+      progress(index + 1, input.count);
+    }
+    signal?.throwIfAborted();
+
+    // Recover missing offsets only if the current source reproduces every
+    // original ordered audio key. A matching chunk count alone is not proof.
+    let spans: ReturnType<typeof buildTrack>["chunks"] | undefined;
+    let source: string | undefined;
+    let identityMismatch = false;
+    if (!this.isSourceExcluded(path)) {
+      try {
+        source = await this.readNote(path);
+        const text = source.slice(start, end);
+        if (
+          recordingAlignmentStatus(
+            source,
+            { start, end, fingerprint, chunks: job.chunks },
+            input.count,
+          ) === "missing-offsets"
+        ) {
+          const chunks = buildTrack(
+            { filename: path, sourcePath: path, text, start, end },
+            chunkType,
+          ).chunks;
+          const options = this.system.ttsModel.convertToOptions(
+            this.system.settings,
+          );
+          const keys = chunks.map((chunk) =>
+            hashAudioInputs(chunk.text, options, "mp3"),
+          );
+          if (sameChunkKeys(job, keys)) spans = chunks;
+          else identityMismatch = true;
+        }
+      } catch {
+        // Missing or edited text must not prevent historical audio verification.
+      }
+    }
+
+    await input.verify();
+    signal?.throwIfAborted();
+    if (
+      job.path !== path ||
+      job.fingerprint !== fingerprint ||
+      job.start !== start ||
+      job.end !== end ||
+      job.chunkType !== chunkType
+    )
+      throw new Error("Recorded audio context changed. Try again.");
+
+    let changed = false;
+    mobx.runInAction(() => {
+      for (const [index, duration] of durations) {
+        const chunk = job.chunks[index];
+        if (chunk.state === "cached" && !validDuration(chunk.duration)) {
+          chunk.duration = duration;
+          changed = true;
+        }
+      }
+      if (
+        spans &&
+        !this.isSourceExcluded(path) &&
+        spans.every(
+          (span, index) =>
+            (job.chunks[index].start === undefined ||
+              job.chunks[index].start === span.start) &&
+            (job.chunks[index].end === undefined ||
+              job.chunks[index].end === span.end),
+        )
+      ) {
+        for (const [index, span] of spans.entries()) {
+          const chunk = job.chunks[index];
+          if (chunk.start === undefined || chunk.end === undefined) {
+            chunk.start = span.start;
+            chunk.end = span.end;
+            changed = true;
+          }
+        }
+      }
+    });
+    if (changed) await this.save(job);
+    const alignment =
+      source === undefined || this.isSourceExcluded(path)
+        ? "source-unavailable"
+        : recordingAlignmentStatus(
+            source,
+            { start, end, fingerprint, chunks: job.chunks },
+            input.count,
+          );
+    return {
+      available,
+      total: input.count,
+      alignment:
+        alignment === "missing-offsets" && identityMismatch
+          ? "identity-mismatch"
+          : alignment,
+    };
+  }
+
+  /** Export verified persistent audio without changing the active player. */
+  async exportStandaloneMp3(
+    job: ArticleJob,
+    directory: string,
+    reencode: boolean,
+    progress: (done: number, total: number) => void,
+    signal?: AbortSignal,
+    download?: (bytes: ArrayBuffer, filename: string) => void,
+  ): Promise<string> {
+    return exportStandaloneMp3(
+      this.vault.adapter,
+      job.path,
+      this.recordedInput(job),
+      directory,
+      reencode,
+      progress,
+      signal,
+      download,
+    );
+  }
+
+  private async verifiedInput(job: ArticleJob): Promise<{
     voiceOptions: TTSModelOptions;
-    keys: string[];
+    chunks: ReturnType<typeof buildTrack>["chunks"];
     count: number;
     read: (index: number) => Promise<AudioData | null>;
     decode: (data: ArrayBuffer) => Promise<DecodedAudioData>;
     verify: () => Promise<void>;
-    isCurrent: () => boolean;
   }> {
-    const generation = this.preparedGeneration;
-    const opts = await this.options(job);
+    const generation = this.verificationGeneration;
+    const renderVoice = this.voice();
+    const opts = await this.options(job, renderVoice);
     const chunks = buildTrack(opts, job.chunkType).chunks;
     const voiceOptions = this.system.ttsModel.convertToOptions(
       this.system.settings,
@@ -456,7 +848,7 @@ export class ArticleCache {
     const folder = this.vault.folder;
     const provider = this.system.settings.modelProvider;
     const valid = (): boolean =>
-      this.preparedGeneration === generation &&
+      this.verificationGeneration === generation &&
       !this.deletingAudio &&
       !this.stopped &&
       this.system.settings.modelProvider === provider &&
@@ -466,89 +858,35 @@ export class ArticleCache {
         this.system.ttsModel.convertToOptions(this.system.settings),
         voiceOptions,
       );
-    if (
-      !valid() ||
-      this.voice() !== job.voice ||
-      keys.length !== job.chunks.length ||
-      keys.some((key, index) => key !== job.chunks[index].key)
-    )
-      throw new Error("Article cache identity changed.");
+    const sameVoice = this.voice() === renderVoice;
+    if (!valid() || !sameVoice || !sameChunkKeys(job, keys))
+      throw new Error(
+        "Article audio or pronunciation changed. Create a new estimate; existing audio was retained.",
+      );
     return {
-      text: opts.text,
-      folder,
       voiceOptions,
-      keys,
+      chunks,
       count: chunks.length,
-      isCurrent: valid,
       read: (index) => {
         if (!valid()) throw new Error("Article cache identity changed.");
-        return this.vault.getAudio(
-          chunks[index].text,
-          voiceOptions,
-          "mp3",
-          false,
-          metrics,
-        );
+        const chunk = chunks[index];
+        return this.vault.getAudio(chunk.text, voiceOptions, "mp3", false);
       },
       decode: (data) => this.system.audioSink.decodeAudioData(data),
       verify: async () => {
-        const current = await this.options(job);
-        if (!valid() || current.text !== opts.text)
+        const current = await this.options(job, renderVoice);
+        const sameText = current.text === opts.text;
+        if (!valid() || !sameText || !sameChunkKeys(job, keys))
           throw new Error("Article cache identity changed.");
       },
     };
   }
 
-  async exportPreparedWav(
-    job: ArticleJob,
-    directory: string,
-    progress: (done: number, total: number) => void,
-  ): Promise<string> {
-    const prepared = await this.prepareCachedWav(job, progress);
-    const folder = cacheFolder(directory);
-    const target = `${folder}/Prepared-test-${crypto.randomUUID()}.wav`;
-    const temporary = `${target}.tmp`;
-    await ensureFolder(this.vault.adapter, folder);
-    if (await this.vault.adapter.exists(target))
-      throw new Error("Prepared test output already exists.");
-    try {
-      await this.vault.adapter.writeBinary(temporary, prepared.wav);
-      if (
-        (await this.vault.adapter.stat(temporary))?.size !==
-        prepared.wav.byteLength
-      )
-        throw new Error("Prepared test output write verification failed.");
-      if (await this.vault.adapter.exists(target))
-        throw new Error("Prepared test output already exists.");
-      await this.vault.adapter.rename(temporary, target);
-    } catch (error) {
-      if (await this.vault.adapter.exists(temporary))
-        await this.vault.adapter.remove(temporary);
-      throw error;
-    }
-    return target;
-  }
-
   async exportNativeAudio(job: ArticleJob, directory: string): Promise<string> {
-    if (job.state !== "complete")
-      throw new Error("Finish caching all chunks before exporting.");
-    const options = await this.options(job);
-    const chunks = buildTrack(options, job.chunkType).chunks;
-    if (job.chunks.length !== chunks.length)
-      throw new Error("Article chunk structure has changed.");
-    const voiceOptions = this.system.ttsModel.convertToOptions(
-      this.system.settings,
-    );
+    const input = this.recordedInput(job);
     const parts: ArrayBuffer[] = [];
-    for (const [index, chunk] of chunks.entries()) {
-      if (
-        job.chunks[index].key !==
-        hashAudioInputs(chunk.text, voiceOptions, "mp3")
-      )
-        throw new Error(
-          "The cached voice or chunk identity changed. No export written.",
-        );
-      const cached = await this.vault.getAudio(chunk.text, voiceOptions, "mp3");
+    for (let index = 0; index < input.count; index++) {
+      const cached = await input.read(index);
       if (!cached)
         throw new Error(
           "One or more chunks are not fully available offline. No export written.",
@@ -557,31 +895,11 @@ export class ArticleCache {
     }
     // Preserve independently encoded MP3 files; do not concatenate MP3 bitstreams.
     const zipped = zippedMP3Chunks(parts);
+    await input.verify();
     const folder = cacheFolder(directory);
-    const name =
-      (job.path.split("/").pop() ?? "Article")
-        .replace(/\.md$/i, "")
-        .replace(/[^a-zA-Z0-9_-]/g, "-")
-        .slice(0, 70) || "Article";
+    const name = articleExportName(job.path);
     const target = `${folder}/${name}-${job.id}-cached-audio.zip`;
-    if (await this.vault.adapter.exists(target))
-      throw new Error(
-        "A cached export with this name already exists; nothing was overwritten.",
-      );
-    await ensureFolder(this.vault.adapter, folder);
-    const temp = `${target}.${crypto.randomUUID()}.tmp`;
-    try {
-      await this.vault.adapter.writeBinary(temp, zipped);
-      const stat = await this.vault.adapter.stat(temp);
-      if (stat?.size !== zipped.byteLength)
-        throw new Error("Cached MP3 export write verification failed.");
-      await this.vault.adapter.rename(temp, target);
-    } catch (error) {
-      if (await this.vault.adapter.exists(temp))
-        await this.vault.adapter.remove(temp);
-      throw error;
-    }
-    return target;
+    return writeAudioExport(this.vault.adapter, target, zipped);
   }
 
   private voice(): string {
@@ -622,12 +940,40 @@ export class ArticleCache {
   }
 
   async prepare(opts: AudioTextOptions): Promise<ArticleJob> {
+    if (this.deletingAudio)
+      throw new Error("Wait for audio deletion to finish.");
     if (!opts.sourcePath)
       throw new Error("Save the note before pre-caching it.");
+    if (this.isSourceExcluded(opts.sourcePath))
+      throw new Error("This note is excluded from Aloud.");
     if (!opts.text.trim()) throw new Error("This note has no readable text.");
     const fingerprint = readingFingerprint(opts.text);
     const voice = this.voice();
-    const id = hashAudioInputs(
+    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+    const chunks = buildTrack(opts, this.system.settings.chunkType).chunks.map(
+      (chunk) => ({
+        key: hashAudioInputs(chunk.text, options, "mp3"),
+        size: 0,
+        start: chunk.start,
+        end: chunk.end,
+        state: "missing" as const,
+      }),
+    );
+    const keys = chunks.map((chunk) => chunk.key);
+    const equivalent = this.jobs.filter(
+      (job) =>
+        job.path === opts.sourcePath &&
+        job.start === opts.start &&
+        job.end === opts.end &&
+        job.fingerprint === fingerprint &&
+        voiceFamily(job.voice) === voiceFamily(voice) &&
+        job.chunkType === this.system.settings.chunkType &&
+        sameChunkKeys(job, keys),
+    );
+    const existing =
+      equivalent.find((job) => job.state === "complete") ?? equivalent[0];
+    if (existing) return existing;
+    let id = hashAudioInputs(
       JSON.stringify([
         opts.sourcePath,
         opts.start,
@@ -639,25 +985,17 @@ export class ArticleCache {
       { model: "article-job-v1" },
       "mp3",
     );
-    const existing = this.jobs.find(
-      (job) =>
-        job.id === id ||
-        (job.path === opts.sourcePath &&
-          job.start === opts.start &&
-          job.end === opts.end &&
-          job.fingerprint === fingerprint &&
-          job.voice === voice &&
-          job.chunkType === this.system.settings.chunkType),
-    );
-    if (existing) return existing;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
-    const chunks = buildTrack(opts, this.system.settings.chunkType).chunks.map(
-      (chunk) => ({
-        key: hashAudioInputs(chunk.text, options, "mp3"),
-        size: 0,
-        state: "missing" as const,
-      }),
-    );
+    // A renamed job keeps its old ID, even if a new note later appears at
+    // its original path. Never reuse an unrelated record or overwrite it.
+    if (this.jobs.some((job) => job.id === id)) {
+      id = hashAudioInputs(
+        JSON.stringify([id, keys, opts.sourcePath, this.jobs.length]),
+        { model: "article-job-v2" },
+        "mp3",
+      );
+      if (this.jobs.some((job) => job.id === id))
+        throw new Error("Article cache identity collision.");
+    }
     const job: ArticleJob = {
       id,
       path: opts.sourcePath,
@@ -677,10 +1015,16 @@ export class ArticleCache {
     return stored;
   }
 
-  async estimate(job: ArticleJob): Promise<CacheEstimate> {
-    const opts = await this.options(job);
-    const chunks = buildTrack(opts, job.chunkType).chunks;
-    const options = this.system.ttsModel.convertToOptions(this.system.settings);
+  async estimate(
+    job: ArticleJob,
+    verifiedForRender?: Set<number>,
+  ): Promise<CacheEstimate> {
+    const input = await this.verifiedInput(job);
+    const verified = verifiedForRender ? new Set<number>() : undefined;
+    const chunks = input.chunks;
+    const options = input.voiceOptions;
+    let indexChanged = false;
+    const indexed = new Map<number, ArticleJob["chunks"][number]>();
     let cached = 0,
       persistentCached = 0,
       persistentUnavailable = 0,
@@ -688,6 +1032,11 @@ export class ArticleCache {
       additionalCharacters = 0,
       bytes = 0;
     const missingKeys = new Set<string>();
+    const baseline = this.revisionBaseline(job);
+    const priorKeys = new Set(baseline?.chunks.map((chunk) => chunk.key));
+    const revision = baseline
+      ? { compatibleCached: 0, changedCached: 0, changedMissing: 0 }
+      : undefined;
     for (const [index, chunk] of chunks.entries()) {
       const count =
         this.system.settings.modelProvider === "google_chirp"
@@ -701,14 +1050,41 @@ export class ArticleCache {
         options,
         "mp3",
       );
+      if (revision) {
+        const compatible = priorKeys.has(job.chunks[index].key);
+        if (audio) {
+          if (compatible) revision.compatibleCached++;
+          else revision.changedCached++;
+        } else if (!compatible) revision.changedMissing++;
+      }
       if (audio) {
         cached++;
         bytes += audio.data.byteLength;
         // The normal playback lookup can hit IndexedDB or legacy .tts.
         // Verify persistent iCloud-capable storage separately, without TTS.
         try {
-          if (await this.vault.getAudio(chunk.text, options, "mp3")) {
+          const persistent =
+            audio.verifiedCacheKey === job.chunks[index].key
+              ? audio
+              : await this.vault.getAudio(chunk.text, options, "mp3", false);
+          if (persistent) {
             persistentCached++;
+            verified?.add(index);
+            const current = job.chunks[index];
+            if (
+              current.state !== "cached" ||
+              !current.duration ||
+              current.start === undefined
+            ) {
+              indexed.set(index, {
+                ...current,
+                state: "cached",
+                size: persistent.data.byteLength,
+                start: chunk.start,
+                end: chunk.end,
+                duration: current.duration ?? codedDuration(persistent),
+              });
+            }
           }
         } catch {
           // Preserve a useful, non-destructive count when the audio exists
@@ -720,6 +1096,33 @@ export class ArticleCache {
         missingKeys.add(job.chunks[index].key);
       }
     }
+    await input.verify();
+    for (const index of verified ?? []) verifiedForRender?.add(index);
+    mobx.runInAction(() => {
+      if (persistentCached === chunks.length) {
+        this.offlineJobs.add(job);
+        if (!this.busy && job.state === "paused") {
+          job.state = "complete";
+          delete job.queue;
+          job.message = "All original chunks verified on this device.";
+          indexChanged = true;
+        }
+      } else this.offlineJobs.delete(job);
+      for (const [index, next] of indexed) {
+        const current = job.chunks[index];
+        const duration = current.duration ?? next.duration;
+        if (
+          current.key === next.key &&
+          (current.state !== next.state ||
+            duration !== current.duration ||
+            current.start !== next.start)
+        ) {
+          job.chunks[index] = { ...next, duration };
+          indexChanged = true;
+        }
+      }
+    });
+    if (indexChanged) await this.save(job);
     const google = this.system.settings.modelProvider === "google_chirp";
     const azure = this.system.settings.modelProvider === "azure";
     const speechify = this.system.settings.modelProvider === "speechify";
@@ -741,13 +1144,123 @@ export class ArticleCache {
       localOnlyCached: cached - persistentCached - persistentUnavailable,
       persistentUnavailable,
       missing: chunks.length - cached,
-      requests: azure || google || speechify ? missingKeys.size : 0,
+      requests: missingKeys.size,
       additionalCharacters,
       approximateBytes: bytes + additionalCharacters * 800,
       remaining,
       exceedsBudget:
         (azure || google || speechify) && additionalCharacters > remaining,
+      ...(revision ? { revision } : {}),
     };
+  }
+
+  get queuedJobs(): ArticleJob[] {
+    return this.jobs
+      .filter((job) => !!job.queue && job.state !== "complete")
+      .sort((a, b) => a.queue!.at - b.queue!.at);
+  }
+
+  /** Queue exact job identity and a bounded estimate; never start on load. */
+  async queueForLater(job: ArticleJob, approval: CacheEstimate): Promise<void> {
+    if (this.isBusy || this.deletingAudio || !this.jobs.includes(job))
+      throw new Error("Finish current work before queueing this article.");
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
+    const folder = this.vault.folder;
+    const current = await this.estimate(job);
+    if (
+      this.isBusy ||
+      this.deletingAudio ||
+      this.vault.folder !== folder ||
+      !this.jobs.includes(job) ||
+      this.isSourceExcluded(job.path)
+    )
+      throw new Error("Article context changed. Verify again.");
+    if (
+      current.requests > approval.requests ||
+      current.additionalCharacters > approval.additionalCharacters
+    )
+      throw new Error("Audio availability changed. Verify again.");
+    if (current.persistentCached === job.chunks.length) return;
+    mobx.runInAction(() => {
+      if (job.state === "complete") job.state = "paused";
+      job.queue = {
+        at: job.queue?.at ?? Date.now(),
+        requests: current.requests,
+        additionalCharacters: current.additionalCharacters,
+      };
+    });
+    await this.save(job);
+  }
+
+  async removeFromQueue(job: ArticleJob): Promise<void> {
+    if (this.isBusy || this.deletingAudio || !this.jobs.includes(job))
+      throw new Error("Finish current work before changing the queue.");
+    mobx.runInAction(() => delete job.queue);
+    await this.save(job);
+  }
+
+  async runNextQueued(expectedId?: string): Promise<void> {
+    if (this.isBusy) throw new Error("A render is already running.");
+    const job = this.queuedJobs[0];
+    if (expectedId !== undefined && job?.id !== expectedId) {
+      throw new Error("Queue changed. Select Run Next again.");
+    }
+    if (!job?.queue) return;
+    // No persisted budget override or retry consent. Revalidate the saved
+    // note, current rendering settings, cache availability and live budget.
+    await this.start(job, false, undefined, false, { ...job.queue });
+  }
+
+  /** One explicit batch, with a fixed snapshot of approved queue entries. */
+  async runQueuedBatch(expectedIds: readonly string[]): Promise<void> {
+    if (this.isBusy || this.stopped || this.deletingAudio)
+      throw new Error("A render is already running or unavailable.");
+    const jobs = this.queuedJobs;
+    if (
+      jobs.length !== expectedIds.length ||
+      jobs.some((job, index) => job.id !== expectedIds[index])
+    )
+      throw new Error("Queue changed. Review it before starting.");
+    if (!jobs.length) return;
+    const plan = jobs.map((job) => ({ job, approval: { ...job.queue! } }));
+    const controller = new AbortController();
+    this.queueBatch = controller;
+    try {
+      for (const [index, entry] of plan.entries()) {
+        if (controller.signal.aborted || this.stopped) break;
+        const { job, approval } = entry;
+        mobx.runInAction(() => {
+          this.queueProgress = {
+            done: index,
+            total: plan.length,
+            currentId: job.id,
+          };
+        });
+        if (job.state === "complete" && !job.queue) continue;
+        if (
+          !this.jobs.includes(job) ||
+          !job.queue ||
+          job.queue.at !== approval.at ||
+          job.queue.requests !== approval.requests ||
+          job.queue.additionalCharacters !== approval.additionalCharacters
+        )
+          throw new Error("Queue approval changed. Review before continuing.");
+        await this.start(job, false, undefined, false, approval, controller);
+        if (controller.signal.aborted || this.stopped) break;
+        if (job.state !== "complete")
+          throw new Error("Queue stopped: " + job.message);
+      }
+    } finally {
+      this.queueBatch = undefined;
+      mobx.runInAction(() => (this.queueProgress = undefined));
+    }
+  }
+
+  stopQueuedBatch(): void {
+    if (!this.queueBatch) return;
+    this.queueBatch.abort();
+    this.requestController?.abort();
   }
 
   async start(
@@ -755,7 +1268,15 @@ export class ArticleCache {
     consent = false,
     automatic?: () => boolean,
     retryInterruptedSpeechify = false,
+    approved?: Pick<CacheEstimate, "requests" | "additionalCharacters">,
+    batch?: AbortController,
   ): Promise<void> {
+    if (this.stopped || !this.jobs.includes(job)) {
+      throw new Error("Select a current article job.");
+    }
+    if (automatic && this.usesTemporaryAudio()) return;
+    if (this.isSourceExcluded(job.path))
+      throw new Error("This note is excluded from Aloud.");
     if (retryInterruptedSpeechify) {
       const gate = speechifyRequestGate.getDiagnostics();
       if (
@@ -770,11 +1291,18 @@ export class ArticleCache {
         );
       }
     }
-    if (this.busy)
+    if (
+      this.busy ||
+      this.deletingAudio ||
+      (this.queueBatch && this.queueBatch !== batch)
+    )
       throw new Error("Pause the running article job before starting another.");
-    this.busy = true;
     const controller = new AbortController();
     this.requestController = controller;
+    mobx.runInAction(() => {
+      this.busy = true;
+      this.renderingJob = job;
+    });
     let disposeAutomatic: (() => void) | undefined;
     try {
       if (automatic) {
@@ -784,16 +1312,35 @@ export class ArticleCache {
       }
       // Automatic work uses only the live provider limits, never a budget override.
       // Avoid a second whole-article cache scan competing with live playback.
-      const estimate = automatic ? undefined : await this.estimate(job);
-      if (automatic && !automatic()) return;
+      const verifiedForRender = new Set<number>();
+      const estimateFolder = this.vault.folder;
+      const estimate = automatic
+        ? undefined
+        : await this.estimate(job, verifiedForRender);
+      if (controller.signal.aborted || (automatic && !automatic())) return;
+      if (
+        approved &&
+        estimate &&
+        (estimate.requests > approved.requests ||
+          estimate.additionalCharacters > approved.additionalCharacters)
+      )
+        throw new Error(
+          "Audio availability changed. Verify again before approving more synthesis.",
+        );
       if (estimate?.exceedsBudget && !consent)
         throw new Error(
           "This job exceeds the local monthly budget. Explicit approval is required.",
         );
+      const renderVoice = this.voice();
+      const renderFolder = this.vault.folder;
+      if (renderFolder !== estimateFolder) verifiedForRender.clear();
       const options = this.system.ttsModel.convertToOptions(
         this.system.settings,
       );
+      let revision = this.sourceRevision?.(job.path);
       const chunks = buildTrack(await this.options(job), job.chunkType).chunks;
+      if (this.voice() !== renderVoice)
+        throw new Error("Pronunciation or voice changed before rendering.");
       const google = this.system.settings.modelProvider === "google_chirp";
       const speechify = this.system.settings.modelProvider === "speechify";
       const gate = speechify
@@ -812,10 +1359,11 @@ export class ArticleCache {
           : budget;
       const metered =
         google || speechify || this.system.settings.modelProvider === "azure";
-      if (automatic && !automatic()) return;
+      if (controller.signal.aborted || (automatic && !automatic())) return;
       const stillRunning = (): boolean =>
         !this.stopped &&
         !controller.signal.aborted &&
+        !this.isSourceExcluded(job.path) &&
         ["running", "waiting"].includes(job.state) &&
         (!automatic || automatic());
       mobx.runInAction(() => {
@@ -826,21 +1374,50 @@ export class ArticleCache {
       });
       await this.save(job);
       const processed = new Set<number>();
-      while (processed.size < chunks.length) {
-        if (!stillRunning()) break;
-        const position = automatic ? this.liveJobPosition(job) : 0;
-        const index = nextPreparationIndex(chunks.length, processed, position);
-        if (index === undefined) break;
+      let dispatchedCharacters = 0;
+      let dispatchedRequests = 0;
+      // Explicit Render All on Speechify can pipeline three
+      // independent chunks. Keep live automatic work, bounded approvals and
+      // interrupted-attempt recovery on the existing serial path.
+      const parallel =
+        speechify && !automatic && !approved && !retryInterruptedSpeechify
+          ? 3
+          : 1;
+      const renderChunk = async (index: number): Promise<boolean> => {
+        if (!stillRunning()) return false;
+        // The explicit estimate already read and verified these persistent
+        // bytes in this invocation. Do not read them again just to render.
+        if (verifiedForRender.has(index)) return true;
         const chunk = chunks[index];
-        await this.options(job);
-        if (!stillRunning()) break;
         try {
           const cached = await this.system.storage.getAudio(
             chunk.text,
             options,
             "mp3",
           );
-          if (!stillRunning()) break;
+          if (!stillRunning()) return false;
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
+          if (!cached && approved) {
+            const count = google
+              ? googleChirpCharacters(chunk.text)
+              : speechify
+                ? speechifyCharacters(chunk.text, options)
+                : azureCharacters(chunk.text);
+            if (
+              dispatchedRequests + 1 > approved.requests ||
+              dispatchedCharacters + count > approved.additionalCharacters
+            ) {
+              mobx.runInAction(() => {
+                job.state = "paused";
+                job.message =
+                  "Approved generation limit reached. Verify before rendering more.";
+              });
+              return false;
+            }
+            dispatchedRequests++;
+            dispatchedCharacters += count;
+          }
           if (automatic && !cached) {
             // Providers without a local ledger require an explicit Render All
             // action for additional paid work. Never override a tracked budget.
@@ -860,7 +1437,7 @@ export class ArticleCache {
                 job.message =
                   "Automatic caching stopped at the provider budget or unmetered provider boundary. Cached audio is retained; use Render All explicitly for missing audio.";
               });
-              break;
+              return false;
             }
           }
           const audio =
@@ -892,12 +1469,24 @@ export class ArticleCache {
                 },
               },
             }));
-          await this.vault.saveAudio(chunk.text, options, audio);
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
+          // A direct persistent hit already verified the exact bytes and key.
+          // Memory/legacy hits and synthesized results still require a save.
+          if (audio.verifiedCacheKey !== job.chunks[index].key)
+            await this.vault.saveAudio(chunk.text, options, audio);
+          if (this.vault.folder !== renderFolder)
+            throw new Error("Cache folder changed. Resume to verify audio.");
+          // The article renderer no longer needs its private in-memory copy
+          // after the persistent write succeeds. The live player has its own
+          // bounded playback buffer. Preserve failed writes for recovery.
+          this.loader.uncache(chunk.text);
           mobx.runInAction(() => {
             job.chunks[index] = {
-              key: job.chunks[index].key,
+              ...job.chunks[index],
               state: "cached",
               size: audio.data.byteLength,
+              duration: job.chunks[index].duration ?? codedDuration(audio),
             };
             if (job.state === "waiting") job.state = "running";
           });
@@ -907,40 +1496,105 @@ export class ArticleCache {
             job.state === "paused" ||
             job.state === "cancelled"
           )
-            break;
+            return false;
           mobx.runInAction(() => {
             job.chunks[index].state = "failed";
             job.state = "failed";
             job.message =
               error instanceof Error ? error.message : "Chunk failed.";
           });
-          await this.save(job);
-          break;
+          if (parallel > 1) controller.abort();
+          return false;
         }
-        await this.save(job);
-        processed.add(index);
+        return true;
+      };
+      while (processed.size < chunks.length) {
+        if (!stillRunning()) break;
+        // Obsidian tracks source modifications. A stable revision needs no
+        // full-file read or fingerprint for each sentence. Unknown revisions
+        // retain the original conservative validation path.
+        const currentRevision = this.sourceRevision?.(job.path);
+        if (revision === undefined || currentRevision !== revision) {
+          await this.options(job, renderVoice);
+          revision = currentRevision;
+        } else if (
+          this.voice() !== renderVoice ||
+          this.system.settings.chunkType !== job.chunkType
+        ) {
+          throw new Error("Voice or chunk settings changed during rendering.");
+        }
+        if (this.vault.folder !== renderFolder)
+          throw new Error("Cache folder changed. Resume to verify audio.");
+        if (!stillRunning()) break;
+        const selected: number[] = [];
+        if (automatic) {
+          const index = nextPreparationIndex(
+            chunks.length,
+            processed,
+            this.liveJobPosition(job),
+          );
+          if (index !== undefined) selected.push(index);
+        } else {
+          // Explicit batches progress in source order. No growing Set copy
+          // or repeated search through already processed sentences.
+          for (
+            let index = processed.size;
+            index < Math.min(chunks.length, processed.size + parallel);
+            index++
+          )
+            selected.push(index);
+        }
+        if (!selected.length) break;
+        // All started work settles before a new batch or final checkpoint.
+        // Individual audio files remain durable before their index advances.
+        const outcomes = await Promise.all(selected.map(renderChunk));
+        const previousCount = processed.size;
+        for (const [offset, ok] of outcomes.entries()) {
+          if (ok) processed.add(selected[offset]);
+        }
+        if (Math.floor(processed.size / 10) > Math.floor(previousCount / 10))
+          await this.save(job);
+        if (outcomes.some((ok) => !ok)) break;
       }
       if (
-        automatic &&
-        !automatic() &&
+        processed.size === chunks.length &&
+        job.chunks.every((chunk) => chunk.state === "cached") &&
+        stillRunning()
+      ) {
+        // A fresh read at the final boundary catches changes while the last
+        // request was in flight, even if a host revision signal was delayed.
+        if (this.sourceRevision) await this.options(job, renderVoice);
+        if (stillRunning())
+          mobx.runInAction(() => {
+            job.state = "complete";
+            delete job.queue;
+            this.offlineJobs.add(job);
+            job.message =
+              "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
+          });
+      }
+      if (
+        (controller.signal.aborted ||
+          this.isSourceExcluded(job.path) ||
+          (automatic && !automatic())) &&
         ["running", "waiting"].includes(job.state)
       )
         mobx.runInAction(() => {
           job.state = "paused";
-          job.message = "Reading session changed. Completed audio is retained.";
-        });
-      if (
-        processed.size === chunks.length &&
-        job.chunks.every((chunk) => chunk.state === "cached") &&
-        ["running", "waiting"].includes(job.state)
-      )
-        mobx.runInAction(() => {
-          job.state = "complete";
-          job.message =
-            "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
+          job.message = "Reading stopped. Completed audio is retained.";
         });
       await this.save(job);
     } catch (error) {
+      if (controller.signal.aborted) {
+        if (job.state === "running" || job.state === "waiting") {
+          mobx.runInAction(() => {
+            job.state = "paused";
+            job.message = "Rendering stopped. Completed audio is retained.";
+          });
+          await this.save(job);
+        }
+        return;
+      }
       mobx.runInAction(() => {
         job.state = "failed";
         job.message = error instanceof Error ? error.message : "Job failed.";
@@ -949,15 +1603,24 @@ export class ArticleCache {
       throw error;
     } finally {
       disposeAutomatic?.();
-      this.busy = false;
-      if (this.requestController === controller)
-        this.requestController = undefined;
+      mobx.runInAction(() => {
+        this.busy = false;
+        if (this.requestController === controller) {
+          this.requestController = undefined;
+          this.renderingJob = undefined;
+        }
+      });
     }
   }
 
   async pause(job: ArticleJob, cancel = false): Promise<void> {
+    if (!this.jobs.includes(job) || this.renderingJob !== job) {
+      throw new Error("This article is not the active render.");
+    }
+    this.queueBatch?.abort();
     this.requestController?.abort();
     mobx.runInAction(() => {
+      if (cancel) delete job.queue;
       job.state = cancel ? "cancelled" : "paused";
       job.message =
         "Stops after the current chunk. Completed audio is retained.";
@@ -965,44 +1628,92 @@ export class ArticleCache {
     await this.save(job);
   }
 
+  retentionPreview(days: number): RetentionPreview {
+    const active = this.system.audioStore.activeText;
+    return previewRetention(
+      this.jobs,
+      days,
+      this.lastActivity,
+      active?.audio.recording?.id,
+      active?.audio.recording?.path ?? active?.audio.sourcePath,
+    );
+  }
+
+  async setPinned(job: ArticleJob, pinned: boolean): Promise<void> {
+    if (this.deletingAudio || !this.jobs.includes(job)) {
+      throw new Error("Select a current article job.");
+    }
+    mobx.runInAction(() => {
+      job.pinned = pinned;
+    });
+    await this.save(job);
+  }
+
   async clearPreparedCopies(): Promise<void> {
-    this.preparedGeneration++;
     await this.vault.clearPrepared();
   }
 
   async deleteAudio(job: ArticleJob): Promise<void> {
-    if (this.busy || this.deletingAudio)
+    if (this.isBusy || this.deletingAudio)
       throw new Error(
         "Wait for the current chunk to finish before deleting audio.",
       );
+    if (!this.jobs.includes(job)) {
+      throw new Error("Select an existing article before deleting audio.");
+    }
+    if (job.pinned) {
+      throw new Error("Unpin this recording before deleting audio.");
+    }
     this.deletingAudio = true;
-    this.preparedGeneration++;
+    this.verificationGeneration++;
     try {
-      const keys = new Set(job.chunks.map((chunk) => chunk.key));
-      const affected = new Set(
+      const shared = new Set(
         this.jobs
-          .filter((item) => item.chunks.some((chunk) => keys.has(chunk.key)))
-          .map((item) => item.id),
+          .filter((item) => item !== job)
+          .flatMap((item) => item.chunks.map((chunk) => chunk.key)),
       );
-      affected.add(job.id);
-      await this.vault.clearPrepared(affected);
+      // Preserve every key referenced by another saved revision or article.
+      const keys = new Set<string>();
+      for (const chunk of job.chunks) {
+        if (!shared.has(chunk.key)) keys.add(chunk.key);
+      }
+      if (this.system.audioStore.activeText) {
+        throw new Error("Stop playback before deleting article audio.");
+      }
+      await this.vault.clearPrepared(new Set([job.id]));
+      if (!keys.size) return;
+      this.offlineJobs.delete(job);
       await this.vault.removeChunks([...keys]);
       mobx.runInAction(() => {
-        for (const item of this.jobs)
-          for (const chunk of item.chunks)
-            if (job.chunks.some((target) => target.key === chunk.key)) {
-              chunk.state = "missing";
-              chunk.size = 0;
-              item.state = "paused";
-            }
+        for (const chunk of job.chunks)
+          if (keys.has(chunk.key)) {
+            chunk.state = "missing";
+            chunk.size = 0;
+            chunk.duration = undefined;
+            job.state = "paused";
+          }
       });
-      for (const item of this.jobs) await this.save(item);
+      await this.save(job);
     } finally {
       this.deletingAudio = false;
     }
   }
 
+  private flushTiming(job: ArticleJob): void {
+    const pending = this.timingSaves.get(job);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.timingSaves.delete(job);
+    if (pending.folder !== this.vault.folder || !this.jobs.includes(job))
+      return;
+    void this.save(job).catch((error: unknown) => {
+      console.warn("Aloud could not save the cached playlist timing.", error);
+    });
+  }
+
   private save(job: ArticleJob): Promise<void> {
+    clearTimeout(this.timingSaves.get(job)?.timer);
+    this.timingSaves.delete(job);
     mobx.runInAction(() => job.generation++);
     const data: ArticleJob = JSON.parse(JSON.stringify(job));
     const folder = this.vault.folder;
@@ -1021,17 +1732,22 @@ export class ArticleCache {
   }
 
   async stop(): Promise<void> {
+    for (const job of this.timingSaves.keys()) this.flushTiming(job);
     this.stopped = true;
+    this.liveKeys = undefined;
     this.stopAutomaticCaching();
+    this.stopQueuedBatch();
     this.requestController?.abort();
     this.loader.destroy();
     await this.writes;
   }
 
   destroy(): void {
-    this.stopped = true;
-    this.stopAutomaticCaching();
-    this.requestController?.abort();
-    this.loader.destroy();
+    void this.stop().catch((error: unknown) => {
+      console.warn(
+        "Aloud could not flush article snapshots on shutdown.",
+        error,
+      );
+    });
   }
 }

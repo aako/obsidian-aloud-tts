@@ -81,7 +81,7 @@ export class ChunkLoader {
     );
     this.garbageCollector = IntervalDaemon(this.processGarbage.bind(this), {
       interval: this.MAX_LOCAL_TTL_MILLIS / 2,
-    }).startIfNot();
+    });
   }
 
   expireBefore = (
@@ -98,6 +98,7 @@ export class ChunkLoader {
    */
   uncache(text: string): void {
     this.localCache = this.localCache.filter((x) => x.text !== text);
+    if (!this.localCache.length) this.garbageCollector.stop();
   }
 
   preload(
@@ -152,6 +153,7 @@ export class ChunkLoader {
     } else {
       const audio = this.createCachedAudio(text, options, context);
       this.localCache.push(audio);
+      this.garbageCollector.startIfNot();
       return audio.result;
     }
   }
@@ -226,6 +228,7 @@ export class ChunkLoader {
     const index = this.localCache.indexOf(audio);
     if (index !== -1) {
       this.localCache.splice(index, 1);
+      if (!this.localCache.length) this.garbageCollector.stop();
     }
   }
 
@@ -271,7 +274,7 @@ export class ChunkLoader {
     this.localCache = this.localCache.filter(
       (entry) => Date.now() - entry.requestedTime < this.MAX_LOCAL_TTL_MILLIS,
     );
-    return true;
+    return this.localCache.length > 0;
   }
 
   private async tryLoadTrack(
@@ -423,6 +426,10 @@ export class ChunkLoader {
       this.synthesisSafety.unplayableSynthesisKeys.add(requestKey);
       throw new AudioConversionRequiresRecovery();
     }
+
+    // Temporary synthesis stays in the bounded playback cache. Explicit
+    // recording saves are owned by the article library, not this loader.
+    if (options.audioPersistence === "temporary") return playable;
 
     // A storage failure is NOT a synthesis failure: retrying the whole
     // request would make another paid API call after audio was received.
@@ -618,6 +625,7 @@ export function maxRetriesForRequest(
   options: TTSModelOptions,
   currentProvider: string,
 ): number {
+  if (options.audioPersistence === "temporary") return 0;
   const provider = options.modelProvider ?? currentProvider;
   return provider === "azure" || provider === "speechify" ? 0 : 3;
 }

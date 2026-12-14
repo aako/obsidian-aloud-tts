@@ -16,7 +16,7 @@ export const createMockObsidianBridge = () => ({
   focusedEditor: undefined,
   activeObsidianEditor: undefined,
   canPlayDetachedAudio: false,
-  isInnermazeContext: false,
+  isExcludedContext: false,
   detachedAudio: false,
   triggerSelection: vi.fn(),
   playSelection: vi.fn(),

@@ -121,6 +121,118 @@ describe("Azure request gate", () => {
     expect(work).not.toHaveBeenCalled();
   });
 
+  it("supports measured Speechify pacing without changing Azure defaults", async () => {
+    const gate = new AzureRequestGate("Speechify", 50, 1100);
+    gate.initialize(
+      { month: "2026-10", characters: 0, starts: [], blockedUntil: 0 },
+      async () => undefined,
+    );
+    const work = vi.fn().mockResolvedValue("audio");
+    await gate.request(work, { characters: 1, budget: 100 });
+    const second = gate.request(work, { characters: 1, budget: 100 });
+    expect(gate.getDiagnostics().waitMs).toBe(1100);
+    await vi.advanceTimersByTimeAsync(1099);
+    expect(work).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    for (let i = 2; i < 50; i++) {
+      const pending = gate.request(work, { characters: 1, budget: 100 });
+      await vi.advanceTimersByTimeAsync(1100);
+      await pending;
+    }
+    expect(work).toHaveBeenCalledTimes(50);
+    const limited = gate.request(work, { characters: 1, budget: 100 });
+    const wait = gate.getDiagnostics().waitMs;
+    expect(wait).toBe(6101);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(work).toHaveBeenCalledTimes(50);
+    await vi.advanceTimersByTimeAsync(1);
+    await limited;
+    expect(work).toHaveBeenCalledTimes(51);
+  });
+
+  it("overlaps at most three requests while reserving every charge", async () => {
+    const gate = new AzureRequestGate("Speechify", 50, 1100, 3);
+    const reservations: number[] = [];
+    gate.initialize(
+      { month: "2026-10", characters: 0, starts: [], blockedUntil: 0 },
+      async (ledger) => {
+        reservations.push(ledger.characters);
+      },
+    );
+    const releases: (() => void)[] = [];
+    const work = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releases.push(resolve);
+        }),
+    );
+    const pending = Array.from({ length: 4 }, () =>
+      gate.request(work, { characters: 2, budget: 8 }),
+    );
+    await vi.advanceTimersByTimeAsync(2200);
+    expect(work).toHaveBeenCalledTimes(3);
+    expect(reservations).toEqual([2, 4, 6]);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(work).toHaveBeenCalledTimes(3);
+    releases[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(work).toHaveBeenCalledTimes(4);
+    expect(reservations).toEqual([2, 4, 6, 8]);
+    releases.slice(1).forEach((release) => release());
+    await Promise.all(pending);
+    expect(gate.used).toBe(8);
+  });
+
+  it("never overlaps ledger writes or exceeds the remaining budget", async () => {
+    const gate = new AzureRequestGate("Speechify", 50, 1100, 3);
+    let finishReservation: (() => void) | undefined;
+    const persist = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishReservation = resolve;
+        }),
+    );
+    gate.initialize(
+      { month: "2026-10", characters: 0, starts: [], blockedUntil: 0 },
+      persist,
+    );
+    const work = vi.fn().mockResolvedValue("audio");
+    const first = gate.request(work, { characters: 6, budget: 10 });
+    const second = gate.request(work, { characters: 6, budget: 10 });
+    const rejected = expect(second).rejects.toThrow("budget reached");
+    await vi.advanceTimersByTimeAsync(2200);
+    expect(persist).toHaveBeenCalledOnce();
+    expect(work).not.toHaveBeenCalled();
+    finishReservation?.();
+    await first;
+    await vi.advanceTimersByTimeAsync(1100);
+    await rejected;
+    expect(persist).toHaveBeenCalledOnce();
+    expect(work).toHaveBeenCalledOnce();
+  });
+
+  it("preserves cooldown established during a durable reservation", async () => {
+    const gate = new AzureRequestGate("Speechify", 50, 1100, 3);
+    let release: (() => void) | undefined;
+    gate.initialize(
+      { month: "2026-10", characters: 0, starts: [], blockedUntil: 0 },
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const work = vi.fn().mockResolvedValue("audio");
+    const pending = gate.request(work, { characters: 1, budget: 10 });
+    const rejected = expect(pending).rejects.toThrow("cooldown began");
+    gate.defer(60_000);
+    release?.();
+    await rejected;
+    expect(work).not.toHaveBeenCalled();
+    expect(gate.getDiagnostics().waitMs).toBe(60_000);
+    expect(gate.used).toBe(1);
+  });
+
   it("enforces 12 starts in 60 seconds", async () => {
     const { gate } = makeGate();
     const work = vi.fn().mockResolvedValue("ok");

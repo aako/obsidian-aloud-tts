@@ -41,6 +41,110 @@ describe("ObsidianPlayer", () => {
   });
 
   describe("shared playback cache", () => {
+    it("does not persist temporary playback or consult legacy disk caches", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const exists = vi.fn(async () => false);
+      const writeBinary = vi.fn();
+      const app = { vault: { adapter: { exists, writeBinary } } } as any;
+      const audio = {
+        data: new ArrayBuffer(4),
+        format: "mp3" as const,
+      };
+      const persistent = {
+        getAudio: vi.fn().mockResolvedValue(null),
+        saveAudio: vi.fn(),
+      };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+      );
+      const local = { model: "local", audioPersistence: "temporary" as const };
+      try {
+        expect(await cache.getAudio("Hello", local, "mp3")).toBeNull();
+        await cache.saveAudio("Hello", local, audio);
+        expect(exists).not.toHaveBeenCalled();
+        expect(writeBinary).not.toHaveBeenCalled();
+        expect(persistent.saveAudio).not.toHaveBeenCalled();
+        persistent.getAudio.mockResolvedValue(audio);
+        expect(await cache.getAudio("Hello", local, "mp3")).toEqual(audio);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("does not consult the Speechify journal on ordinary persistent hits", async () => {
+      const settingsStore = await createTestSettingsStore();
+      const options = {
+        model: "simba-3.2",
+        voice: "reader",
+        modelProvider: "speechify" as const,
+      };
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      const persistent = { getAudio: vi.fn().mockResolvedValue(audio) };
+      const journal = { audioSaved: vi.fn() };
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+        journal as any,
+      );
+      try {
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toEqual(
+          audio,
+        );
+        expect(await cache.getAudio("Sentence.", options, "mp3")).toEqual(
+          audio,
+        );
+        expect(journal.audioSaved).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("checks the legacy vault only once in vault mode", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const exists = vi.fn(async () => false);
+      const app = { vault: { adapter: { exists } } } as any;
+      const cache = configurableAudioCache(app, settingsStore);
+      try {
+        const options = { model: "fixture" };
+        const result = await cache.getAudio("Missing.", options, "mp3");
+        expect(result).toBeNull();
+        expect(exists).toHaveBeenCalledTimes(1);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("preserves the persistent failure after a legacy miss", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const exists = vi.fn(async () => false);
+      const app = { vault: { adapter: { exists } } } as any;
+      const error = new Error("Persistent audio unavailable");
+      const persistent = {
+        getAudio: vi.fn(async () => {
+          throw error;
+        }),
+      };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+      );
+      try {
+        const options = { model: "fixture" };
+        const result = cache.getAudio("Missing.", options, "mp3");
+        await expect(result).rejects.toBe(error);
+        expect(exists).toHaveBeenCalledTimes(1);
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("writes generated audio locally first and queues a shared vault copy", async () => {
       const settingsStore = await createTestSettingsStore();
       const localWrites: Array<string> = [];
@@ -72,6 +176,39 @@ describe("ObsidianPlayer", () => {
         audio,
       );
       expect(localWrites).toEqual(["shared:First sentence."]);
+    });
+
+    it("reports actual shared-vault completion separately from the local save", async () => {
+      const settingsStore = await createTestSettingsStore();
+      let release: (() => void) | undefined;
+      const persistent = {
+        saveAudio: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              release = resolve;
+            }),
+        ),
+      };
+      const record = vi.fn();
+      const cache = configurableAudioCache(
+        {} as any,
+        settingsStore,
+        persistent as any,
+        undefined,
+        record,
+      );
+      await cache.saveAudio(
+        "Hello.",
+        { model: "test", voice: "reader" },
+        { data: new ArrayBuffer(4), format: "mp3" },
+      );
+      expect(record.mock.calls.map((entry) => entry[1])).toEqual(["start"]);
+      release?.();
+      await cache.destroy();
+      expect(record.mock.calls.map((entry) => entry[1])).toEqual([
+        "start",
+        "ok",
+      ]);
     });
 
     it("does not block local playback on slow or failing shared-cache writes", async () => {

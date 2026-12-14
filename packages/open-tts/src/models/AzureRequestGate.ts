@@ -1,4 +1,4 @@
-/** A conservative, single-process Azure F0 request gate. This is NOT an Azure billing record. */
+/** Single-process provider request gate. This is NOT a provider billing record. */
 export interface AzureLedger {
   month: string;
   characters: number;
@@ -51,7 +51,12 @@ export function validAzureLedger(value: unknown): value is AzureLedger {
 }
 
 export class AzureRequestGate {
-  constructor(private readonly serviceName = "Azure") {}
+  constructor(
+    private readonly serviceName = "Azure",
+    private readonly maxStartsPerMinute = 12,
+    private readonly minStartIntervalMs = 0,
+    private readonly maxConcurrent = 1,
+  ) {}
   ledger: AzureLedger = {
     month: currentMonth(),
     characters: 0,
@@ -65,7 +70,9 @@ export class AzureRequestGate {
   };
   private initialized = false;
   private readonly queue: WaitingRequest<unknown>[] = [];
-  private active = false;
+  private activeCount = 0;
+  private reserving = false;
+  private lastDispatchAt?: number;
   private timer?: ReturnType<typeof setTimeout>;
 
   initialize(
@@ -74,10 +81,11 @@ export class AzureRequestGate {
   ): void {
     if (!validAzureLedger(ledger))
       throw new Error("Invalid Azure usage ledger");
-    if (this.active || this.queue.length)
+    if (this.activeCount || this.queue.length)
       throw new Error("Cannot replace the Azure ledger during requests");
     this.ledger = { ...ledger, starts: [...ledger.starts] };
     this.persist = persist;
+    this.lastDispatchAt = undefined;
     this.initialized = true;
   }
 
@@ -93,11 +101,17 @@ export class AzureRequestGate {
     );
     const until = Math.max(
       this.ledger.blockedUntil,
-      recent.length >= 12 ? recent[0] + 60_001 : 0,
+      recent.length >= this.maxStartsPerMinute
+        ? recent[recent.length - this.maxStartsPerMinute] + 60_001
+        : 0,
+      recent.length ? recent[recent.length - 1] + this.minStartIntervalMs : 0,
+      this.lastDispatchAt === undefined
+        ? 0
+        : this.lastDispatchAt + this.minStartIntervalMs,
     );
     return {
       initialized: this.initialized,
-      active: this.active,
+      active: this.activeCount > 0,
       queued: this.queue.length,
       charactersUsed: this.used,
       startsInLastMinute: recent.length,
@@ -169,7 +183,12 @@ export class AzureRequestGate {
   }
 
   private pump(): void {
-    if (this.active) return;
+    if (
+      !this.initialized ||
+      this.reserving ||
+      this.activeCount >= this.maxConcurrent
+    )
+      return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     if (this.queue.length === 0) return;
@@ -180,7 +199,13 @@ export class AzureRequestGate {
     );
     const until = Math.max(
       this.ledger.blockedUntil,
-      recent.length >= 12 ? recent[0] + 60_001 : 0,
+      recent.length >= this.maxStartsPerMinute
+        ? recent[recent.length - this.maxStartsPerMinute] + 60_001
+        : 0,
+      recent.length ? recent[recent.length - 1] + this.minStartIntervalMs : 0,
+      this.lastDispatchAt === undefined
+        ? 0
+        : this.lastDispatchAt + this.minStartIntervalMs,
     );
     if (until > now) {
       for (const item of this.queue) item.options.onWait?.();
@@ -216,16 +241,32 @@ export class AzureRequestGate {
       starts: [...recent, now],
       blockedUntil: this.ledger.blockedUntil,
     };
-    this.active = true;
+    // Serialize durable ledger writes, not the network response itself.
+    this.reserving = true;
+    this.activeCount++;
     void this.persist({ ...next, starts: [...next.starts] })
       .then(
         () => {
-          this.ledger = next;
+          // A concurrent HTTP 429 may have established a cooldown while
+          // the ledger write was pending. Never overwrite that cooldown.
+          this.ledger = {
+            ...next,
+            blockedUntil: Math.max(next.blockedUntil, this.ledger.blockedUntil),
+          };
+          this.reserving = false;
           if (item.options.signal?.aborted)
             throw new DOMException("Cancelled", "AbortError");
-          return item.work();
+          if (this.ledger.blockedUntil > Date.now())
+            throw new Error(
+              `${this.serviceName} cooldown began before dispatch; no request was sent.`,
+            );
+          this.lastDispatchAt = Date.now();
+          const work = item.work();
+          this.pump();
+          return work;
         },
         (error: unknown) => {
+          this.reserving = false;
           this.initialized = false;
           const stopped = new Error(
             `${this.serviceName} usage ledger failed; synthesis disabled until plugin restart.`,
@@ -244,7 +285,7 @@ export class AzureRequestGate {
       })
       .catch((error: unknown) => this.finish(item, error))
       .finally(() => {
-        this.active = false;
+        this.activeCount--;
         this.pump();
       });
   }

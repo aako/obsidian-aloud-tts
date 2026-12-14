@@ -1,5 +1,9 @@
 import { App, normalizePath } from "obsidian";
-import { AudioCache, hashAudioInputs } from "open-tts";
+import {
+  AudioCache,
+  hashAudioInputs,
+  type AudioPipelineOutcome,
+} from "open-tts";
 import { TTSModelOptions } from "open-tts";
 import { TTSPluginSettingsStore } from "open-tts";
 import { AudioData, MediaFormat } from "open-tts";
@@ -13,17 +17,18 @@ export function configurableAudioCache(
   settings: TTSPluginSettingsStore,
   persistent?: PersistentVaultCache,
   synthesisJournal?: SpeechifySynthesisJournal,
+  recordVaultWrite?: (elapsedMs: number, outcome: AudioPipelineOutcome) => void,
 ): AudioCache & { destroy(): Promise<void> } {
+  const legacyVault = obsidianFileVault(app);
   const createCache = (): AudioCache =>
     settings.settings.cacheType === "vault"
-      ? obsidianFileVault(app)
+      ? legacyVault
       : new IndexedDBAudioStorage();
 
   let active: AudioCache = createCache();
-  // iCloud writes must never hold up playback. Serialize and deduplicate them;
-  // the article pre-cache worker can still explicitly await its own verified write.
-  let sharedSaveTail: Promise<void> = Promise.resolve();
-  const pendingSharedKeys = new Set<string>();
+  // The persistent store owns serialization. Track outstanding promises
+  // here only to settle recovery markers and drain on normal unload.
+  const pendingShared = new Map<string, Promise<void>>();
   // Retry only vault writes that failed for audio synthesized in this session.
   // Never silently promote unrelated old .tts/IndexedDB entries whose provider
   // provenance cannot be established from the legacy cache key.
@@ -38,10 +43,35 @@ export function configurableAudioCache(
     const sharedCache = persistent;
     if (!sharedCache || audio.format !== "mp3") return;
     const key = hashAudioInputs(text, options, audio.format);
-    if (pendingSharedKeys.has(key)) return;
-    pendingSharedKeys.add(key);
-    const queued = sharedSaveTail
-      .then(() => sharedCache.saveAudio(text, options, audio))
+    // Queue immediately, so article rendering can join the same vault write.
+    // The microtask also handles synchronous throws from storage adapters.
+    let folder: string | undefined;
+    try {
+      folder = sharedCache.folder;
+    } catch {
+      // The save reports invalid folder settings through the usual error path.
+    }
+    const identity = JSON.stringify([folder, key]);
+    if (pendingShared.has(identity)) return;
+    const started = Date.now();
+    const report = (outcome: AudioPipelineOutcome): void => {
+      try {
+        recordVaultWrite?.(Math.max(0, Date.now() - started), outcome);
+      } catch {
+        // Diagnostics must not alter cache writes or recovery.
+      }
+    };
+    report("start");
+    const queued = Promise.resolve()
+      .then(async () => {
+        try {
+          await sharedCache.saveAudio(text, options, audio);
+          report("ok");
+        } catch (error) {
+          report("error");
+          throw error;
+        }
+      })
       .then(async () => {
         // Only a completed persistent-vault write may retire the journal.
         // Local IndexedDB playback may be evicted or the iCloud write interrupted.
@@ -60,8 +90,8 @@ export function configurableAudioCache(
           );
         }
       })
-      .finally(() => pendingSharedKeys.delete(key));
-    sharedSaveTail = queued.then(() => undefined);
+      .finally(() => pendingShared.delete(identity));
+    pendingShared.set(identity, queued);
   }
 
   function retryFailedSharedSave(
@@ -120,9 +150,13 @@ export function configurableAudioCache(
       try {
         const saved = await persistent?.getAudio(text, settings, format);
         if (saved) {
-          failedSharedKeys.delete(hashAudioInputs(text, settings, format));
-          // getAudio() verifies persistent metadata and SHA-256 before returning.
-          if (settings.modelProvider === "speechify") {
+          // Normal hits need no synthesis-journal I/O. Retire markers on
+          // successful saves, or reconcile a failed save from this session.
+          // After an interrupted session a stale marker remains conservative.
+          if (
+            failedSharedKeys.delete(hashAudioInputs(text, settings, format)) &&
+            settings.modelProvider === "speechify"
+          ) {
             void synthesisJournal
               ?.audioSaved(text, settings)
               .catch(() => undefined);
@@ -132,17 +166,23 @@ export function configurableAudioCache(
       } catch (error) {
         persistentError = error;
       }
+      // Only an explicitly saved recording may be read for a temporary
+      // provider; never fall back to legacy automatic disk caches.
+      if (settings.audioPersistence === "temporary") {
+        if (persistentError) throw persistentError;
+        return null;
+      }
       // An intact older/local copy remains playable if iCloud hasn't downloaded yet.
-      const legacy = await obsidianFileVault(app).getAudio(
-        text,
-        settings,
-        format,
-      );
+      const legacy = await legacyVault.getAudio(text, settings, format);
       if (legacy) {
         retryFailedSharedSave(text, settings, legacy, persistentError);
         return legacy;
       }
-      const local = await active.getAudio(text, settings, format);
+      // In vault mode the selected store is the legacy store just checked.
+      const local =
+        active === legacyVault
+          ? null
+          : await active.getAudio(text, settings, format);
       if (local) {
         retryFailedSharedSave(text, settings, local, persistentError);
         return local;
@@ -156,6 +196,7 @@ export function configurableAudioCache(
       settings: TTSModelOptions,
       audio: AudioData,
     ): Promise<void> {
+      if (settings.audioPersistence === "temporary") return;
       // Never wait for iCloud hashing and file writes in the playback pipeline.
       // Existing ios.7 local-cache semantics remain intact as the first write.
       await active.saveAudio(text, settings, audio);
@@ -172,7 +213,7 @@ export function configurableAudioCache(
     async destroy() {
       cancelReaction();
       // Drain queued writes on normal plugin unload rather than abandon them.
-      await sharedSaveTail;
+      await Promise.all(pendingShared.values());
     },
   };
 }

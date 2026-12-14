@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioSystem } from "./AudioSystem";
 import { ChunkLoader } from "./ChunkLoader";
-import type { AudioData } from "../models/tts-model";
+import type { AudioData, TTSModelOptions } from "../models/tts-model";
 
 const options = {
   modelProvider: "openai" as const,
@@ -22,14 +22,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeSystem() {
+function makeSystem(renderOptions: TTSModelOptions = options) {
   const storage = {
     getAudio: vi.fn().mockResolvedValue(null),
     saveAudio: vi.fn().mockRejectedValue(new Error("test-private-path")),
   };
   const ttsModel = {
     call: vi.fn().mockResolvedValue(received),
-    convertToOptions: vi.fn().mockReturnValue(options),
+    convertToOptions: vi.fn().mockReturnValue(renderOptions),
   };
   const system = {
     config: { backgroundLoaderIntervalMillis: 1000 },
@@ -44,6 +44,33 @@ function makeSystem() {
 }
 
 describe("post-synthesis cache write failure safety", () => {
+  it("does not run cache maintenance while idle", async () => {
+    vi.useFakeTimers();
+    const { loader, storage } = makeSystem();
+    storage.getAudio.mockResolvedValue(received);
+    expect(vi.getTimerCount()).toBe(0);
+    await loader.load("Cached sentence", options);
+    expect(vi.getTimerCount()).toBe(1);
+    loader.uncache("Cached sentence");
+    expect(vi.getTimerCount()).toBe(0);
+    await loader.load("Another sentence", options);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps temporary provider audio in memory and regenerates after eviction", async () => {
+    const temporary = { ...options, audioPersistence: "temporary" as const };
+    const { loader, storage, ttsModel } = makeSystem(temporary);
+    expect(await loader.load("Local speech", temporary)).toEqual(received);
+    expect(await loader.load("Local speech", temporary)).toEqual(received);
+    expect(ttsModel.call).toHaveBeenCalledOnce();
+    expect(storage.saveAudio).not.toHaveBeenCalled();
+    loader.uncache("Local speech");
+    expect(await loader.load("Local speech", temporary)).toEqual(received);
+    expect(ttsModel.call).toHaveBeenCalledTimes(2);
+    expect(storage.saveAudio).not.toHaveBeenCalled();
+  });
   it("plays already-received audio without retrying the paid generation", async () => {
     const warning = vi
       .spyOn(console, "warn")
