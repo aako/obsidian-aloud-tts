@@ -183,7 +183,12 @@ describe("ObsidianPlayer", () => {
       await settingsStore.updateSettings({ cacheType: "vault" });
       const writeBinary = vi.fn();
       const app = { vault: { adapter: { writeBinary } } } as any;
-      const persistent = { saveAudio: vi.fn().mockResolvedValue(undefined) };
+      const stored = {
+        data: new ArrayBuffer(8),
+        format: "mp3" as const,
+        verifiedCacheKey: "fixture",
+      };
+      const persistent = { saveAudio: vi.fn().mockResolvedValue(stored) };
       const journal = { audioSaved: vi.fn().mockResolvedValue(undefined) };
       const cache = configurableAudioCache(
         app,
@@ -197,7 +202,9 @@ describe("ObsidianPlayer", () => {
       };
       const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
       try {
-        await cache.saveAudio("Sentence.", options, audio, true);
+        expect(
+          await cache.saveAudio("Sentence.", options, audio, true),
+        ).toBe(stored);
         expect(persistent.saveAudio).toHaveBeenCalledOnce();
         expect(journal.audioSaved).toHaveBeenCalledWith("Sentence.", options);
         expect(writeBinary).not.toHaveBeenCalled();

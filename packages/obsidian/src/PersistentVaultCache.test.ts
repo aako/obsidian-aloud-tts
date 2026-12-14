@@ -211,7 +211,16 @@ describe("incremental write quota", () => {
   it("writes one immutable reference for new audio", async () => {
     const { save, storage } = fixture();
     const write = vi.spyOn(storage, "write");
-    await save("One reference.");
+    const saved = await save("One reference.");
+    expect(saved).toEqual({
+      data: new Uint8Array([1, 2, 3]).buffer,
+      format: "mp3",
+      verifiedCacheKey: hashAudioInputs(
+        "One reference.",
+        { model: "fixture" },
+        "mp3",
+      ),
+    });
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0][0]).toMatch(/\.b\.json$/);
   });
@@ -293,6 +302,22 @@ describe("existing persistent audio verification", () => {
     await expect(f.cache.getAudioByKey(key)).rejects.toThrow("corrupt");
     f.readBinary.mockResolvedValue(new ArrayBuffer(2));
     await expect(f.cache.getAudioByKey(key, false)).rejects.toThrow("corrupt");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("returns the canonical stored audio instead of labeling incoming bytes", async () => {
+    const f = await fixture();
+    const incoming = {
+      data: new Uint8Array([7, 8, 9, 10]).buffer,
+      format: "mp3" as const,
+    };
+    const saved = await f.cache.saveAudio(f.text, f.settings, incoming);
+    expect(saved).toEqual({
+      data: f.data,
+      format: "mp3",
+      verifiedCacheKey: hashAudioInputs(f.text, f.settings, "mp3"),
+    });
+    expect(f.readBinary).toHaveBeenCalledOnce();
     expect(f.write).not.toHaveBeenCalled();
   });
 

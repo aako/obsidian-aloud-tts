@@ -28,7 +28,10 @@ export function configurableAudioCache(
   let active: AudioCache = createCache();
   // The persistent store owns serialization. Track outstanding promises
   // here only to settle recovery markers and drain on normal unload.
-  const pendingShared = new Map<string, Promise<boolean>>();
+  const pendingShared = new Map<
+    string,
+    Promise<{ audio: AudioData | void } | undefined>
+  >();
   // Retry only vault writes that failed for audio synthesized in this session.
   // Never silently promote unrelated old .tts/IndexedDB entries whose provider
   // provenance cannot be established from the legacy cache key.
@@ -39,9 +42,10 @@ export function configurableAudioCache(
     text: string,
     options: TTSModelOptions,
     audio: AudioData,
-  ): Promise<boolean> {
+  ): Promise<{ audio: AudioData | void } | undefined> {
     const sharedCache = persistent;
-    if (!sharedCache || audio.format !== "mp3") return Promise.resolve(false);
+    if (!sharedCache || audio.format !== "mp3")
+      return Promise.resolve(undefined);
     const key = hashAudioInputs(text, options, audio.format);
     // Queue immediately, so article rendering can join the same vault write.
     // The microtask also handles synchronous throws from storage adapters.
@@ -66,20 +70,21 @@ export function configurableAudioCache(
     const queued = Promise.resolve()
       .then(async () => {
         try {
-          await sharedCache.saveAudio(text, options, audio);
+          const saved = await sharedCache.saveAudio(text, options, audio);
           report("ok");
+          return saved;
         } catch (error) {
           report("error");
           throw error;
         }
       })
-      .then(async () => {
+      .then(async (saved) => {
         // Only a completed persistent-vault write may retire the journal.
         // Local IndexedDB playback may be evicted or the iCloud write interrupted.
         if (options.modelProvider === "speechify")
           await synthesisJournal?.audioSaved(text, options);
         failedSharedKeys.delete(key);
-        return true;
+        return { audio: saved };
       })
       .catch((error: unknown) => {
         failedSharedKeys.add(key);
@@ -91,7 +96,7 @@ export function configurableAudioCache(
             error,
           );
         }
-        return false;
+        return undefined;
       })
       .finally(() => pendingShared.delete(identity));
     pendingShared.set(identity, queued);
@@ -200,14 +205,15 @@ export function configurableAudioCache(
       settings: TTSModelOptions,
       audio: AudioData,
       recording = false,
-    ): Promise<void> {
+    ): Promise<AudioData | void> {
       if (settings.audioPersistence === "temporary") return;
       if (recording && persistent && audio.format === "mp3") {
         // Explicit article work already waits for permanent storage. Avoid
         // a second disk copy unless that write actually fails.
         const recovery = active;
-        if (!(await enqueueSharedSave(text, settings, audio)))
-          await recovery.saveAudio(text, settings, audio);
+        const saved = await enqueueSharedSave(text, settings, audio);
+        if (saved) return saved.audio;
+        await recovery.saveAudio(text, settings, audio);
         return;
       }
       // Preserve nonblocking live playback and its local recovery copy.

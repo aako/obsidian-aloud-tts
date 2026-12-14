@@ -139,7 +139,7 @@ export class PersistentVaultCache implements AudioCache {
   // Coordinate automatic playback saves with explicit article-precache saves.
   // One instance per vault avoids duplicate hash-named writes and quota races.
   private saveTail: Promise<void> = Promise.resolve();
-  private readonly pendingWrites = new Map<string, Promise<void>>();
+  private readonly pendingWrites = new Map<string, Promise<AudioData>>();
   private quota?: { folder: string; scannedAt: number; bytes: number };
   /** Scan once for many sequential misses; refresh for later iCloud changes. */
   private recoveryScan?: {
@@ -336,7 +336,7 @@ export class PersistentVaultCache implements AudioCache {
     text: string,
     settings: TTSModelOptions,
     audio: AudioData,
-  ): Promise<void> {
+  ): Promise<AudioData | void> {
     if (audio.format !== "mp3" || !audio.data.byteLength)
       throw new Error("Invalid cached audio.");
     const folder = this.folder;
@@ -383,17 +383,15 @@ export class PersistentVaultCache implements AudioCache {
     folder: string,
     key: string,
     audio: AudioData,
-  ): Promise<void> {
+  ): Promise<AudioData> {
     const existing = await readSnapshot(
       this.adapter,
       `${folder}/${key}`,
       referenceFor(key),
       2,
     );
-    if (existing) {
-      await this.readVerifiedAudio(folder, key, existing.value, audio.format);
-      return;
-    }
+    if (existing)
+      return this.readVerifiedAudio(folder, key, existing.value, audio.format);
     const checksum = await digest(audio.data);
     const file = `${key}-${checksum}.mp3`;
     const reference = { file, size: audio.data.byteLength, digest: checksum };
@@ -404,18 +402,21 @@ export class PersistentVaultCache implements AudioCache {
     await this.reserveStorage(folder, audio.data.byteLength + metadataBytes);
     await ensureFolder(this.adapter, folder);
     const target = `${folder}/${file}`;
+    let data: ArrayBuffer;
     if (!(await this.adapter.exists(target))) {
       const temporary = `${target}.${crypto.randomUUID()}.tmp`;
       await this.adapter.writeBinary(temporary, audio.data);
-      if ((await digest(await this.adapter.readBinary(temporary))) !== checksum)
+      data = await this.adapter.readBinary(temporary);
+      if ((await digest(data)) !== checksum)
         throw new Error("Cache write verification failed.");
       await this.adapter.rename(temporary, target);
-    } else if (
-      (await digest(await this.adapter.readBinary(target))) !== checksum
-    ) {
-      throw new Error("Existing unreferenced audio failed verification.");
+    } else {
+      data = await this.adapter.readBinary(target);
+      if ((await digest(data)) !== checksum)
+        throw new Error("Existing unreferenced audio failed verification.");
     }
     await writeSnapshot(this.adapter, `${folder}/${key}`, 2, reference);
+    return { data, format: audio.format, verifiedCacheKey: key };
   }
 
   /**

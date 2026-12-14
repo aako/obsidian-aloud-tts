@@ -15,7 +15,7 @@ export interface AudioCache {
     audio: AudioData,
     /** Article rendering can await permanent storage; live playback cannot. */
     recording?: boolean,
-  ): Promise<void>;
+  ): Promise<AudioData | void>;
   /** Optional crash-recovery guard (used by Obsidian Speechify only). */
   checkSynthesisAllowed?(
     text: string,

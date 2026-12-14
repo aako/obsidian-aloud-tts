@@ -438,12 +438,16 @@ export class ChunkLoader {
     // A storage failure is NOT a synthesis failure: retrying the whole
     // request would make another paid API call after audio was received.
     try {
-      await measureAudioStage(this.system.audioSink, "cache-write", () =>
-        this.recording
-          ? this.system.storage.saveAudio(text, options, playable, true)
-          : this.system.storage.saveAudio(text, options, playable),
+      const stored = await measureAudioStage(
+        this.system.audioSink,
+        "cache-write",
+        () =>
+          this.recording
+            ? this.system.storage.saveAudio(text, options, playable, true)
+            : this.system.storage.saveAudio(text, options, playable),
       );
       this.synthesisSafety.unsavedSynthesisKeys.delete(requestKey);
+      if (stored) return stored;
     } catch (error) {
       this.synthesisSafety.unsavedSynthesisKeys.add(requestKey);
       // Do not log raw storage errors: they may contain private vault paths.

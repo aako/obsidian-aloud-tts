@@ -1005,6 +1005,33 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("does not save newly rendered audio again after permanent storage", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const chunks = buildTrack(opts, "sentence").chunks;
+    vi.mocked(manager.system.storage.saveAudio).mockImplementation(
+      async (sentence) => ({
+        data: new ArrayBuffer(8),
+        format: "mp3",
+        verifiedCacheKey:
+          job.chunks[chunks.findIndex((chunk) => chunk.text === sentence)].key,
+      }),
+    );
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(call).toHaveBeenCalledTimes(job.chunks.length);
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(job.chunks.every((chunk) => chunk.size === 8)).toBe(true);
+  });
+
   it("reuses the explicit estimate's verified audio without reading it twice", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);

@@ -67,6 +67,18 @@ describe("post-synthesis cache write failure safety", () => {
     );
   });
 
+  it("returns the canonical audio supplied by the recording store", async () => {
+    const { loader, storage, ttsModel } = makeSystem(options, true);
+    const stored = {
+      data: new ArrayBuffer(8),
+      format: "mp3" as const,
+      verifiedCacheKey: "fixture",
+    };
+    storage.saveAudio.mockResolvedValue(stored);
+    expect(await loader.load("Article sentence", options)).toBe(stored);
+    expect(ttsModel.call).toHaveBeenCalledOnce();
+  });
+
   it("does not run cache maintenance while idle", async () => {
     vi.useFakeTimers();
     const { loader, storage } = makeSystem();

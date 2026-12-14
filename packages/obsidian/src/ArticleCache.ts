@@ -1446,7 +1446,7 @@ export class ArticleCache {
               return false;
             }
           }
-          const audio =
+          let audio =
             cached ??
             (await this.loader.load(chunk.text, options, {
               textBefore: chunks
@@ -1477,10 +1477,11 @@ export class ArticleCache {
             }));
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
-          // A direct persistent hit already verified the exact bytes and key.
-          // Memory/legacy hits and synthesized results still require a save.
+          // A persistent read or successful permanent-first write already
+          // returned the canonical bytes. Only unverified results need saving.
           if (audio.verifiedCacheKey !== job.chunks[index].key)
-            await this.vault.saveAudio(chunk.text, options, audio);
+            audio =
+              (await this.vault.saveAudio(chunk.text, options, audio)) ?? audio;
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
           // The article renderer no longer needs its private in-memory copy
