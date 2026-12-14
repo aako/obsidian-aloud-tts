@@ -40,7 +40,7 @@ function makeSystem(renderOptions: TTSModelOptions = options) {
   } as unknown as AudioSystem;
   const loader = new ChunkLoader({ system });
   loaders.push(loader);
-  return { loader, storage, ttsModel };
+  return { loader, storage, ttsModel, system };
 }
 
 describe("post-synthesis cache write failure safety", () => {
@@ -54,6 +54,39 @@ describe("post-synthesis cache write failure safety", () => {
     storage.saveAudio.mockResolvedValue(stored);
     expect(await loader.load("Article sentence", options)).toBe(stored);
     expect(ttsModel.call).toHaveBeenCalledOnce();
+  });
+
+  it("fills preload slots without a polling timer and drops discarded work", async () => {
+    vi.useFakeTimers();
+    const { loader, storage, system, ttsModel } = makeSystem();
+    const chunks = Array.from({ length: 6 }, (_, index) => ({
+      text: `Sentence ${index}`,
+    }));
+    Object.assign(system.audioStore, {
+      activeText: { position: 0, audio: { id: "reading", chunks } },
+    });
+    const releases: Array<() => void> = [];
+    storage.getAudio.mockImplementation(
+      () =>
+        new Promise<AudioData>((resolve) => {
+          releases.push(() => resolve(received));
+        }),
+    );
+    for (const [index, chunk] of chunks.entries())
+      loader.preload(chunk.text, options, index);
+    expect(storage.getAudio).toHaveBeenCalledTimes(3);
+    // Only the existing in-memory eviction timer is active.
+    expect(vi.getTimerCount()).toBe(1);
+    releases[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storage.getAudio).toHaveBeenCalledTimes(4);
+    loader.discardPendingPreloads();
+    for (const release of releases.slice(1)) release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storage.getAudio).toHaveBeenCalledTimes(4);
+    expect(ttsModel.call).not.toHaveBeenCalled();
+    loader.destroy();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not run cache maintenance while idle", async () => {

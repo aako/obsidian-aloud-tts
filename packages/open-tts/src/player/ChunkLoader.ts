@@ -58,7 +58,6 @@ export class ChunkLoader {
    * out of the one-minute in-memory cache. A healthy cache hit may clear it.
    */
   private readonly synthesisSafety: SessionSynthesisSafety;
-  private backgroundRequestProcessor: IntervalDaemon;
   private garbageCollector: IntervalDaemon;
 
   private readonly cacheOnly: boolean;
@@ -75,10 +74,6 @@ export class ChunkLoader {
     this.system = system;
     this.synthesisSafety = safetyFor(system);
 
-    this.backgroundRequestProcessor = IntervalDaemon(
-      this.processBackgroundQueue.bind(this),
-      { interval: system.config.backgroundLoaderIntervalMillis },
-    );
     this.garbageCollector = IntervalDaemon(this.processGarbage.bind(this), {
       interval: this.MAX_LOCAL_TTL_MILLIS / 2,
     });
@@ -107,6 +102,7 @@ export class ChunkLoader {
     position: number,
     context: AudioTextContext = {},
   ): void {
+    if (this.destroyed) return;
     const sourceAudioId = this.system.audioStore.activeText?.audio.id;
     // Identical sentences in different reading sessions are different queued
     // work, even if their voice and chunk index also happen to match.
@@ -135,7 +131,7 @@ export class ChunkLoader {
       context,
       position,
     });
-    this.backgroundRequestProcessor.startIfNot();
+    this.processBackgroundQueue();
   }
 
   async load(
@@ -161,12 +157,10 @@ export class ChunkLoader {
   /** Discard work that has not started; do not cancel already billable calls. */
   discardPendingPreloads(): void {
     this.backgroundQueue = [];
-    this.backgroundRequestProcessor.stop();
   }
 
   destroy(): void {
     this.destroyed = true;
-    this.backgroundRequestProcessor.stop();
     this.garbageCollector.stop();
     // Clear caches and queue on destroy
     this.localCache = [];
@@ -174,7 +168,6 @@ export class ChunkLoader {
     // destruction. Another loader may need them immediately after an export
     // or player is closed.
     this.backgroundQueue = [];
-    this.backgroundActiveCount = 0;
   }
 
   private createCachedAudio(
@@ -235,12 +228,12 @@ export class ChunkLoader {
   // Processes the queue. Obsolete work must be discarded BEFORE cache lookup
   // or a potentially paid synthesis request. Current foreground work is not
   // affected; in-flight background work is handled separately.
-  private processBackgroundQueue(): boolean {
-    if (this.backgroundActiveCount >= this.MAX_BACKGROUND_REQUESTS) {
-      return true;
-    }
-
-    while (this.backgroundQueue.length > 0) {
+  private processBackgroundQueue(): void {
+    while (
+      !this.destroyed &&
+      this.backgroundActiveCount < this.MAX_BACKGROUND_REQUESTS &&
+      this.backgroundQueue.length > 0
+    ) {
       const item = this.backgroundQueue.shift()!;
       const active = this.system.audioStore.activeText;
       const currentOptions = this.system.ttsModel.convertToOptions(
@@ -264,10 +257,7 @@ export class ChunkLoader {
           this.backgroundActiveCount -= 1;
           this.processBackgroundQueue();
         });
-      return true;
     }
-
-    return false;
   }
 
   private processGarbage(): boolean {
