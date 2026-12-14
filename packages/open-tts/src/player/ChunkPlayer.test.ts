@@ -12,6 +12,7 @@ import { AudioSink, DecodedAudioData, MediaAppendRange } from "./AudioSink";
 import type { AudioSystem } from "./AudioSystem";
 import type { ChunkLoader } from "./ChunkLoader";
 import { CancellablePromise } from "./CancellablePromise";
+import { indexesToLoad } from "./PlaybackPosition";
 
 function createChunk(index: number): AudioTextChunk {
   const chunk = new AudioTextChunk({
@@ -297,6 +298,68 @@ describe("getPositionAccordingToPlayback", () => {
     const result = getPositionAccordingToPlayback(active, sink);
 
     expect(result).toEqual({ type: "BeforeLoaded", position: 5 });
+  });
+});
+
+describe("bounded recorded playback work", () => {
+  it("returns only the requested lookahead indexes", () => {
+    const active = createActiveAudioText(
+      Array.from({ length: 20 }, (_, index) => createChunk(index)),
+    );
+    active.position = 3;
+    expect(indexesToLoad(active, 1000000, 2)).toEqual([3, 4]);
+    expect(indexesToLoad(active, 4)).toEqual([3, 4, 5, 6]);
+  });
+
+  it("prunes only appended recording chunks, preserving evicted timing", async () => {
+    const chunks = Array.from({ length: 100 }, (_, index) => createChunk(index));
+    const active = createActiveAudioText(chunks);
+    active.position = 0;
+    active.audio.recording = {
+      id: "fixture",
+      path: "test.md",
+      count: chunks.length,
+      read: async () => ({ data: new ArrayBuffer(1), format: "mp3" }),
+    };
+    const sink = createAudioSink(0);
+    let end = 0;
+    sink.appendMedia = async () => ({ start: end, end: ++end });
+    Object.defineProperty(sink, "bufferedStart", {
+      get: () => Math.max(0, end - 1),
+    });
+    const loader = {
+      expireBefore: vi.fn(),
+      discardPendingPreloads: vi.fn(),
+    } as unknown as ChunkLoader;
+    const system = {
+      audioStore: { activeText: active },
+      audioSink: sink,
+      config: { useNativeAppendTiming: true },
+      settings: { playbackSpeed: 1 },
+    } as unknown as AudioSystem;
+    const state = {};
+    const start = () =>
+      loadCheckLoop(
+        system,
+        loader,
+        1,
+        0,
+        (_active, _position, _duration, native) => ({
+          timelineStartSeconds: native!.start,
+          timelineEpoch: 1,
+        }),
+        () => undefined,
+        () => undefined,
+        state,
+        1,
+        () => 1,
+      );
+    await start();
+    active.position = 1;
+    await start();
+    expect(chunks[0].audio).toBeUndefined();
+    expect(chunks[0].timelineEndSeconds).toBe(1);
+    expect(chunks[1].audio).toBeDefined();
   });
 });
 

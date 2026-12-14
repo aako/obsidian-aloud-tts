@@ -623,6 +623,64 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("checks the requested historical key without rereading unrelated keys", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Old.md",
+      sourcePath: "Old.md",
+      start: 0,
+      end: text.length,
+    });
+    const source = manager.recordedSource(job);
+    const original = job.chunks[1].key;
+    const read = vi
+      .spyOn(manager.vault, "getAudioByKey")
+      .mockResolvedValue({ data: new ArrayBuffer(4), format: "mp3" });
+    runInAction(() => {
+      job.chunks[1].key = "bad";
+    });
+    expect(await source.read(0)).not.toBeNull();
+    await expect(source.read(1)).rejects.toThrow("context changed");
+    expect(read).toHaveBeenCalledTimes(1);
+    runInAction(() => {
+      job.chunks[1].key = original;
+    });
+    read.mockImplementationOnce(async () => {
+      runInAction(() => {
+        job.chunks[1].key = "bad";
+      });
+      return { data: new ArrayBuffer(4), format: "mp3" };
+    });
+    await expect(source.read(1)).rejects.toThrow("context changed");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("seeks into a long ordered timeline in logarithmic comparisons", () => {
+    const count = 65536;
+    let reads = 0;
+    const starts = new Proxy(Array.from({ length: count }, (_, i) => i * 2), {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property)) reads++;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const timeline = {
+      starts,
+      duration: count * 2,
+      complete: true,
+      verifiedOffline: true,
+    };
+    expect(playlistSentenceAtTime(timeline, 1)).toBe(0);
+    expect(reads).toBeLessThanOrEqual(17);
+    expect(playlistSentenceAtTime(timeline, 2)).toBe(1);
+    expect(playlistSentenceAtTime(timeline, timeline.duration)).toBe(count - 1);
+    expect(playlistSentenceAtTime(timeline, -1)).toBeUndefined();
+    expect(playlistSentenceAtTime(timeline, timeline.duration + 1)).toBeUndefined();
+    expect(playlistSentenceAtTime({ ...timeline, starts: [] }, 0)).toBeUndefined();
+  });
+
   it("blocks excluded articles before preparing or dispatching synthesis", async () => {
     let excluded = false;
     const { manager, call } = fixture(() => excluded);

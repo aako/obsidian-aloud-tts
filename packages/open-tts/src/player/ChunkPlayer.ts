@@ -271,12 +271,14 @@ export class ChunkPlayer {
             () => this.playbackTimelineEpoch,
           )
         : undefined;
-      this.cancelMonitorText = monitorTextForChanges(
-        this.activeAudioText,
-        BUFFER_AHEAD,
-      ).thenCancellable(() => {
-        resetRequired = true;
-      });
+      // A recorded playlist cannot be edited by ActiveAudioText.
+      if (!this.activeAudioText.audio.recording)
+        this.cancelMonitorText = monitorTextForChanges(
+          this.activeAudioText,
+          BUFFER_AHEAD,
+        ).thenCancellable(() => {
+          resetRequired = true;
+        });
       const [start, end] = getLoadedRange(this.activeAudioText);
       const transitionType = await this._onAudioAudioChanged(foreground);
       if (this.isDestroyed) return;
@@ -411,6 +413,7 @@ export class ChunkPlayer {
     this.cancelDemand?.cancel();
     this._rotateTimelineEpoch();
     this.appendState.failure = undefined;
+    this.appendState.recordedWindow?.clear();
     this._clearChunks();
     this.chunkLoader.expireBefore();
     await this.system.audioSink.clearMedia();
@@ -665,7 +668,7 @@ const loadCheck = async (
   cachedSeekPosition?: number,
 ): Promise<LoadedChunk | undefined> => {
   // Queue only the immediate neighborhood even when the native runway grows.
-  const indexes = indexesToLoad(activeText, maxBufferAhead).slice(0, 8);
+  const indexes = indexesToLoad(activeText, maxBufferAhead, 8);
 
   if (indexes.length === 0) {
     return;
@@ -675,7 +678,6 @@ const loadCheck = async (
 
   const position = indexes[0];
   const chunk = chunks[position];
-  const context = getContext(chunks, position, audioContextChunks);
   const text = chunk.text;
 
   // then wait for the next one to complete
@@ -706,7 +708,11 @@ const loadCheck = async (
         audio = cached;
       } else {
         // Start the audible chunk at foreground priority before queuing preloads.
-        const pending = chunkLoader.load(text, modelOpts, context);
+        const pending = chunkLoader.load(
+          text,
+          modelOpts,
+          getContext(chunks, position, audioContextChunks),
+        );
         for (const index of indexes.slice(1)) {
           const upcoming = chunks[index];
           if (upcoming?.text.trim()) {
@@ -739,6 +745,8 @@ interface LoadedChunk {
 
 /** One in-flight native append and timeline commit per player. */
 interface AppendState {
+  // Recorded chunks are immutable in order. Track only appended resident audio.
+  recordedWindow?: Map<number, AudioTextChunk>;
   pending?: Promise<void>;
   failure?: { epoch: number; cause: unknown };
 }
@@ -849,8 +857,26 @@ export const loadCheckLoop = (
           duration,
         );
       onTimeline(position);
-      pruneEvictedChunkState(owner, system.audioSink, chunkLoader);
-      releaseDecodedAudioBehindPosition(owner);
+      if (owner.audio.recording) {
+        const window = (appendState.recordedWindow ??= new Map());
+        window.set(position, chunk);
+        const bufferedStart = system.audioSink.bufferedStart;
+        for (const [index, resident] of window) {
+          if (
+            bufferedStart != null &&
+            resident.timelineEndSeconds != null &&
+            resident.timelineEndSeconds <= bufferedStart
+          ) {
+            resident.evictAudioData();
+            window.delete(index);
+          } else if (index < owner.position - 1 && resident.decodedAudio) {
+            resident.releaseDecodedAudio();
+          }
+        }
+      } else {
+        pruneEvictedChunkState(owner, system.audioSink, chunkLoader);
+        releaseDecodedAudioBehindPosition(owner);
+      }
     })();
     appendState.pending = pending;
     try {

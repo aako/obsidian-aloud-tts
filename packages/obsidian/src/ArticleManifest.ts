@@ -157,9 +157,15 @@ export function playlistSentenceAtTime(
 ): number | undefined {
   if (!Number.isFinite(seconds) || seconds < 0 || seconds > timeline.duration)
     return undefined;
-  for (let index = timeline.starts.length - 1; index >= 0; index--)
-    if (timeline.starts[index] <= seconds) return index;
-  return undefined;
+  // Upper bound: cumulative starts are sorted and strictly increasing.
+  let low = 0;
+  let high = timeline.starts.length;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (timeline.starts[mid] <= seconds) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 ? low - 1 : undefined;
 }
 
 export function validDuration(

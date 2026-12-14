@@ -616,14 +616,17 @@ export class ArticleCache {
     const folder = this.vault.folder;
     const generation = this.verificationGeneration;
     const keys = job.chunks.map((chunk) => chunk.key);
-    const verify = async (): Promise<void> => {
+    const verify = async (index?: number): Promise<void> => {
       if (
         this.stopped ||
         this.deletingAudio ||
         !this.jobs.includes(job) ||
         this.vault.folder !== folder ||
         this.verificationGeneration !== generation ||
-        !sameChunkKeys(job, keys)
+        (playback && index !== undefined
+          ? job.chunks.length !== keys.length ||
+            job.chunks[index]?.key !== keys[index]
+          : !sameChunkKeys(job, keys))
       ) {
         throw new Error("Recorded audio context changed. Try again.");
       }
@@ -631,11 +634,14 @@ export class ArticleCache {
     return {
       count: keys.length,
       read: async (index: number) => {
-        await verify();
+        // Playback consumes the captured ordered keys. Check the requested
+        // identity on either side of I/O, not the whole article per chunk.
+        // Explicit verification/export retains full-manifest validation.
+        await verify(index);
         const audio = playback
           ? await this.vault.getAudioByKey(keys[index], false)
           : await this.vault.getAudioByKey(keys[index]);
-        await verify();
+        await verify(index);
         return audio;
       },
       decode: (data: ArrayBuffer) =>

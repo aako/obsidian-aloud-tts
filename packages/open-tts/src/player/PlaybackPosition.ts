@@ -111,6 +111,7 @@ export function getPositionAccordingToPlayback(
 export const indexesToLoad = (
   activeAudioText: ActiveAudioText,
   maxBufferAhead: number,
+  limit = maxBufferAhead,
 ) => {
   const next = nextToLoad(activeAudioText, maxBufferAhead);
   if (next === null) {
@@ -120,9 +121,10 @@ export const indexesToLoad = (
     activeAudioText.audio.chunks.length,
     activeAudioText.position + maxBufferAhead,
   );
-  return [...Array(maxBufferAhead).fill(0)]
-    .map((_, i) => next + i)
-    .filter((x) => x < max);
+  const indexes: number[] = [];
+  for (let index = next; index < max && indexes.length < limit; index++)
+    indexes.push(index);
+  return indexes;
 };
 
 type PlaybackPosition =
