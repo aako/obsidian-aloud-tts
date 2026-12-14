@@ -1025,9 +1025,13 @@ describe("article pre-caching", () => {
           job.chunks[chunks.findIndex((chunk) => chunk.text === sentence)].key,
       }),
     );
+    const read = vi.mocked(manager.system.storage.getAudio);
+    read.mockClear();
     await manager.start(job);
     expect(job.state).toBe("complete");
     expect(call).toHaveBeenCalledTimes(job.chunks.length);
+    // One estimate read and one loader read for each missing chunk.
+    expect(read).toHaveBeenCalledTimes(job.chunks.length * 2);
     expect(manager.vault.saveAudio).not.toHaveBeenCalled();
     expect(job.chunks.every((chunk) => chunk.size === 8)).toBe(true);
   });
@@ -1059,6 +1063,29 @@ describe("article pre-caching", () => {
     );
     expect(manager.vault.saveAudio).not.toHaveBeenCalled();
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch manual synthesis after its cache folder changes", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const folder = vi.spyOn(manager.vault, "folder", "get");
+    const read = vi.mocked(manager.system.storage.getAudio);
+    for (let i = 0; i < job.chunks.length; i++) read.mockResolvedValueOnce(null);
+    read.mockImplementationOnce(async () => {
+      folder.mockReturnValue("Other cache");
+      return null;
+    });
+    await manager.start(job);
+    expect(job.state).toBe("failed");
+    expect(call).not.toHaveBeenCalled();
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
   });
 
   it("does not mark audio saved in a changed vault folder", async () => {

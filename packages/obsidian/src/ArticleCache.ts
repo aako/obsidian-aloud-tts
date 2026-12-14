@@ -1396,11 +1396,13 @@ export class ArticleCache {
         if (verifiedForRender.has(index)) return true;
         const chunk = chunks[index];
         try {
-          const cached = await this.system.storage.getAudio(
-            chunk.text,
-            options,
-            "mp3",
-          );
+          // Only capped or automatic jobs need a separate cache decision
+          // for their approval policy. Manual rendering delegates lookup to
+          // the loader, which also owns in-flight request deduplication.
+          const cached =
+            automatic || approved
+              ? await this.system.storage.getAudio(chunk.text, options, "mp3")
+              : null;
           if (!stillRunning()) return false;
           if (this.vault.folder !== renderFolder)
             throw new Error("Cache folder changed. Resume to verify audio.");
@@ -1464,6 +1466,15 @@ export class ArticleCache {
                   ? { retryInterruptedSpeechify: true }
                   : {}),
                 signal: controller.signal,
+                beforeSynthesis: () => {
+                  if (!stillRunning())
+                    throw new DOMException("Rendering stopped.", "AbortError");
+                  if (this.vault.folder !== renderFolder)
+                    throw new DOMException(
+                      "Cache folder changed. Resume to verify audio.",
+                      "AbortError",
+                    );
+                },
                 onWait: () => {
                   mobx.runInAction(() => {
                     if (job.state === "running") {

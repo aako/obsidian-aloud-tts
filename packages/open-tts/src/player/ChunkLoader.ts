@@ -407,6 +407,7 @@ export class ChunkLoader {
         : context;
     if (this.destroyed || context.request?.signal?.aborted)
       throw new DOMException("Audio request cancelled.", "AbortError");
+    context.request?.beforeSynthesis?.();
     // Once dispatched, keep the provider response on the normal cache path.
     const audio = await measureAudioStage(
       this.system.audioSink,

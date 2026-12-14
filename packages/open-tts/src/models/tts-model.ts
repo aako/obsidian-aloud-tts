@@ -34,6 +34,8 @@ export interface AudioTextContext {
     /** Explicit manual article-render approval; never set by automatic playback. */
     retryInterruptedSpeechify?: boolean;
     onWait?: () => void;
+    /** Caller context check after a cache miss, before calling the provider. */
+    beforeSynthesis?: () => void;
     /** Durable provider-specific guard invoked AFTER budget reservation, BEFORE HTTP dispatch. */
     beforeDispatch?: () => Promise<void>;
   };
