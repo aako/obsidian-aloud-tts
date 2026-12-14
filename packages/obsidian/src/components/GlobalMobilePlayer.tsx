@@ -273,6 +273,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const [following, setFollowing] = React.useState(true);
   const [returnRequest, requestReturn] = React.useState(0);
   const [scrubbing, setScrubbing] = React.useState(false);
+  const [showObsidianControls, setShowObsidianControls] = React.useState(false);
   const returnToText = (): void => {
     setFollowing(true);
     bridge.recordReaderEvent?.("reader-follow-on");
@@ -734,6 +735,16 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Edit note
               </Option>
             )}
+            {mobile && nativeSource && (
+              <Option
+                onClick={() =>
+                  closeAndRun(() => setShowObsidianControls((value) => !value))
+                }
+                pressed={showObsidianControls}
+              >
+                Show Obsidian controls
+              </Option>
+            )}
             {mobile && !nativeSource && (
               <Option
                 onClick={() => {
@@ -1027,6 +1038,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
       className={`tts-v3-player${showReaderButton ? " has-reader-entry" : ""}${showRenderProgress && !nativeSource ? " has-render-progress" : ""}${nativeSource ? " is-native-reader" : ""}`}
       role="group"
       aria-label="Aloud player"
+      data-obsidian-controls={
+        nativeSource && mobile
+          ? showObsidianControls
+            ? "shown"
+            : "hidden"
+          : undefined
+      }
     >
       {recorded && (!listening || recorded.path !== path) && (
         <div className="tts-v3-recording-label" title={recorded.path}>

@@ -95,6 +95,51 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
+  it("hides native reader navbar by default and lets More reveal it", async () => {
+    const player = samplePlayer(false);
+    const settings = await createTestSettingsStore();
+    const bridge = { ...phoneBridge(), nativeListeningActive: true };
+    const source = {
+      path: bridge.activeMarkdownPath,
+      title: "Whose Leash",
+      source: "This is an article.",
+      contentStart: 0,
+      contentEl: document.createElement("div"),
+      editNote: vi.fn(),
+    };
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        nativeSource={source}
+      />,
+    );
+    const dock = screen.getByRole("group", { name: "Aloud player" });
+    const toggle = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "More Aloud controls" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show Obsidian controls" }),
+      );
+    };
+    expect(dock.getAttribute("data-obsidian-controls")).toBe("hidden");
+    toggle();
+    expect(dock.getAttribute("data-obsidian-controls")).toBe("shown");
+    toggle();
+    expect(dock.getAttribute("data-obsidian-controls")).toBe("hidden");
+    view.rerender(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={phoneBridge()}
+      />,
+    );
+    expect(document.querySelector("[data-obsidian-controls]")).toBeNull();
+    expect(player.closePlayer).not.toHaveBeenCalled();
+  });
+
   it("opens render controls independently of the playback transport", async () => {
     const player = samplePlayer(true);
     const status = observable.box({

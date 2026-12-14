@@ -2160,3 +2160,17 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
     grid-template-columns: minmax(0, 1fr) 44px 48px 44px minmax(0, 1fr);
   }
 }
+
+/* Listening mode owns only the bottom navbar, not native vault navigation.
+ * The marker disappears when the active reader leaves the DOM. */
+body.is-mobile:has(.tts-v3-player[data-obsidian-controls="hidden"])
+  .mobile-navbar {
+  display: none !important;
+}
+
+/* Keep More reachable even when the floating host navbar is revealed. */
+body.is-mobile
+  .aloud-native-listening-root
+  .tts-listening-view:has(.tts-v3-player[data-obsidian-controls="shown"]) {
+  padding-bottom: max(72px, calc(56px + env(safe-area-inset-bottom, 0px)));
+}
