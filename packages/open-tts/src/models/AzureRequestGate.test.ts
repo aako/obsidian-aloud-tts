@@ -121,6 +121,36 @@ describe("Azure request gate", () => {
     expect(work).not.toHaveBeenCalled();
   });
 
+  it("supports measured Speechify pacing without changing Azure defaults", async () => {
+    const gate = new AzureRequestGate("Speechify", 50, 1100);
+    gate.initialize(
+      { month: "2026-10", characters: 0, starts: [], blockedUntil: 0 },
+      async () => undefined,
+    );
+    const work = vi.fn().mockResolvedValue("audio");
+    await gate.request(work, { characters: 1, budget: 100 });
+    const second = gate.request(work, { characters: 1, budget: 100 });
+    expect(gate.getDiagnostics().waitMs).toBe(1100);
+    await vi.advanceTimersByTimeAsync(1099);
+    expect(work).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    for (let i = 2; i < 50; i++) {
+      const pending = gate.request(work, { characters: 1, budget: 100 });
+      await vi.advanceTimersByTimeAsync(1100);
+      await pending;
+    }
+    expect(work).toHaveBeenCalledTimes(50);
+    const limited = gate.request(work, { characters: 1, budget: 100 });
+    const wait = gate.getDiagnostics().waitMs;
+    expect(wait).toBe(6101);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(work).toHaveBeenCalledTimes(50);
+    await vi.advanceTimersByTimeAsync(1);
+    await limited;
+    expect(work).toHaveBeenCalledTimes(51);
+  });
+
   it("enforces 12 starts in 60 seconds", async () => {
     const { gate } = makeGate();
     const work = vi.fn().mockResolvedValue("ok");
