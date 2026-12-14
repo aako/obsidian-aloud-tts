@@ -87,12 +87,21 @@ export class GlobalMobilePlayerHost {
     }
   }
 
-  openControls(page: "sentence" | "speed" | "diagnostics"): boolean {
-    if (!this.container.isConnected) return false;
-    const view = this.bridge.isListeningViewOpen
-      ? this.container.ownerDocument.querySelector(".tts-listening-view")
+  private controlsRoot(): HTMLElement | null | undefined {
+    if (this.bridge.nativeListeningActive)
+      return this.app?.workspace.activeLeaf?.view.containerEl.querySelector<HTMLElement>(
+        ".aloud-native-listening-root",
+      );
+    if (!this.container.isConnected) return undefined;
+    return this.bridge.isListeningViewOpen
+      ? this.container.ownerDocument.querySelector<HTMLElement>(
+          ".tts-listening-view",
+        )
       : this.container;
-    const trigger = view?.querySelector<HTMLButtonElement>(
+  }
+
+  openControls(page: "sentence" | "speed" | "diagnostics"): boolean {
+    const trigger = this.controlsRoot()?.querySelector<HTMLButtonElement>(
       `[data-disclosure="${page}"]`,
     );
     if (!trigger || trigger.disabled) return false;
@@ -101,11 +110,11 @@ export class GlobalMobilePlayerHost {
   }
 
   returnToSpokenText(): boolean {
-    if (!this.bridge.isListeningViewOpen) return false;
-    const trigger =
-      this.container.ownerDocument.querySelector<HTMLButtonElement>(
-        "[data-listening-return]",
-      );
+    if (!this.bridge.isListeningViewOpen && !this.bridge.nativeListeningActive)
+      return false;
+    const trigger = this.controlsRoot()?.querySelector<HTMLButtonElement>(
+      "[data-listening-return]",
+    );
     trigger?.click();
     return !!trigger;
   }
