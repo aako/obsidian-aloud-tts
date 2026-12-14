@@ -287,6 +287,35 @@ describe("getPositionAccordingToPlayback", () => {
     expect(result).toEqual({ type: "Position", position: 6 });
   });
 
+  it("ignores stale epochs and missing timeline mappings without changing boundaries", () => {
+    const chunks = Array.from({ length: 6 }, (_, i) => createChunk(i));
+    for (let i = 0; i < chunks.length; i++)
+      markChunkLoaded(chunks[i], {
+        duration: 10,
+        timelineStartSeconds: i * 10,
+        timelineEpoch: i < 2 ? 1 : 2,
+      });
+    chunks[3].timelineStartSeconds = undefined;
+    const active = createActiveAudioText(chunks);
+    active.position = 2;
+    expect(getPositionAccordingToPlayback(active, createAudioSink(15))).toEqual({
+      type: "BeforeLoaded",
+      position: 1,
+    });
+    expect(getPositionAccordingToPlayback(active, createAudioSink(30))).toEqual({
+      type: "Position",
+      position: 2,
+    });
+    expect(getPositionAccordingToPlayback(active, createAudioSink(35))).toEqual({
+      type: "BeforeLoaded",
+      position: 3,
+    });
+    expect(getPositionAccordingToPlayback(active, createAudioSink(61))).toEqual({
+      type: "AfterLoaded",
+      position: 6,
+    });
+  });
+
   it("returns BeforeLoaded when playback is before the first loaded timeline start", () => {
     const chunks = Array.from({ length: 12 }, (_, i) => createChunk(i));
     markChunkLoaded(chunks[6], { duration: 10, timelineStartSeconds: 60 });
@@ -302,6 +331,32 @@ describe("getPositionAccordingToPlayback", () => {
 });
 
 describe("bounded recorded playback work", () => {
+  it("does not inspect loaded history when locating the next requested chunk", () => {
+    const chunks = Array.from({ length: 100 }, (_, index) =>
+      createChunk(index),
+    );
+    for (let i = 0; i < 90; i++)
+      markChunkLoaded(chunks[i], {
+        duration: 1,
+        timelineStartSeconds: i,
+      });
+    const active = createActiveAudioText(chunks);
+    active.position = 88;
+    const visited: number[] = [];
+    active.audio.chunks = new Proxy(chunks, {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property))
+          visited.push(Number(property));
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    expect(indexesToLoad(active, 4)).toEqual([90, 91]);
+    expect(visited).toEqual([88, 89, 90]);
+    visited.length = 0;
+    expect(indexesToLoad(active, 2)).toEqual([]);
+    expect(visited).toEqual([88, 89]);
+  });
+
   it("returns only the requested lookahead indexes", () => {
     const active = createActiveAudioText(
       Array.from({ length: 20 }, (_, index) => createChunk(index)),

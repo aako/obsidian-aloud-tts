@@ -43,8 +43,13 @@ function nextToLoad(
     active.audio.chunks.length,
     active.position + maxBufferAhead,
   );
-  const [_, loadedHigh] = getLoadedRange(active);
-  return loadedHigh < max ? loadedHigh : null;
+  // Demand only needs the first missing chunk within its forward runway.
+  // Looking behind the current position cannot change that answer.
+  for (let index = active.position; index < max; index++) {
+    const chunk = active.audio.chunks[index];
+    if (!chunk?.audio || chunk.duration == null) return index;
+  }
+  return null;
 }
 
 /**
@@ -56,55 +61,48 @@ export function getPositionAccordingToPlayback(
   audioSink: AudioSink,
 ): PlaybackPosition {
   const [start, end] = getLoadedRange(active);
-  const loadedWithTimeline = active.audio.chunks
-    .slice(start, end)
-    .map((chunk, index) => ({
-      chunk,
-      position: start + index,
-    }))
-    .filter(
-      (item) =>
-        item.chunk.timelineStartSeconds != null &&
-        item.chunk.timelineEndSeconds != null,
-    );
-  const activeEpoch = loadedWithTimeline.reduce<number | undefined>(
-    (latest, item) => {
-      if (item.chunk.timelineEpoch == null) {
-        return latest;
-      }
-      if (latest == null) {
-        return item.chunk.timelineEpoch;
-      }
-      return Math.max(latest, item.chunk.timelineEpoch);
-    },
-    undefined,
-  );
-  const loaded =
-    activeEpoch != null
-      ? loadedWithTimeline.filter(
-          (item) => item.chunk.timelineEpoch === activeEpoch,
-        )
-      : loadedWithTimeline;
-  if (loaded.length === 0) {
-    return { type: "BeforeLoaded", position: Math.max(0, start - 1) };
+  const chunks = active.audio.chunks;
+  // Ignore older timeline epochs, but do not assume all loaded chunks
+  // have timing or that every epoch is contiguous.
+  let activeEpoch: number | undefined;
+  for (let position = start; position < end; position++) {
+    const chunk = chunks[position];
+    if (
+      chunk.timelineStartSeconds != null &&
+      chunk.timelineEndSeconds != null &&
+      chunk.timelineEpoch != null
+    )
+      activeEpoch = Math.max(
+        activeEpoch ?? chunk.timelineEpoch,
+        chunk.timelineEpoch,
+      );
   }
-  const audioPosition = audioSink.currentTime;
 
-  for (let i = 0; i < loaded.length; i++) {
-    const { chunk, position } = loaded[i];
-    const chunkStart = chunk.timelineStartSeconds!;
-    const chunkEnd = chunk.timelineEndSeconds!;
+  const audioPosition = audioSink.currentTime;
+  let lastLoadedPosition: number | undefined;
+  for (let position = start; position < end; position++) {
+    const chunk = chunks[position];
+    const chunkStart = chunk.timelineStartSeconds;
+    const chunkEnd = chunk.timelineEndSeconds;
+    if (
+      chunkStart == null ||
+      chunkEnd == null ||
+      (activeEpoch != null && chunk.timelineEpoch !== activeEpoch)
+    )
+      continue;
     if (audioPosition < chunkStart) {
       return { type: "BeforeLoaded", position: Math.max(0, position - 1) };
     }
     if (audioPosition <= chunkEnd) {
       return { type: "Position", position };
     }
+    lastLoadedPosition = position;
   }
-  const lastLoadedPosition = loaded[loaded.length - 1]!.position;
+  if (lastLoadedPosition === undefined)
+    return { type: "BeforeLoaded", position: Math.max(0, start - 1) };
   return {
     type: "AfterLoaded",
-    position: Math.min(lastLoadedPosition + 1, active.audio.chunks.length),
+    position: Math.min(lastLoadedPosition + 1, chunks.length),
   };
 }
 
