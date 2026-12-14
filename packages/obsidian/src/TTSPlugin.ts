@@ -51,6 +51,8 @@ import { TTSEditorAction } from "./TTSEditorAction";
 import { DetachedPlayerHost } from "./components/DetachedPlayer";
 import { GlobalMobilePlayerHost } from "./components/GlobalMobilePlayer";
 import { ReadingViewHighlight } from "./ReadingViewHighlight";
+import { NativeListeningView } from "./NativeListeningView";
+import { NATIVE_LISTENING_VIEW_TYPE } from "./NativeListeningContext";
 
 // standard lucide.dev icon, but for some reason not working as a ribbon icon without registering it
 // https://lucide.dev/icons/audio-lines
@@ -322,6 +324,33 @@ export default class TTSPlugin extends Plugin {
       this.app,
     );
 
+    // Explicit opt-in until the real native reader passes device tests.
+    this.registerView(
+      NATIVE_LISTENING_VIEW_TYPE,
+      (leaf) =>
+        new NativeListeningView(leaf, this.player, this.settings, this.bridge),
+    );
+    this.addCommand({
+      id: "open-native-listening-view",
+      name: "Open native Listening View (test)",
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+        const file = view?.file;
+        if (!view || !file || this.bridge.isFileExcluded?.(file)) return false;
+        if (!checking) {
+          void view.leaf
+            .setViewState({
+              ...view.leaf.getViewState(),
+              type: NATIVE_LISTENING_VIEW_TYPE,
+              state: { file: file.path },
+              active: true,
+            })
+            .catch(() => new Notice("Couldn't open native Listening View."));
+        }
+        return true;
+      },
+    });
+
     // this pause/resumes the current audio, or initiates a new audio if nothing is playing
     this.addCommand({
       id: "play-pause",
@@ -515,6 +544,7 @@ export default class TTSPlugin extends Plugin {
     this.readingHighlight?.destroy();
     this.detachedPlayerHost?.destroy();
     this.globalMobilePlayerHost?.destroy();
+    this.app.workspace.detachLeavesOfType(NATIVE_LISTENING_VIEW_TYPE);
     this.editorAction?.destroy();
     this._playerSyncDisposer?.();
     this.player?.destroy();
