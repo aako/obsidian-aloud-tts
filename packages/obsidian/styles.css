@@ -2073,12 +2073,17 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
   min-height: 60px;
 }
 
-.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-primary svg {
+.aloud-native-listening-root
+  .tts-v3-player.is-native-reader
+  .tts-v3-primary
+  svg {
   width: 34px;
   height: 34px;
 }
 
-.aloud-native-listening-root .tts-v3-player.is-native-reader .tts-native-render-ring {
+.aloud-native-listening-root
+  .tts-v3-player.is-native-reader
+  .tts-native-render-ring {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2149,7 +2154,9 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
 }
 
 @container aloud-pane (width < 300px) {
-  .aloud-native-listening-root .tts-v3-player.is-native-reader .tts-v3-transport {
+  .aloud-native-listening-root
+    .tts-v3-player.is-native-reader
+    .tts-v3-transport {
     grid-template-columns: minmax(0, 1fr) 44px 48px 44px minmax(0, 1fr);
   }
 }
