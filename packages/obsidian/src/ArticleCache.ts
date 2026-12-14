@@ -485,6 +485,7 @@ export class ArticleCache {
     private isSourceExcluded: (path: string) => boolean = () => false,
     private lastActivity: (job: ArticleJob) => number | undefined = () =>
       undefined,
+    private sourceRevision?: (path: string) => string | undefined,
   ) {
     this.loader = new ChunkLoader({ system });
     mobx.makeObservable<this, "busy" | "renderingJob" | "automaticChecking">(
@@ -1292,6 +1293,7 @@ export class ArticleCache {
       const options = this.system.ttsModel.convertToOptions(
         this.system.settings,
       );
+      let revision = this.sourceRevision?.(job.path);
       const chunks = buildTrack(await this.options(job), job.chunkType).chunks;
       if (this.voice() !== renderVoice)
         throw new Error("Pronunciation or voice changed before rendering.");
@@ -1336,7 +1338,19 @@ export class ArticleCache {
         const index = nextPreparationIndex(chunks.length, processed, position);
         if (index === undefined) break;
         const chunk = chunks[index];
-        await this.options(job, renderVoice);
+        // Obsidian tracks source modifications. A stable revision needs no
+        // full-file read or fingerprint for each sentence. Unknown revisions
+        // retain the original conservative validation path.
+        const currentRevision = this.sourceRevision?.(job.path);
+        if (revision === undefined || currentRevision !== revision) {
+          await this.options(job, renderVoice);
+          revision = currentRevision;
+        } else if (
+          this.voice() !== renderVoice ||
+          this.system.settings.chunkType !== job.chunkType
+        ) {
+          throw new Error("Voice or chunk settings changed during rendering.");
+        }
         if (this.vault.folder !== renderFolder)
           throw new Error("Cache folder changed. Resume to verify audio.");
         if (!stillRunning()) break;
@@ -1471,14 +1485,19 @@ export class ArticleCache {
         processed.size === chunks.length &&
         job.chunks.every((chunk) => chunk.state === "cached") &&
         ["running", "waiting"].includes(job.state)
-      )
-        mobx.runInAction(() => {
-          job.state = "complete";
-          delete job.queue;
-          this.offlineJobs.add(job);
-          job.message =
-            "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
-        });
+      ) {
+        // A fresh read at the final boundary catches changes while the last
+        // request was in flight, even if a host revision signal was delayed.
+        if (this.sourceRevision) await this.options(job, renderVoice);
+        if (stillRunning())
+          mobx.runInAction(() => {
+            job.state = "complete";
+            delete job.queue;
+            this.offlineJobs.add(job);
+            job.message =
+              "All chunks stored in the vault. Let iCloud finish downloading on the other device.";
+          });
+      }
       await this.save(job);
     } catch (error) {
       if (controller.signal.aborted) {
