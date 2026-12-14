@@ -16,6 +16,8 @@ export interface AudioData {
   pcmMetadata?: PcmMetadata;
   /** Current persistent cache key, set only after its audio passed integrity checks. */
   verifiedCacheKey?: string;
+  /** Recorded playback identity after a size-checked persistent read, not a digest verification. */
+  recordedCacheKey?: string;
 }
 
 export interface PcmMetadata {
