@@ -936,6 +936,35 @@ describe("article pre-caching", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("reuses the explicit estimate's verified audio without reading it twice", async () => {
+    const { manager, call, cached } = fixture();
+    managers.push(manager);
+    const opts = {
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    };
+    const job = await manager.prepare(opts);
+    const audio = buildTrack(opts, "sentence");
+    for (const [index, chunk] of audio.chunks.entries()) {
+      cached.set(chunk.text, {
+        data: new ArrayBuffer(4),
+        format: "mp3",
+        verifiedCacheKey: job.chunks[index].key,
+      });
+    }
+    vi.mocked(manager.system.storage.getAudio).mockClear();
+    await manager.start(job);
+    expect(job.state).toBe("complete");
+    expect(manager.system.storage.getAudio).toHaveBeenCalledTimes(
+      job.chunks.length,
+    );
+    expect(manager.vault.saveAudio).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("does not mark audio saved in a changed vault folder", async () => {
     const { manager, call } = fixture();
     managers.push(manager);
