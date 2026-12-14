@@ -261,36 +261,7 @@ export function ListeningViewContent({
   React.useLayoutEffect(() => {
     back.current?.focus({ preventScroll: true });
   }, []);
-  React.useLayoutEffect(() => {
-    if (!following || scrubbing || position === undefined) return;
-    const region = scroller.current;
-    const current = region?.querySelector<HTMLElement>(
-      "[data-listening-current]",
-    );
-    if (!region || !current) return;
-    const viewport = region.getBoundingClientRect();
-    const bounds = current.getBoundingClientRect();
-    const explicit = returnRequest !== lastRequest.current;
-    lastRequest.current = returnRequest;
-    if (
-      !explicit &&
-      bounds.top >= viewport.top + 12 &&
-      bounds.bottom <= viewport.bottom - 12
-    )
-      return;
-    region.scrollTop +=
-      bounds.top - viewport.top - Math.min(viewport.height / 4, 96);
-  }, [position, following, scrubbing, returnRequest, paragraphs]);
-
   const prose = React.useMemo(() => {
-    const firstCurrentOffset =
-      position === undefined
-        ? undefined
-        : paragraphs
-            .find(({ parts }) =>
-              parts.some((part) => part.position === position),
-            )
-            ?.parts.find((part) => part.position === position)?.offset;
     return paragraphs.map(({ parts, offset }, paragraphIndex) => {
       const first = parts.find((part) => part.position !== undefined)?.position;
       const time = first === undefined ? undefined : timeForSentence?.(first);
@@ -308,8 +279,6 @@ export function ListeningViewContent({
           )}
           <Tag>
             {parts.map((part) => {
-              const current =
-                position !== undefined && part.position === position;
               const index = part.position;
               const canSeek = index !== undefined && !!seekSentence;
               const seek = (): void => {
@@ -336,10 +305,7 @@ export function ListeningViewContent({
                         }
                       : undefined
                   }
-                  aria-current={
-                    (current && part.offset === firstCurrentOffset) || undefined
-                  }
-                  data-listening-current={current || undefined}
+                  data-listening-position={index}
                 >
                   {part.text}
                 </span>
@@ -353,11 +319,66 @@ export function ListeningViewContent({
     article,
     source.title,
     paragraphs,
-    position,
     shownTitle,
     timeForSentence,
     seekSentence,
   ]);
+
+  // The article's React tree is independent of the playback cursor. Index
+  // its DOM spans once per prose change, then touch only the old and new
+  // sentence. A hidden WebView does no highlight or scrolling work.
+  const spans = React.useRef(new Map<number, HTMLElement[]>());
+  const highlighted = React.useRef<HTMLElement[]>([]);
+  React.useLayoutEffect(() => {
+    const index = new Map<number, HTMLElement[]>();
+    for (const element of scroller.current?.querySelectorAll<HTMLElement>(
+      "[data-listening-position]",
+    ) ?? []) {
+      const key = Number(element.dataset.listeningPosition);
+      const parts = index.get(key);
+      if (parts) parts.push(element);
+      else index.set(key, [element]);
+    }
+    spans.current = index;
+  }, [prose]);
+  React.useLayoutEffect(() => {
+    const region = scroller.current;
+    if (!region) return;
+    const doc = region.ownerDocument;
+    const update = (): void => {
+      if (doc.hidden) return;
+      const next =
+        position === undefined ? [] : (spans.current.get(position) ?? []);
+      if (highlighted.current !== next) {
+        for (const part of highlighted.current) {
+          part.removeAttribute("data-listening-current");
+          part.removeAttribute("aria-current");
+        }
+        for (const part of next) {
+          part.setAttribute("data-listening-current", "true");
+        }
+        next[0]?.setAttribute("aria-current", "true");
+        highlighted.current = next;
+      }
+      const current = next[0];
+      if (!following || scrubbing || !current) return;
+      const viewport = region.getBoundingClientRect();
+      const bounds = current.getBoundingClientRect();
+      const explicit = returnRequest !== lastRequest.current;
+      lastRequest.current = returnRequest;
+      if (
+        !explicit &&
+        bounds.top >= viewport.top + 12 &&
+        bounds.bottom <= viewport.bottom - 12
+      )
+        return;
+      region.scrollTop +=
+        bounds.top - viewport.top - Math.min(viewport.height / 4, 96);
+    };
+    update();
+    doc.addEventListener("visibilitychange", update);
+    return () => doc.removeEventListener("visibilitychange", update);
+  }, [prose, position, following, scrubbing, returnRequest]);
 
   return (
     <div className="tts-listening-view">
