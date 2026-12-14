@@ -413,7 +413,7 @@ export class ChunkPlayer {
     this.cancelDemand?.cancel();
     this._rotateTimelineEpoch();
     this.appendState.failure = undefined;
-    this.appendState.recordedWindow?.clear();
+    this.appendState.residentWindow?.clear();
     this._clearChunks();
     this.chunkLoader.expireBefore();
     await this.system.audioSink.clearMedia();
@@ -600,46 +600,6 @@ export async function waitForRecoveryBufferDrain(
   return false;
 }
 
-function pruneEvictedChunkState(
-  activeText: ActiveAudioText,
-  audioSink: AudioSink,
-  chunkLoader: ChunkLoader,
-): void {
-  const bufferedStart = audioSink.bufferedStart;
-  if (bufferedStart == null) {
-    return;
-  }
-
-  for (const chunk of activeText.audio.chunks) {
-    if (!chunk.audio || chunk.timelineEndSeconds == null) {
-      continue;
-    }
-    const chunkEnd = chunk.timelineEndSeconds;
-    if (chunkEnd <= bufferedStart) {
-      // Playback storage has already evicted this media range. Drop chunk
-      // bytes/state so it can be reloaded on demand, but preserve timing
-      // metadata for stable seek mapping.
-      chunk.evictAudioData();
-      chunkLoader.uncache(chunk.text);
-    }
-  }
-}
-
-function releaseDecodedAudioBehindPosition(activeText: ActiveAudioText): void {
-  // This is distinct from SourceBuffer eviction:
-  // - SourceBuffer eviction (AudioSink) trims media bytes retained by the media element.
-  // - This function releases decoded PCM kept on chunk objects.
-  //
-  // Keep 1 chunk behind for smoother near-backward transitions.
-  const currentPos = activeText.position;
-  for (let i = 0; i < currentPos - 1; i++) {
-    const oldChunk = activeText.audio.chunks[i];
-    if (oldChunk?.decodedAudio) {
-      oldChunk.releaseDecodedAudio();
-    }
-  }
-}
-
 function getContext(
   chunks: AudioTextChunk[],
   index: number,
@@ -745,8 +705,8 @@ interface LoadedChunk {
 
 /** One in-flight native append and timeline commit per player. */
 interface AppendState {
-  // Recorded chunks are immutable in order. Track only appended resident audio.
-  recordedWindow?: Map<number, AudioTextChunk>;
+  // Track appended resident audio, not every sentence in the article.
+  residentWindow?: Map<number, AudioTextChunk>;
   pending?: Promise<void>;
   failure?: { epoch: number; cause: unknown };
 }
@@ -857,25 +817,31 @@ export const loadCheckLoop = (
           duration,
         );
       onTimeline(position);
-      if (owner.audio.recording) {
-        const window = (appendState.recordedWindow ??= new Map());
-        window.set(position, chunk);
-        const bufferedStart = system.audioSink.bufferedStart;
-        for (const [index, resident] of window) {
-          if (
-            bufferedStart != null &&
-            resident.timelineEndSeconds != null &&
-            resident.timelineEndSeconds <= bufferedStart
-          ) {
-            resident.evictAudioData();
-            window.delete(index);
-          } else if (index < owner.position - 1 && resident.decodedAudio) {
-            resident.releaseDecodedAudio();
-          }
+      const window = (appendState.residentWindow ??= new Map());
+      window.set(position, chunk);
+      const bufferedStart = system.audioSink.bufferedStart;
+      for (const [index, resident] of window) {
+        // Live edits can invalidate audio in-place. Do not evict or retain
+        // a stale entry after its chunk or timeline has changed.
+        if (
+          owner.audio.chunks[index] !== resident ||
+          !resident.audio ||
+          resident.timelineEpoch !== epoch
+        ) {
+          window.delete(index);
+          continue;
         }
-      } else {
-        pruneEvictedChunkState(owner, system.audioSink, chunkLoader);
-        releaseDecodedAudioBehindPosition(owner);
+        if (
+          bufferedStart != null &&
+          resident.timelineEndSeconds != null &&
+          resident.timelineEndSeconds <= bufferedStart
+        ) {
+          resident.evictAudioData();
+          if (!owner.audio.recording) chunkLoader.uncache(resident.text);
+          window.delete(index);
+        } else if (index < owner.position - 1 && resident.decodedAudio) {
+          resident.releaseDecodedAudio();
+        }
       }
     })();
     appendState.pending = pending;

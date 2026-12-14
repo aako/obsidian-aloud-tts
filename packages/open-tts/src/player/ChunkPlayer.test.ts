@@ -311,58 +311,74 @@ describe("bounded recorded playback work", () => {
     expect(indexesToLoad(active, 4)).toEqual([3, 4, 5, 6]);
   });
 
-  it("prunes only appended recording chunks, preserving evicted timing", async () => {
-    const chunks = Array.from({ length: 100 }, (_, index) =>
-      createChunk(index),
-    );
-    const active = createActiveAudioText(chunks);
-    active.position = 0;
-    active.audio.recording = {
-      id: "fixture",
-      path: "test.md",
-      count: chunks.length,
-      read: async () => ({ data: new ArrayBuffer(1), format: "mp3" }),
-    };
-    const sink = createAudioSink(0);
-    let end = 0;
-    sink.appendMedia = async () => ({ start: end, end: ++end });
-    Object.defineProperty(sink, "bufferedStart", {
-      get: () => Math.max(0, end - 1),
-    });
-    const loader = {
-      expireBefore: vi.fn(),
-      discardPendingPreloads: vi.fn(),
-    } as unknown as ChunkLoader;
-    const system = {
-      audioStore: { activeText: active },
-      audioSink: sink,
-      config: { useNativeAppendTiming: true },
-      settings: { playbackSpeed: 1 },
-    } as unknown as AudioSystem;
-    const state = {};
-    const start = () =>
-      loadCheckLoop(
-        system,
-        loader,
-        1,
-        0,
-        (_active, _position, _duration, native) => ({
-          timelineStartSeconds: native!.start,
-          timelineEpoch: 1,
-        }),
-        () => undefined,
-        () => undefined,
-        state,
-        1,
-        () => 1,
+  it.each(["recorded", "live"])(
+    "prunes only appended %s chunks, preserving evicted timing",
+    async (mode) => {
+      const chunks = Array.from({ length: 100 }, (_, index) =>
+        createChunk(index),
       );
-    await start();
-    active.position = 1;
-    await start();
-    expect(chunks[0].audio).toBeUndefined();
-    expect(chunks[0].timelineEndSeconds).toBe(1);
-    expect(chunks[1].audio).toBeDefined();
-  });
+      const active = createActiveAudioText(chunks);
+      active.position = 0;
+      if (mode === "recorded")
+        active.audio.recording = {
+          id: "fixture",
+          path: "test.md",
+          count: chunks.length,
+          read: async () => ({ data: new ArrayBuffer(1), format: "mp3" }),
+        };
+      const sink = createAudioSink(0);
+      let end = 0;
+      sink.appendMedia = async () => ({ start: end, end: ++end });
+      Object.defineProperty(sink, "bufferedStart", {
+        get: () => Math.max(0, end - 1),
+      });
+      const uncache = vi.fn();
+      const loader = {
+        load: vi.fn(async () => ({
+          data: new ArrayBuffer(1),
+          format: "mp3",
+        })),
+        uncache,
+        expireBefore: vi.fn(),
+        discardPendingPreloads: vi.fn(),
+      } as unknown as ChunkLoader;
+      const system = {
+        audioStore: { activeText: active },
+        audioSink: sink,
+        config: { useNativeAppendTiming: true },
+        settings: { playbackSpeed: 1 },
+        ttsModel: { convertToOptions: () => ({ model: "fixture" }) },
+      } as unknown as AudioSystem;
+      const state = {};
+      const start = () =>
+        loadCheckLoop(
+          system,
+          loader,
+          1,
+          0,
+          (_active, _position, _duration, native) => ({
+            timelineStartSeconds: native!.start,
+            timelineEpoch: 1,
+          }),
+          () => undefined,
+          () => undefined,
+          state,
+          1,
+          () => 1,
+        );
+      await start();
+      active.position = 1;
+      await start();
+      expect(chunks[0].audio).toBeUndefined();
+      expect(chunks[0].timelineEndSeconds).toBe(1);
+      expect(chunks[1].audio).toBeDefined();
+      if (mode === "live") {
+        expect(uncache).toHaveBeenCalledExactlyOnceWith(chunks[0].text);
+      } else {
+        expect(uncache).not.toHaveBeenCalled();
+      }
+    },
+  );
 });
 
 describe("native append ownership", () => {

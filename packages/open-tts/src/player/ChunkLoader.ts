@@ -274,14 +274,17 @@ export class ChunkLoader {
     for (const entry of this.localCache)
       if (entry.settled) oldest = Math.min(oldest, entry.requestedTime);
     if (!Number.isFinite(oldest)) return;
-    this.expiryTimer = setTimeout(() => {
-      this.expiryTimer = undefined;
-      const cutoff = Date.now() - this.MAX_LOCAL_TTL_MILLIS;
-      this.localCache = this.localCache.filter(
-        (entry) => !entry.settled || entry.requestedTime > cutoff,
-      );
-      this.scheduleExpiry();
-    }, Math.max(0, oldest + this.MAX_LOCAL_TTL_MILLIS - Date.now()));
+    this.expiryTimer = setTimeout(
+      () => {
+        this.expiryTimer = undefined;
+        const cutoff = Date.now() - this.MAX_LOCAL_TTL_MILLIS;
+        this.localCache = this.localCache.filter(
+          (entry) => !entry.settled || entry.requestedTime > cutoff,
+        );
+        this.scheduleExpiry();
+      },
+      Math.max(0, oldest + this.MAX_LOCAL_TTL_MILLIS - Date.now()),
+    );
   }
 
   private async tryLoadTrack(
