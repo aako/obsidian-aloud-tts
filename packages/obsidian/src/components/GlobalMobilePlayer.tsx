@@ -31,6 +31,7 @@ import { PlaybackTimeline } from "./PlaybackTimeline";
 import { PlaybackDashboard } from "./PlaybackDashboard";
 import {
   ListeningView,
+  ListeningViewContent,
   ListeningViewModal,
   recordedListeningTrack,
 } from "./ListeningView";
@@ -217,6 +218,15 @@ export class GlobalMobilePlayerHost {
   }
 }
 
+export interface NativeListeningSource {
+  path: string;
+  title: string;
+  source: string;
+  contentStart: number;
+  contentEl: HTMLElement;
+  editNote: () => void;
+}
+
 interface Disclosure {
   page: PlaybackDisclosurePage;
   anchor: HTMLButtonElement;
@@ -227,11 +237,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   settings,
   bridge,
   app,
+  nativeSource,
 }: {
   player: AudioStore;
   settings: TTSPluginSettingsStore;
   bridge: ObsidianBridge;
   app?: App;
+  nativeSource?: NativeListeningSource;
 }): React.ReactElement | null {
   const [disclosure, disclose] = React.useState<Disclosure>();
   const close = React.useCallback(() => disclose(undefined), []);
@@ -239,7 +251,8 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     close();
     run();
   };
-  const [listening, setListening] = React.useState<ListeningViewModal>();
+  const [modalListening, setListening] = React.useState<ListeningViewModal>();
+  const listening = nativeSource ?? modalListening;
   const modal = React.useRef<ListeningViewModal>();
   // Host modals are outside the dialog top layer. Return to the note before
   // opening one so the host panel cannot become trapped behind the reader.
@@ -259,9 +272,15 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const selection = React.useRef<ReadingSelectionAnchor>();
   const path = bridge.activeMarkdownPath;
   const visible =
-    bridge.activeViewType === "markdown" && !!path && !bridge.isExcludedContext;
+    bridge.activeViewType === "markdown" &&
+    !!path &&
+    !bridge.isExcludedContext &&
+    (nativeSource
+      ? bridge.nativeListeningActive && nativeSource.path === path
+      : !bridge.nativeListeningActive);
   const active =
-    player.activeText?.audio.recording ||
+    (player.activeText?.audio.recording &&
+      (!nativeSource || player.activeText.audio.recording.path === path)) ||
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
@@ -353,6 +372,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   }, [close]);
   const openListening = React.useCallback(
     (origin: "manual" | "auto" | "resume" = "manual"): void => {
+      if (nativeSource || bridge.nativeListeningActive) return;
       const view = app?.workspace.getActiveViewOfType(MarkdownView);
       if (
         !app ||
@@ -399,7 +419,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         );
       }
     },
-    [app, bridge, canReadNote, clearListening, path, player, visible],
+    [app, bridge, canReadNote, clearListening, nativeSource, path, player, visible],
   );
 
   // Consume the first playing transition for each track, even if opening is
@@ -691,7 +711,12 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
                 Open Listening View
               </Option>
             )}
-            {mobile && (
+            {nativeSource && (
+              <Option onClick={() => closeAndRun(nativeSource.editNote)}>
+                Edit note
+              </Option>
+            )}
+            {mobile && !nativeSource && (
               <Option
                 onClick={() => {
                   void settings
@@ -1104,32 +1129,34 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   if (!listening) return transport;
   const highlightPosition =
     phase === "starting" || phase === "waiting" ? undefined : position;
+  const readerProps = {
+    article: recorded ? recordedTrack : active?.audio,
+    position: canFollowReader ? highlightPosition : undefined,
+    timeForSentence:
+      canFollowReader && state.duration ? timeForSentence : undefined,
+    seekSentence: active && canFollowReader ? jump : undefined,
+    following: canFollowReader && following,
+    recordedVersion: !!recorded && !recordedTrack,
+    alignmentMessage,
+    setFollowing: (follow: boolean) => {
+      if (following === follow) return;
+      bridge.recordReaderEvent?.(
+        follow ? "reader-follow-on" : "reader-follow-off-scroll",
+      );
+      setFollowing(follow);
+    },
+    returnRequest,
+    returnToText,
+    scrubbing,
+    more,
+    transport,
+  };
+  if (nativeSource)
+    return <ListeningViewContent source={nativeSource} {...readerProps} />;
+  if (!modalListening) return transport;
   return createPortal(
-    <ListeningView
-      modal={listening}
-      article={recorded ? recordedTrack : active?.audio}
-      position={canFollowReader ? highlightPosition : undefined}
-      timeForSentence={
-        canFollowReader && state.duration ? timeForSentence : undefined
-      }
-      seekSentence={active && canFollowReader ? jump : undefined}
-      following={canFollowReader && following}
-      recordedVersion={!!recorded && !recordedTrack}
-      alignmentMessage={alignmentMessage}
-      setFollowing={(follow) => {
-        if (following === follow) return;
-        bridge.recordReaderEvent?.(
-          follow ? "reader-follow-on" : "reader-follow-off-scroll",
-        );
-        setFollowing(follow);
-      }}
-      returnRequest={returnRequest}
-      returnToText={returnToText}
-      scrubbing={scrubbing}
-      more={more}
-      transport={transport}
-    />,
-    listening.contentEl,
+    <ListeningView modal={modalListening} {...readerProps} />,
+    modalListening.contentEl,
   );
 });
 
