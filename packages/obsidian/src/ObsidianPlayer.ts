@@ -150,9 +150,13 @@ export function configurableAudioCache(
       try {
         const saved = await persistent?.getAudio(text, settings, format);
         if (saved) {
-          failedSharedKeys.delete(hashAudioInputs(text, settings, format));
-          // getAudio() verifies persistent metadata and SHA-256 before returning.
-          if (settings.modelProvider === "speechify") {
+          // Normal hits need no synthesis-journal I/O. Retire markers on
+          // successful saves, or reconcile a failed save from this session.
+          // After an interrupted session a stale marker remains conservative.
+          if (
+            failedSharedKeys.delete(hashAudioInputs(text, settings, format)) &&
+            settings.modelProvider === "speechify"
+          ) {
             void synthesisJournal
               ?.audioSaved(text, settings)
               .catch(() => undefined);
