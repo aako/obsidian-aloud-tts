@@ -226,17 +226,33 @@ export function validJob(value: unknown): value is ArticleJob {
 }
 
 /** Prefer unprocessed chunks at/after the live position, then older gaps. */
-export function nextPreparationIndex(
-  count: number,
-  processed: ReadonlySet<number>,
-  position: number,
-): number | undefined {
-  let start = 0;
-  if (Number.isSafeInteger(position) && position >= 0)
-    start = Math.min(position, count);
-  for (let index = start; index < count; index++)
-    if (!processed.has(index)) return index;
-  for (let index = 0; index < start; index++)
-    if (!processed.has(index)) return index;
-  return undefined;
+export function preparationOrder(count: number) {
+  // Zero denotes an unprocessed chunk; completed chunks point forward.
+  // Compress traversed runs so repeated seeks do not rescan them.
+  const successor = new Uint32Array(count);
+  function firstMissing(start: number): number {
+    let index = start;
+    while (index < count && successor[index]) index = successor[index];
+    while (start !== index) {
+      const next = successor[start];
+      successor[start] = index;
+      start = next;
+    }
+    return index;
+  }
+  return {
+    next(position: number): number | undefined {
+      const start =
+        Number.isSafeInteger(position) && position >= 0
+          ? Math.min(position, count)
+          : 0;
+      const ahead = firstMissing(start);
+      if (ahead < count) return ahead;
+      const earlier = firstMissing(0);
+      return earlier < count ? earlier : undefined;
+    },
+    complete(index: number): void {
+      successor[index] = firstMissing(index + 1);
+    },
+  };
 }

@@ -298,22 +298,30 @@ describe("getPositionAccordingToPlayback", () => {
     chunks[3].timelineStartSeconds = undefined;
     const active = createActiveAudioText(chunks);
     active.position = 2;
-    expect(getPositionAccordingToPlayback(active, createAudioSink(15))).toEqual({
-      type: "BeforeLoaded",
-      position: 1,
-    });
-    expect(getPositionAccordingToPlayback(active, createAudioSink(30))).toEqual({
-      type: "Position",
-      position: 2,
-    });
-    expect(getPositionAccordingToPlayback(active, createAudioSink(35))).toEqual({
-      type: "BeforeLoaded",
-      position: 3,
-    });
-    expect(getPositionAccordingToPlayback(active, createAudioSink(61))).toEqual({
-      type: "AfterLoaded",
-      position: 6,
-    });
+    expect(getPositionAccordingToPlayback(active, createAudioSink(15))).toEqual(
+      {
+        type: "BeforeLoaded",
+        position: 1,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(30))).toEqual(
+      {
+        type: "Position",
+        position: 2,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(35))).toEqual(
+      {
+        type: "BeforeLoaded",
+        position: 3,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(61))).toEqual(
+      {
+        type: "AfterLoaded",
+        position: 6,
+      },
+    );
   });
 
   it("returns BeforeLoaded when playback is before the first loaded timeline start", () => {

@@ -5,7 +5,7 @@ import type { AudioSystem, AudioData, TTSModelOptions } from "open-tts";
 import { buildTrack } from "open-tts";
 import {
   ArticleCache,
-  nextPreparationIndex,
+  preparationOrder,
   playlistSentenceAtTime,
 } from "./ArticleCache";
 import { PersistentVaultCache } from "./PersistentVaultCache";
@@ -866,17 +866,46 @@ describe("article pre-caching", () => {
   });
 
   it("prioritizes the current listening path and fills earlier gaps", () => {
-    const processed = new Set<number>();
+    const pending = preparationOrder(5);
     const order: number[] = [];
     for (const position of [2, 4, 4, 4, 4]) {
-      const index = nextPreparationIndex(5, processed, position);
+      const index = pending.next(position);
       if (index === undefined) throw new Error("Unexpected completion");
       order.push(index);
-      processed.add(index);
+      pending.complete(index);
     }
     expect(order).toEqual([2, 4, 0, 1, 3]);
-    expect(nextPreparationIndex(5, processed, 1)).toBeUndefined();
-    expect(nextPreparationIndex(5, new Set(), -1)).toBe(0);
+    expect(pending.next(1)).toBeUndefined();
+    expect(preparationOrder(5).next(-1)).toBe(0);
+  });
+
+  it("matches source-order priority through repeated forward and backward seeks", () => {
+    const count = 257;
+    const pending = preparationOrder(count);
+    const processed = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      const position = (i * 97) % (count + 1);
+      let expected = position;
+      while (expected < count && processed.has(expected)) expected++;
+      if (expected === count) {
+        expected = 0;
+        while (processed.has(expected)) expected++;
+      }
+      expect(pending.next(position)).toBe(expected);
+      pending.complete(expected);
+      processed.add(expected);
+    }
+    expect(pending.next(0)).toBeUndefined();
+  });
+
+  it("advances through a long article without revisiting completed runs", () => {
+    const count = 10_000;
+    const pending = preparationOrder(count);
+    for (let i = 0; i < count; i++) {
+      expect(pending.next(0)).toBe(i);
+      pending.complete(i);
+    }
+    expect(pending.next(0)).toBeUndefined();
   });
 
   it("prepares ahead of the live position before older cached chunks", async () => {

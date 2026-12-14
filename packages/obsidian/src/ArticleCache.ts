@@ -10,14 +10,14 @@ import {
   validDuration,
   codedDuration,
   validJob,
-  nextPreparationIndex,
+  preparationOrder,
   recordingAlignmentStatus,
   type RecordingAlignmentStatus,
 } from "./ArticleManifest";
 
 export type { ArticleJob, ArticlePlaylistTimeline } from "./ArticleManifest";
 export {
-  nextPreparationIndex,
+  preparationOrder,
   playlistSentenceAtTime,
   playlistTimeline,
 } from "./ArticleManifest";
@@ -1379,7 +1379,8 @@ export class ArticleCache {
           : "Generating missing chunks.";
       });
       await this.save(job);
-      const processed = new Set<number>();
+      let processed = 0;
+      const order = automatic ? preparationOrder(chunks.length) : undefined;
       let dispatchedCharacters = 0;
       let dispatchedRequests = 0;
       // Explicit Render All on Speechify can pipeline three
@@ -1526,7 +1527,7 @@ export class ArticleCache {
         }
         return true;
       };
-      while (processed.size < chunks.length) {
+      while (processed < chunks.length) {
         if (!stillRunning()) break;
         // Obsidian tracks source modifications. A stable revision needs no
         // full-file read or fingerprint for each sentence. Unknown revisions
@@ -1545,19 +1546,15 @@ export class ArticleCache {
           throw new Error("Cache folder changed. Resume to verify audio.");
         if (!stillRunning()) break;
         const selected: number[] = [];
-        if (automatic) {
-          const index = nextPreparationIndex(
-            chunks.length,
-            processed,
-            this.liveJobPosition(job),
-          );
+        if (order) {
+          const index = order.next(this.liveJobPosition(job));
           if (index !== undefined) selected.push(index);
         } else {
           // Explicit batches progress in source order. No growing Set copy
           // or repeated search through already processed sentences.
           for (
-            let index = processed.size;
-            index < Math.min(chunks.length, processed.size + parallel);
+            let index = processed;
+            index < Math.min(chunks.length, processed + parallel);
             index++
           )
             selected.push(index);
@@ -1568,12 +1565,15 @@ export class ArticleCache {
         // resume estimates reconcile any audio saved after the last snapshot.
         const outcomes = await Promise.all(selected.map(renderChunk));
         for (const [offset, ok] of outcomes.entries()) {
-          if (ok) processed.add(selected[offset]);
+          if (ok) {
+            order?.complete(selected[offset]);
+            processed++;
+          }
         }
         if (outcomes.some((ok) => !ok)) break;
       }
       if (
-        processed.size === chunks.length &&
+        processed === chunks.length &&
         job.chunks.every((chunk) => chunk.state === "cached") &&
         stillRunning()
       ) {
