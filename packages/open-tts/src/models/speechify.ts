@@ -11,7 +11,9 @@ import {
 } from "./tts-model";
 
 const ENDPOINT = "https://api.speechify.ai/v1";
-export const speechifyRequestGate = new AzureRequestGate("Speechify");
+// Mango verified all requests with 1.1 s minimum spacing. Start with one
+// in-flight request while durable accounting and cache persistence stay serial.
+export const speechifyRequestGate = new AzureRequestGate("Speechify", 50, 1100);
 
 /** Keep the shared library independent of Obsidian's native requestUrl API. */
 export interface SpeechifyHttpRequest {
@@ -241,7 +243,20 @@ export async function speechifySynthesize(
         }),
         ...(signal ? { signal } : {}),
       });
-      if (!response.ok) return speechifyError(response);
+      if (!response.ok) {
+        if (response.status === 429) {
+          const header = response.headers.get("Retry-After");
+          const seconds = header?.trim() ? Number(header) : NaN;
+          const date = header ? Date.parse(header) : NaN;
+          const wait = Number.isFinite(seconds)
+            ? seconds * 1000
+            : date - Date.now();
+          speechifyRequestGate.defer(
+            Number.isFinite(wait) && wait > 0 ? Math.max(1100, wait) : 60_000,
+          );
+        }
+        return speechifyError(response);
+      }
       if (characters <= 2000) {
         let body: unknown;
         try {
