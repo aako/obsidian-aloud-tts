@@ -477,7 +477,7 @@ describe("article pre-caching", () => {
     const source = manager.recordedSource(job);
     expect(await source.read(0)).not.toBeNull();
     expect(await source.read(1)).not.toBeNull();
-    expect(read.mock.calls).toEqual([["abc456"], ["def789"]]);
+    expect(read.mock.calls).toEqual([["abc456", false], ["def789", false]]);
     expect(adapter.write).not.toHaveBeenCalled();
     expect(readNote).not.toHaveBeenCalled();
     expect(call).not.toHaveBeenCalled();
