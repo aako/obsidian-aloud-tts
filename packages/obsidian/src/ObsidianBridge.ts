@@ -86,6 +86,7 @@ export interface ObsidianBridge
   canPlayDetachedAudio: boolean;
   /** Observable active view kind; Reader/Editor Markdown both report markdown. */
   activeViewType?: string | null;
+  nativeListeningActive?: boolean;
   activeMarkdownPath?: string | null;
   /** An excluded context must not activate note playback or controls. */
   isExcludedContext?: boolean;
@@ -195,6 +196,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   isDetachedAudio: boolean = false;
   activeViewType: string | null = null;
+  nativeListeningActive = false;
   /** Active Markdown file; reactive even when another Markdown file was open. */
   activeMarkdownPath: string | null = null;
   isExcludedContext = false;
@@ -238,6 +240,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       activeEditor: mobx.computed,
       activeObsidianEditor: mobx.observable.ref,
       activeViewType: mobx.observable,
+      nativeListeningActive: mobx.observable,
       activeMarkdownPath: mobx.observable,
       listeningViewRequest: mobx.observable,
       requestListeningViewForPlayback: mobx.action,
@@ -513,6 +516,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
 
   _syncActiveViewType = () => {
     const native = activeNativeListeningFile(this.app);
+    this.nativeListeningActive = !!native;
     this.activeViewType = native
       ? "markdown"
       : this.app.workspace.activeLeaf?.view.getViewType() || null;
