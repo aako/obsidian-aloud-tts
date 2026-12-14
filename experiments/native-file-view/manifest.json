@@ -1,0 +1,9 @@
+{
+  "id": "aloud-native-file-probe",
+  "name": "Aloud Native FileView Probe",
+  "version": "0.1.0",
+  "minAppVersion": "1.7.2",
+  "description": "Read-only isolated native workspace integration experiment.",
+  "author": "Aloud development",
+  "isDesktopOnly": false
+}
