@@ -72,6 +72,89 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("ObsidianBridge", () => {
+it("plays the native listening file without a Markdown editor", async () => {
+    const text = "The native reader has a saved article to play.";
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const view = {
+      file,
+      getViewType: () => "aloud-native-listening",
+    };
+    const app = {
+      workspace: {
+        activeLeaf: { view },
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: { read: vi.fn(async () => text) },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: true });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+    try {
+      expect(bridge.activeMarkdownPath).toBe(file.path);
+      expect(bridge.activeViewType).toBe("markdown");
+      await bridge.playCurrentNote();
+      expect(player.activeText?.audio.sourcePath).toBe(file.path);
+      expect(bridge.listeningViewRequest).toBe(0);
+    } finally {
+      mobile.mockRestore();
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
+  it("does not start native playback after navigating away during a vault read", async () => {
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const leaf = {
+      view: { file, getViewType: () => "aloud-native-listening" },
+    };
+    let finishRead!: (text: string) => void;
+    const app = {
+      workspace: {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: {
+        read: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              finishRead = resolve;
+            }),
+        ),
+      },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    try {
+      const pending = bridge.playCurrentNote();
+      leaf.view = {
+        file: Object.assign(new TFile(), {
+          path: "Articles/Other.md",
+          extension: "md",
+        }),
+        getViewType: () => "aloud-native-listening",
+      };
+      finishRead("The original article must not begin playing.");
+      await pending;
+      expect(player.activeText).toBeFalsy();
+    } finally {
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
   it.each([true, false])(
     "requests the reader after idle note playback only when enabled (%s)",
     async (autoOpenListeningView) => {
