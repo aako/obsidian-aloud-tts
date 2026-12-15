@@ -64,7 +64,7 @@ describe("Aloud Web Media Session", () => {
     );
     expect(media.playbackState).toBe("paused");
     expect((media.metadata as { title: string } | null)?.title).toBe(
-      "example.md",
+      "example",
     );
     handlers.get("pause")?.();
     handlers.get("pause")?.();
@@ -141,22 +141,9 @@ describe("Aloud Web Media Session", () => {
         "media-seekto",
         1200,
       );
-      handlers.get("seekbackward")?.({
-        action: "seekbackward",
-        seekOffset: 15,
-      });
-      expect(seek).toHaveBeenLastCalledWith(1951);
-      expect(sink.recordControlRequest).toHaveBeenLastCalledWith(
-        "media-seekbackward",
-        1951,
-      );
-      handlers.get("seekforward")?.({ action: "seekforward", seekOffset: 900 });
-      expect(seek).toHaveBeenLastCalledWith(2427);
-      handlers.get("seekbackward")?.({
-        action: "seekbackward",
-        seekOffset: -1,
-      });
-      expect(seek).toHaveBeenCalledTimes(3);
+      expect(handlers.get("seekbackward")).toBeNull();
+      expect(handlers.get("seekforward")).toBeNull();
+      expect(seek).toHaveBeenCalledTimes(1);
       handlers.get("nexttrack")?.({ action: "nexttrack" });
       expect(track.goToNext).toHaveBeenCalledOnce();
       positionState.mockReturnValue(undefined);

@@ -23,7 +23,6 @@ export class AloudMediaSession {
   private ownsSession = false;
   private positionPublished = false;
   private seekInstalled = false;
-  private readonly relativeSeekInstalled: MediaSessionAction[] = [];
   private readonly installed: MediaSessionAction[] = [];
   private readonly onForeground = (): void => {
     (
@@ -115,6 +114,15 @@ export class AloudMediaSession {
         active.pause();
       }
     });
+    // iOS chooses one directional control pair. Keep sentence navigation
+    // rather than advertising relative seeks alongside previous/next.
+    for (const action of ["seekbackward", "seekforward"] as const) {
+      try {
+        this.media!.setActionHandler(action, null);
+      } catch {
+        // Unsupported action.
+      }
+    }
     install("nexttrack", () => {
       const active = this.player.activeText;
       if (active) {
@@ -150,7 +158,9 @@ export class AloudMediaSession {
       this.ownsSession = true;
       if (typeof MediaMetadata !== "undefined") {
         try {
-          const filename = active.audio.filename.split("/").pop() || "Reading";
+          const filename =
+            active.audio.filename.split("/").pop()?.replace(/\.md$/i, "") ||
+            "Reading";
           session.metadata = new MediaMetadata({
             title: filename,
             artist: "Aloud (iOS Fork)",
@@ -223,35 +233,6 @@ export class AloudMediaSession {
           }
         });
         this.seekInstalled = true;
-        for (const action of ["seekbackward", "seekforward"] as const) {
-          try {
-            session.setActionHandler(action, (details) => {
-              if (!this.ownsSession || session.metadata !== this.ownedMetadata)
-                return;
-              const current = this.validPositionState();
-              const offset = details.seekOffset ?? 15;
-              if (!current || !Number.isFinite(offset) || offset <= 0) return;
-              const target = Math.max(
-                0,
-                Math.min(
-                  current.duration,
-                  current.position +
-                    (action === "seekbackward" ? -offset : offset),
-                ),
-              );
-              this.sink.recordControlRequest?.(
-                action === "seekbackward"
-                  ? "media-seekbackward"
-                  : "media-seekforward",
-                target,
-              );
-              this.article?.seek(target);
-            });
-            this.relativeSeekInstalled.push(action);
-          } catch {
-            // Relative seeking is independently feature-detected.
-          }
-        }
       }
       session.setPositionState(value);
       this.positionPublished = true;
@@ -261,13 +242,6 @@ export class AloudMediaSession {
   }
 
   private clearPositionState(): void {
-    for (const action of this.relativeSeekInstalled.splice(0)) {
-      try {
-        this.media?.setActionHandler(action, null);
-      } catch {
-        /* unsupported */
-      }
-    }
     if (this.seekInstalled) {
       try {
         this.media?.setActionHandler("seekto", null);
@@ -332,7 +306,6 @@ export class AloudMediaSession {
       }
     }
     this.installed.length = 0;
-    this.relativeSeekInstalled.length = 0;
     this.seekInstalled = false;
     this.positionPublished = false;
     this.ownsSession = false;

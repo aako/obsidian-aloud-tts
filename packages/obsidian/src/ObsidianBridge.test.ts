@@ -232,9 +232,15 @@ describe("ObsidianBridge", () => {
         getViewType: () => "markdown",
         getMode: () => "preview",
       };
+      const leaf = {
+        view,
+        getViewState: () => ({ type: "markdown", state: { file: file.path } }),
+        setViewState: vi.fn(async () => undefined),
+      };
+      Object.assign(view, { leaf });
       const app = {
         workspace: {
-          activeLeaf: { view },
+          activeLeaf: leaf,
           on: vi.fn(),
           off: vi.fn(),
           getActiveViewOfType: vi.fn(() => view),
@@ -251,6 +257,9 @@ describe("ObsidianBridge", () => {
         await bridge.playCurrentNote();
         expect(player.activeText?.audio.sourcePath).toBe(file.path);
         expect(bridge.listeningViewRequest).toBe(autoOpenListeningView ? 1 : 0);
+        expect(leaf.setViewState).toHaveBeenCalledTimes(
+          autoOpenListeningView ? 1 : 0,
+        );
       } finally {
         hidden.mockRestore();
         mobile.mockRestore();

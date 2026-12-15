@@ -644,6 +644,11 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     )
       return;
     this.listeningViewRequest++;
+    const active = this.audio.activeText;
+    const path = active?.audio.recording?.path ?? active?.audio.sourcePath;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (path && view?.file?.path === path && view.leaf)
+      void this.openNativeListeningView("resume");
   }
 
   setListeningViewOpen(open: boolean): void {
@@ -781,6 +786,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       },
       { recording: source },
     );
+    this.requestListeningViewForPlayback();
   }
 
   async playSavedReading(opts: AudioTextOptions): Promise<void> {
@@ -802,6 +808,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     if (cache?.usesTemporaryAudio?.() && !completed) {
       // Local speech needs bookmarks, not automatically created recordings.
       await this.audio.startPlayer(opts);
+      this.requestListeningViewForPlayback();
       return;
     }
     if (
@@ -863,6 +870,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
               },
               { cacheOnly: true },
             );
+            this.requestListeningViewForPlayback();
           },
           this.version,
           async (selected) => {
@@ -887,6 +895,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     }
     if (completed) await this.audio.startPlayer(opts, { cacheOnly: true });
     else await this.audio.startPlayer(opts);
+    this.requestListeningViewForPlayback();
   }
 
   hasSavedReading(): boolean {
@@ -1466,22 +1475,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         start: 0,
         end: text.length,
       };
-      const previous = this.audio.activeText;
       await this.playSavedReading({
         ...opts,
         resumeChunkIndex: this.progress?.positionFor(opts),
       });
-      // An idle dock Play must not depend on an observer seeing the first
-      // native playing transition. Revision review returns without a track.
-      const started = this.audio.activeText;
-      if (
-        started &&
-        started !== previous &&
-        started.audio.sourcePath === file.path &&
-        this.activeMarkdownPath === file.path &&
-        !this.isListeningViewOpen
-      )
-        this.requestListeningViewForPlayback();
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       console.warn("Aloud: current note could not start", error);

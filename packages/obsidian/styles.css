@@ -2078,12 +2078,7 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
   padding-bottom: 0;
 }
 
-body.is-mobile .aloud-native-listening-root .tts-listening-view {
-  padding-bottom: max(
-    env(safe-area-inset-bottom, 0px),
-    var(--safe-area-inset-bottom, 0px)
-  );
-}
+/* Native workspace already reserves the bottom safe area. */
 
 /* Approved native-only dock: navigator, transport, render ring, action row. */
 .aloud-native-listening-root .tts-v3-player.is-native-reader {
