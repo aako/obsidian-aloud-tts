@@ -103,7 +103,14 @@ export class WebAudioSink implements AudioSink {
   }
 
   recordControlRequest(
-    action: "media-play" | "media-pause" | "media-next" | "media-previous",
+    action:
+      | "media-play"
+      | "media-pause"
+      | "media-next"
+      | "media-previous"
+      | "media-seekto"
+      | "media-seekbackward"
+      | "media-seekforward",
     position?: number,
   ): void {
     try {

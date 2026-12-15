@@ -81,7 +81,14 @@ export interface AudioSink {
   /** Contiguous native media seconds ahead of the current clock, not disk cache. */
   readonly bufferedAheadSeconds?: number;
   recordControlRequest?(
-    action: "media-play" | "media-pause" | "media-next" | "media-previous",
+    action:
+      | "media-play"
+      | "media-pause"
+      | "media-next"
+      | "media-previous"
+      | "media-seekto"
+      | "media-seekbackward"
+      | "media-seekforward",
     position?: number,
   ): void;
   recordPipelineTiming?(

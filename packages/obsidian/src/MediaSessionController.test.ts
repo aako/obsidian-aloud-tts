@@ -112,7 +112,10 @@ describe("Aloud Web Media Session", () => {
       goToNext: vi.fn(),
     };
     const player = { activeText: track } as unknown as AudioStore;
-    const sink = { audioElement: element } as unknown as AudioSink;
+    const sink = {
+      audioElement: element,
+      recordControlRequest: vi.fn(),
+    } as unknown as AudioSink;
     const seek = vi.fn();
     const positionState = vi.fn(
       ():
@@ -134,11 +137,27 @@ describe("Aloud Web Media Session", () => {
       expect(seek).toHaveBeenCalledWith(1200);
       handlers.get("seekto")?.({ action: "seekto", seekTime: 3000 });
       expect(seek).toHaveBeenCalledTimes(1);
+      expect(sink.recordControlRequest).toHaveBeenCalledWith(
+        "media-seekto",
+        1200,
+      );
+      handlers.get("seekbackward")?.({ action: "seekbackward", seekOffset: 15 });
+      expect(seek).toHaveBeenLastCalledWith(1951);
+      expect(sink.recordControlRequest).toHaveBeenLastCalledWith(
+        "media-seekbackward",
+        1951,
+      );
+      handlers.get("seekforward")?.({ action: "seekforward", seekOffset: 900 });
+      expect(seek).toHaveBeenLastCalledWith(2427);
+      handlers.get("seekbackward")?.({ action: "seekbackward", seekOffset: -1 });
+      expect(seek).toHaveBeenCalledTimes(3);
       handlers.get("nexttrack")?.({ action: "nexttrack" });
       expect(track.goToNext).toHaveBeenCalledOnce();
       positionState.mockReturnValue(undefined);
       element.dispatchEvent(new Event("seeked"));
       expect(handlers.get("seekto")).toBeNull();
+      expect(handlers.get("seekbackward")).toBeNull();
+      expect(handlers.get("seekforward")).toBeNull();
       expect(media.setPositionState).toHaveBeenLastCalledWith();
     } finally {
       controller.destroy();
