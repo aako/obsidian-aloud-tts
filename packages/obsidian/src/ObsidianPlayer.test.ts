@@ -185,6 +185,63 @@ describe("ObsidianPlayer", () => {
       }
     });
 
+    it("finds local recovery audio even after switching to vault mode", async () => {
+      const settingsStore = await createTestSettingsStore();
+      await settingsStore.updateSettings({ cacheType: "vault" });
+      const exists = vi.fn().mockRejectedValue(new Error("Unavailable"));
+      const app = { vault: { adapter: { exists } } } as any;
+      const audio = { data: new ArrayBuffer(4), format: "mp3" as const };
+      const getAudio = vi.fn().mockResolvedValue(audio);
+      const open = vi.mocked(IndexedDBAudioStorage);
+      open.mockImplementationOnce(
+        () => ({ getAudio }) as unknown as IndexedDBAudioStorage,
+      );
+      const persistent = {
+        getAudio: vi.fn().mockRejectedValue(new Error("iCloud unavailable")),
+      };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+      );
+      try {
+        expect(
+          await cache.getAudio("Sentence.", { model: "fixture" }, "mp3"),
+        ).toBe(audio);
+        expect(getAudio).toHaveBeenCalledOnce();
+        expect(exists).not.toHaveBeenCalled();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
+    it("does not treat unavailable recovery storage as a cache miss", async () => {
+      const settingsStore = await createTestSettingsStore();
+      const exists = vi.fn().mockResolvedValue(false);
+      const app = { vault: { adapter: { exists } } } as any;
+      const error = new Error("Local recovery unavailable");
+      vi.mocked(IndexedDBAudioStorage).mockImplementationOnce(
+        () =>
+          ({
+            getAudio: vi.fn().mockRejectedValue(error),
+          }) as unknown as IndexedDBAudioStorage,
+      );
+      const persistent = { getAudio: vi.fn().mockResolvedValue(null) };
+      const cache = configurableAudioCache(
+        app,
+        settingsStore,
+        persistent as any,
+      );
+      try {
+        await expect(
+          cache.getAudio("Sentence.", { model: "fixture" }, "mp3"),
+        ).rejects.toBe(error);
+        expect(exists).toHaveBeenCalledOnce();
+      } finally {
+        await cache.destroy();
+      }
+    });
+
     it("preserves the persistent failure after a legacy miss", async () => {
       const settingsStore = await createTestSettingsStore();
       await settingsStore.updateSettings({ cacheType: "vault" });

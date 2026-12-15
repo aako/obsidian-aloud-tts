@@ -22,10 +22,10 @@ export function configurableAudioCache(
   // The canonical store handles normal playback. Open the older database
   // only if a lookup misses or a recovery/maintenance operation needs it.
   let indexedDB: IndexedDBAudioStorage | undefined;
+  const localRecovery = (): IndexedDBAudioStorage =>
+    (indexedDB ??= new IndexedDBAudioStorage(!persistent));
   const recoveryCache = (): AudioCache =>
-    settings.settings.cacheType === "vault"
-      ? legacyVault
-      : (indexedDB ??= new IndexedDBAudioStorage(!persistent));
+    settings.settings.cacheType === "vault" ? legacyVault : localRecovery();
   // The persistent store owns serialization. Track outstanding promises
   // here only to settle recovery markers and drain on normal unload.
   const pendingShared = new Map<
@@ -192,24 +192,31 @@ export function configurableAudioCache(
         if (persistentError) throw persistentError;
         return null;
       }
-      // An intact older/local copy remains playable if iCloud hasn't downloaded yet.
-      const legacy = await legacyVault.getAudio(text, settings, format);
-      if (legacy) {
-        retryFailedSharedSave(text, settings, legacy, persistentError);
-        return legacy;
+      // A previous recovery write may be in either store, regardless of
+      // today's cache preference. Check device-local recovery first so an
+      // unavailable synced legacy file cannot hide the local bytes.
+      let recoveryError: unknown;
+      const stores = persistent
+        ? [localRecovery, () => legacyVault]
+        : [() => legacyVault, recoveryCache];
+      const visited = new Set<AudioCache>();
+      for (const open of stores) {
+        try {
+          const recovery = open();
+          if (visited.has(recovery)) continue;
+          visited.add(recovery);
+          const audio = await recovery.getAudio(text, settings, format);
+          if (audio) {
+            retryFailedSharedSave(text, settings, audio, persistentError);
+            return audio;
+          }
+        } catch (error) {
+          recoveryError ??= error;
+        }
       }
-      // In vault mode the selected store is the legacy store just checked.
-      const recovery = recoveryCache();
-      const local =
-        recovery === legacyVault
-          ? null
-          : await recovery.getAudio(text, settings, format);
-      if (local) {
-        retryFailedSharedSave(text, settings, local, persistentError);
-        return local;
-      }
-      // Do not call Azure to recreate an expected-but-missing iCloud file.
+      // Unavailable audio is not proof of a cache miss.
       if (persistentError) throw persistentError;
+      if (recoveryError) throw recoveryError;
       return null;
     },
     async saveAudio(
