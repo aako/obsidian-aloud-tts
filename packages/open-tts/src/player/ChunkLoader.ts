@@ -58,8 +58,7 @@ export class ChunkLoader {
    * out of the one-minute in-memory cache. A healthy cache hit may clear it.
    */
   private readonly synthesisSafety: SessionSynthesisSafety;
-  private backgroundRequestProcessor: IntervalDaemon;
-  private garbageCollector: IntervalDaemon;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
 
   private readonly cacheOnly: boolean;
   private destroyed = false;
@@ -74,14 +73,6 @@ export class ChunkLoader {
     this.cacheOnly = cacheOnly;
     this.system = system;
     this.synthesisSafety = safetyFor(system);
-
-    this.backgroundRequestProcessor = IntervalDaemon(
-      this.processBackgroundQueue.bind(this),
-      { interval: system.config.backgroundLoaderIntervalMillis },
-    );
-    this.garbageCollector = IntervalDaemon(this.processGarbage.bind(this), {
-      interval: this.MAX_LOCAL_TTL_MILLIS / 2,
-    }).startIfNot();
   }
 
   expireBefore = (
@@ -98,6 +89,7 @@ export class ChunkLoader {
    */
   uncache(text: string): void {
     this.localCache = this.localCache.filter((x) => x.text !== text);
+    if (!this.localCache.length) this.cancelExpiry();
   }
 
   preload(
@@ -106,6 +98,7 @@ export class ChunkLoader {
     position: number,
     context: AudioTextContext = {},
   ): void {
+    if (this.destroyed) return;
     const sourceAudioId = this.system.audioStore.activeText?.audio.id;
     // Identical sentences in different reading sessions are different queued
     // work, even if their voice and chunk index also happen to match.
@@ -134,7 +127,7 @@ export class ChunkLoader {
       context,
       position,
     });
-    this.backgroundRequestProcessor.startIfNot();
+    this.processBackgroundQueue();
   }
 
   async load(
@@ -159,20 +152,17 @@ export class ChunkLoader {
   /** Discard work that has not started; do not cancel already billable calls. */
   discardPendingPreloads(): void {
     this.backgroundQueue = [];
-    this.backgroundRequestProcessor.stop();
   }
 
   destroy(): void {
     this.destroyed = true;
-    this.backgroundRequestProcessor.stop();
-    this.garbageCollector.stop();
+    this.cancelExpiry();
     // Clear caches and queue on destroy
     this.localCache = [];
     // Session safety barriers deliberately survive a single loader's
     // destruction. Another loader may need them immediately after an export
     // or player is closed.
     this.backgroundQueue = [];
-    this.backgroundActiveCount = 0;
   }
 
   private createCachedAudio(
@@ -184,10 +174,18 @@ export class ChunkLoader {
       text,
       options,
       requestedTime: Date.now(),
-      result: this.sharedLoad(text, options, context).catch((e) => {
-        this.destroyCachedAudio(audio);
-        throw e;
-      }),
+      result: this.sharedLoad(text, options, context).then(
+        (result) => {
+          audio.settled = true;
+          audio.requestedTime = Date.now();
+          if (this.localCache.includes(audio)) this.scheduleExpiry();
+          return result;
+        },
+        (error: unknown) => {
+          this.destroyCachedAudio(audio);
+          throw error;
+        },
+      ),
     };
     return audio;
   }
@@ -197,23 +195,26 @@ export class ChunkLoader {
     options: TTSModelOptions,
     context: AudioTextContext,
   ): Promise<AudioData> {
-    if (this.cacheOnly) return this.tryLoadTrack(text, options, 0, 0, context);
+    const audioKey = hashAudioInputs(text, options, "mp3");
+    if (this.cacheOnly)
+      return this.tryLoadTrack(text, options, audioKey, 0, 0, context);
     let requests = sharedRequests.get(this.system);
     if (!requests) {
       requests = new Map();
       sharedRequests.set(this.system, requests);
     }
     // Keep in-flight dedup provider-specific without invalidating stored audio.
-    const key = inFlightRequestKey(
-      text,
+    const key = providerRequestKey(
       options,
       this.system.settings.modelProvider,
+      audioKey,
     );
     const existing = requests.get(key);
     if (existing) return existing;
     const pending = this.tryLoadTrack(
       text,
       options,
+      audioKey,
       0,
       maxRetriesForRequest(options, this.system.settings.modelProvider),
       context,
@@ -226,18 +227,19 @@ export class ChunkLoader {
     const index = this.localCache.indexOf(audio);
     if (index !== -1) {
       this.localCache.splice(index, 1);
+      if (!this.localCache.length) this.cancelExpiry();
     }
   }
 
   // Processes the queue. Obsolete work must be discarded BEFORE cache lookup
   // or a potentially paid synthesis request. Current foreground work is not
   // affected; in-flight background work is handled separately.
-  private processBackgroundQueue(): boolean {
-    if (this.backgroundActiveCount >= this.MAX_BACKGROUND_REQUESTS) {
-      return true;
-    }
-
-    while (this.backgroundQueue.length > 0) {
+  private processBackgroundQueue(): void {
+    while (
+      !this.destroyed &&
+      this.backgroundActiveCount < this.MAX_BACKGROUND_REQUESTS &&
+      this.backgroundQueue.length > 0
+    ) {
       const item = this.backgroundQueue.shift()!;
       const active = this.system.audioStore.activeText;
       const currentOptions = this.system.ttsModel.convertToOptions(
@@ -261,28 +263,43 @@ export class ChunkLoader {
           this.backgroundActiveCount -= 1;
           this.processBackgroundQueue();
         });
-      return true;
     }
-
-    return false;
   }
 
-  private processGarbage(): boolean {
-    this.localCache = this.localCache.filter(
-      (entry) => Date.now() - entry.requestedTime < this.MAX_LOCAL_TTL_MILLIS,
+  private cancelExpiry(): void {
+    clearTimeout(this.expiryTimer);
+    this.expiryTimer = undefined;
+  }
+
+  private scheduleExpiry(): void {
+    if (this.destroyed || this.expiryTimer !== undefined) return;
+    let oldest = Infinity;
+    for (const entry of this.localCache)
+      if (entry.settled) oldest = Math.min(oldest, entry.requestedTime);
+    if (!Number.isFinite(oldest)) return;
+    this.expiryTimer = setTimeout(
+      () => {
+        this.expiryTimer = undefined;
+        const cutoff = Date.now() - this.MAX_LOCAL_TTL_MILLIS;
+        this.localCache = this.localCache.filter(
+          (entry) => !entry.settled || entry.requestedTime > cutoff,
+        );
+        this.scheduleExpiry();
+      },
+      Math.max(0, oldest + this.MAX_LOCAL_TTL_MILLIS - Date.now()),
     );
-    return true;
   }
 
   private async tryLoadTrack(
     track: string,
     options: TTSModelOptions,
+    audioKey: string,
     attempt: number = 0,
     maxAttempts: number = 3,
     context: AudioTextContext = {},
   ): Promise<AudioData> {
     try {
-      return await this.loadTrack(track, options, context);
+      return await this.loadTrack(track, options, audioKey, context);
     } catch (ex) {
       console.warn("error loading track", ex);
       const errorInfo = ex instanceof TTSErrorInfo ? ex : undefined;
@@ -307,6 +324,7 @@ export class ChunkLoader {
         return await this.tryLoadTrack(
           track,
           options,
+          audioKey,
           attempt + 1,
           maxAttempts,
           context,
@@ -319,12 +337,13 @@ export class ChunkLoader {
   private async loadTrack(
     text: string,
     options: TTSModelOptions,
+    audioKey: string,
     context: AudioTextContext = {},
   ): Promise<AudioData> {
-    const requestKey = inFlightRequestKey(
-      text,
+    const requestKey = providerRequestKey(
       options,
       this.system.settings.modelProvider,
+      audioKey,
     );
     // Preserve existing safety behavior: unreadable known caches must throw
     // rather than causing a new billable generation.
@@ -400,6 +419,7 @@ export class ChunkLoader {
         : context;
     if (this.destroyed || context.request?.signal?.aborted)
       throw new DOMException("Audio request cancelled.", "AbortError");
+    context.request?.beforeSynthesis?.();
     // Once dispatched, keep the provider response on the normal cache path.
     const audio = await measureAudioStage(
       this.system.audioSink,
@@ -424,13 +444,20 @@ export class ChunkLoader {
       throw new AudioConversionRequiresRecovery();
     }
 
+    // Temporary synthesis stays in the bounded playback cache. Explicit
+    // recording saves are owned by the article library, not this loader.
+    if (options.audioPersistence === "temporary") return playable;
+
     // A storage failure is NOT a synthesis failure: retrying the whole
     // request would make another paid API call after audio was received.
     try {
-      await measureAudioStage(this.system.audioSink, "cache-write", () =>
-        this.system.storage.saveAudio(text, options, playable),
+      const stored = await measureAudioStage(
+        this.system.audioSink,
+        "cache-write",
+        () => this.system.storage.saveAudio(text, options, playable),
       );
       this.synthesisSafety.unsavedSynthesisKeys.delete(requestKey);
+      if (stored) return stored;
     } catch (error) {
       this.synthesisSafety.unsavedSynthesisKeys.add(requestKey);
       // Do not log raw storage errors: they may contain private vault paths.
@@ -610,7 +637,19 @@ export function inFlightRequestKey(
   options: TTSModelOptions,
   currentProvider: string,
 ): string {
-  return `${options.modelProvider ?? currentProvider}|${hashAudioInputs(text, options, "mp3")}`;
+  return providerRequestKey(
+    options,
+    currentProvider,
+    hashAudioInputs(text, options, "mp3"),
+  );
+}
+
+function providerRequestKey(
+  options: TTSModelOptions,
+  currentProvider: string,
+  audioKey: string,
+): string {
+  return `${options.modelProvider ?? currentProvider}|${audioKey}`;
 }
 
 /** Retry policy is bound to the queued request, not current UI settings. */
@@ -618,6 +657,7 @@ export function maxRetriesForRequest(
   options: TTSModelOptions,
   currentProvider: string,
 ): number {
+  if (options.audioPersistence === "temporary") return 0;
   const provider = options.modelProvider ?? currentProvider;
   return provider === "azure" || provider === "speechify" ? 0 : 3;
 }
@@ -631,6 +671,8 @@ interface CachedAudio {
   readonly options: TTSModelOptions;
   /** the final result of the request across retries */
   readonly result: Promise<AudioData>;
+  /** Pending requests must not be evicted by the reuse deadline. */
+  settled?: boolean;
   /** the time the request was made. Milliseconds since Unix Epoch. May be updated to prevent deletion */
   requestedTime: number;
 }

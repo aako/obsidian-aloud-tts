@@ -6,7 +6,7 @@ import { AudioStore, loadAudioStore } from "./AudioStore";
 import { TTSModel, TTSModelOptions } from "../models/tts-model";
 import { DEFAULT_SETTINGS, TTSPluginSettings } from "./TTSPluginSettings";
 import { ActiveAudioText } from "./ActiveAudioText";
-import { createAudioSystem } from "./AudioSystem";
+import { createAudioSystem, type AudioSystemConfig } from "./AudioSystem";
 import { AudioTextOptions } from "./AudioTextChunk";
 import { ChunkLoader } from "./ChunkLoader";
 import { FakeAudioSink, createTestModel } from "../test-utils";
@@ -15,6 +15,59 @@ vi.mock("obsidian", () => ({
   requestUrl: vi.fn(),
   debounce: () => vi.fn(),
 }));
+
+describe("local cache housekeeping", () => {
+  test("does not schedule expiration for a recovery store", async () => {
+    vi.useFakeTimers();
+    const storage: AudioCache = {
+      ...memoryStorage(),
+      automaticExpiry: false,
+    };
+    const expire = vi.spyOn(storage, "expire");
+    const store = createStore({ storage });
+    try {
+      expect(store.automaticExpiry).toBe(false);
+      expect(expire).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(7_200_000);
+      expect(expire).not.toHaveBeenCalled();
+      await store.clearStorage();
+      expect(expire).toHaveBeenCalledExactlyOnceWith(0);
+    } finally {
+      store.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  test("uses hourly expiration for a seven-day cache and skips overlapping scans", async () => {
+    vi.useFakeTimers();
+    const storage = memoryStorage();
+    let finish!: () => void;
+    const expire = vi.spyOn(storage, "expire").mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const store = createStore({
+      storage,
+      ttsSettings: { ...DEFAULT_SETTINGS, cacheDurationMillis: 604_800_000 },
+    });
+    try {
+      expect(expire).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(expire).toHaveBeenCalledTimes(1);
+      finish();
+      await vi.advanceTimersByTimeAsync(3_599_999);
+      expect(expire).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(expire).toHaveBeenCalledTimes(2);
+    } finally {
+      finish();
+      store.destroy();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("AudioStore", () => {
   let store: AudioStore;
@@ -99,6 +152,107 @@ describe("AudioStore", () => {
     active.play();
     await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
     expect(active.position).toBe(0);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test("recorded playback reads exact ordered bytes and cannot synthesize", async () => {
+    const sink = new FakeAudioSink({
+      decodeAudioData: async () => ({ duration: 10 }) as DecodedAudioData,
+    });
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const storage = memoryStorage();
+    const lookup = vi.spyOn(storage, "getAudio");
+    const onVerifiedAppend = vi.fn();
+    const read = vi.fn(async (index: number) => ({
+      data: new Uint8Array([index + 1]).buffer,
+      format: "mp3" as const,
+      recordedCacheKey: `key-${index}`,
+    }));
+    store.destroy();
+    store = createStore({
+      audioSink: sink,
+      storage,
+      textToSpeech: model,
+      onVerifiedAppend,
+    });
+    const active = await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0 },
+      {
+        recording: { id: "abc", path: "old.md", count: 3, read },
+      },
+    );
+    await vi.waitFor(() => expect(sink.audios.length).toBe(3));
+    expect(sink.audios.map((bytes) => new Uint8Array(bytes)[0])).toEqual([
+      1, 2, 3,
+    ]);
+    expect(active.cacheOnly).toBe(true);
+    expect(active.audio.sourcePath).toBeUndefined();
+    active.onTextChanged(0, "add", "new text");
+    expect(active.audio.chunks.every((chunk) => chunk.text === "")).toBe(true);
+    expect(provider).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onVerifiedAppend).toHaveBeenCalledTimes(3));
+    expect(onVerifiedAppend.mock.calls.map((args) => args.slice(1))).toEqual([
+      [0, "key-0", 10],
+      [1, "key-1", 10],
+      [2, "key-2", 10],
+    ]);
+  });
+
+  test("explicit Play after a failed recorded append rebuilds the unsafe epoch", async () => {
+    const sink = new FakeAudioSink({
+      decodeAudioData: async () => ({ duration: 10 }) as DecodedAudioData,
+    });
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const read = vi.fn(async (index: number) => ({
+      data: new Uint8Array([index + 1]).buffer,
+      format: "mp3" as const,
+    }));
+    const append = vi
+      .spyOn(sink, "appendMedia")
+      .mockImplementationOnce(async (bytes) => {
+        // Native bytes may have been committed before the operation failed.
+        sink.audios.push(bytes);
+        sink.pause();
+        throw new Error("Native append failed");
+      });
+    const clear = vi.spyOn(sink, "clearMedia");
+    store.destroy();
+    store = createStore({ audioSink: sink, textToSpeech: model });
+    const active = await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0, resumeChunkIndex: 1 },
+      { recording: { id: "abc", path: "old.md", count: 3, read } },
+    );
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+    expect(active.position).toBe(1);
+    expect(sink.audios).toHaveLength(1);
+    clear.mockClear();
+    active.play();
+    await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(3));
+    expect(clear).toHaveBeenCalledOnce();
+    expect(sink.audios.map((bytes) => new Uint8Array(bytes)[0])).toEqual([
+      2, 3,
+    ]);
+    expect(active.position).toBe(1);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test("missing recorded bytes pause playback rather than synthesizing", async () => {
+    const sink = new FakeAudioSink();
+    const model = createTestModel();
+    const provider = vi.spyOn(model, "call");
+    const read = vi.fn(async () => null);
+    store.destroy();
+    store = createStore({ audioSink: sink, textToSpeech: model });
+    await store.startPlayer(
+      { text: "", filename: "old.md", start: 0, end: 0 },
+      { recording: { id: "abc", path: "old.md", count: 2, read } },
+    );
+    await vi.waitFor(() => expect(sink.isPlaying).toBe(false));
+    expect(read).toHaveBeenCalledWith(0);
     expect(provider).not.toHaveBeenCalled();
   });
 
@@ -229,6 +383,29 @@ describe("AudioStore", () => {
       await vi.advanceTimersByTimeAsync(duration * 1000);
       expect(active.position).toEqual(-1);
       expect(active.isPlaying).toEqual(false);
+    });
+
+    test("clears native media only once when jumping beyond the loaded range", async () => {
+      vi.useFakeTimers();
+      const sink = new FakeAudioSink({
+        decodeAudioData: async () => ({ duration: 5 }) as DecodedAudioData,
+      });
+      const clear = vi.spyOn(sink, "clearMedia");
+      const text = Array.from(
+        { length: 20 },
+        (_, index) => `This is distinct sentence number ${index}.`,
+      ).join(" ");
+      const active = await createActiveTrack({ text }, { audioSink: sink });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(active.audio.chunks).toHaveLength(20);
+      expect(active.audio.chunks[0].duration).toBe(5);
+      expect(active.audio.chunks[15].duration).toBeUndefined();
+      clear.mockClear();
+      active.setPosition(15);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(active.position).toBe(15);
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(active.audio.chunks[15].duration).toBe(5);
     });
 
     test("should switch out the queue when the settings change", async () => {
@@ -766,12 +943,14 @@ interface MaybeStoreDependencies {
   storage?: AudioCache;
   audioSink?: AudioSink;
   ttsSettings?: TTSPluginSettings;
+  onVerifiedAppend?: AudioSystemConfig["onVerifiedAppend"];
 }
 function createStore({
   storage = memoryStorage(),
   audioSink = new FakeAudioSink(),
   textToSpeech = createTestModel(),
   ttsSettings = DEFAULT_SETTINGS,
+  onVerifiedAppend,
 }: MaybeStoreDependencies = {}): AudioStore {
   const system = createAudioSystem({
     storage: () => storage,
@@ -780,6 +959,7 @@ function createStore({
     settings: () => ttsSettings,
     config: () => ({
       backgroundLoaderIntervalMillis: 10,
+      onVerifiedAppend,
     }),
     audioStore: (sys) => {
       return loadAudioStore({

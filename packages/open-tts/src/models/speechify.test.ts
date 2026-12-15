@@ -55,6 +55,7 @@ describe("Speechify streaming", () => {
       model: "simba-3.5",
       language: "fr-FR",
       audio_format: "mp3",
+      output_format: "mp3_24000_64",
     });
     await speechifySynthesize("Another sentence.", queued, settings);
     const next = JSON.parse(
@@ -173,6 +174,7 @@ describe("Speechify streaming", () => {
       voice_id: "geffen_32",
       model: "simba-3.2",
       audio_format: "mp3",
+      output_format: "mp3_24000_64",
     });
     expect(speechifyRequestGate.used).toBe(6);
   });
@@ -222,6 +224,7 @@ describe("Speechify streaming", () => {
       voice_id: "geffen_32",
       model: "simba-3.2",
       audio_format: "mp3",
+      output_format: "mp3_24000_64",
     });
   });
 
@@ -317,6 +320,9 @@ describe("Speechify streaming", () => {
     expect(fetchSpy.mock.calls[0][0]).toBe(
       "https://api.speechify.ai/v1/audio/stream",
     );
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
+      output_format: "mp3_24000_64",
+    });
   });
 
   it("turns native transport exceptions into safe diagnostic errors", async () => {

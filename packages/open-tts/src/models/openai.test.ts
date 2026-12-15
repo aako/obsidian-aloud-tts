@@ -111,7 +111,12 @@ describe("OpenAI Model API", () => {
 
       await expect(
         openAICallTextToSpeech("Test", mockOptions, DEFAULT_SETTINGS, {}),
-      ).rejects.toThrow("Request failed 'HTTP 401 error'");
+      ).rejects.toMatchObject({
+        message:
+          "TTS authentication rejected (HTTP 401). Check the selected provider's API key and endpoint in Aloud settings.",
+        httpErrorCode: 401,
+        isRetryable: false,
+      });
 
       expect(fetch).toHaveBeenCalledTimes(1);
     });

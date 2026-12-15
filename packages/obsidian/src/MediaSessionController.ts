@@ -1,6 +1,17 @@
 import * as mobx from "mobx";
 import type { AudioSink, AudioStore } from "open-tts";
 
+interface ArticleMediaTimeline {
+  duration: number;
+  position: number;
+  playbackRate: number;
+}
+
+interface ArticleMediaControls {
+  positionState(): ArticleMediaTimeline | undefined;
+  seek(seconds: number): void;
+}
+
 /** Feature-detected Web Media Session integration, not a native iOS audio session. */
 export class AloudMediaSession {
   private readonly media: MediaSession | undefined;
@@ -10,6 +21,8 @@ export class AloudMediaSession {
   private playingConfirmed = false;
   private ownedMetadata: MediaMetadata | null = null;
   private ownsSession = false;
+  private positionPublished = false;
+  private seekInstalled = false;
   private readonly installed: MediaSessionAction[] = [];
   private readonly onForeground = (): void => {
     (
@@ -34,6 +47,7 @@ export class AloudMediaSession {
   constructor(
     private player: AudioStore,
     private sink: AudioSink,
+    private readonly article?: ArticleMediaControls,
   ) {
     this.element = (
       sink as AudioSink & { audioElement?: HTMLAudioElement }
@@ -53,6 +67,8 @@ export class AloudMediaSession {
       "ended",
       "emptied",
       "error",
+      "seeked",
+      "ratechange",
     ]) {
       this.element.addEventListener(name, this.onMediaEvent);
     }
@@ -65,6 +81,7 @@ export class AloudMediaSession {
         this.sink.isPlaying,
         this.sink.trackStatus,
         this.player.activeText?.position,
+        this.article?.positionState()?.duration,
       ],
       () => this.sync(),
       { fireImmediately: true },
@@ -85,14 +102,41 @@ export class AloudMediaSession {
     };
     install("play", () => {
       const active = this.player.activeText;
-      if (active && !active.isPlaying) active.play();
+      if (active) {
+        this.sink.recordControlRequest?.("media-play", active.position);
+        if (!active.isPlaying) active.play();
+      }
     });
     install("pause", () => {
       const active = this.player.activeText;
-      active?.pause();
+      if (active) {
+        this.sink.recordControlRequest?.("media-pause", active.position);
+        active.pause();
+      }
     });
-    install("nexttrack", () => this.player.activeText?.goToNext());
-    install("previoustrack", () => this.player.activeText?.goToPrevious());
+    // iOS chooses one directional control pair. Keep sentence navigation
+    // rather than advertising relative seeks alongside previous/next.
+    for (const action of ["seekbackward", "seekforward"] as const) {
+      try {
+        this.media!.setActionHandler(action, null);
+      } catch {
+        // Unsupported action.
+      }
+    }
+    install("nexttrack", () => {
+      const active = this.player.activeText;
+      if (active) {
+        this.sink.recordControlRequest?.("media-next", active.position);
+        active.goToNext();
+      }
+    });
+    install("previoustrack", () => {
+      const active = this.player.activeText;
+      if (active) {
+        this.sink.recordControlRequest?.("media-previous", active.position);
+        active.goToPrevious();
+      }
+    });
   }
 
   private sync(): void {
@@ -106,13 +150,17 @@ export class AloudMediaSession {
       return;
     }
     if (this.oldTrack !== active) {
+      if (this.ownsSession && session.metadata === this.ownedMetadata)
+        this.clearPositionState();
       this.oldTrack = active;
       this.playingConfirmed = false;
       this.installHandlers();
       this.ownsSession = true;
       if (typeof MediaMetadata !== "undefined") {
         try {
-          const filename = active.audio.filename.split("/").pop() || "Reading";
+          const filename =
+            active.audio.filename.split("/").pop()?.replace(/\.md$/i, "") ||
+            "Reading";
           session.metadata = new MediaMetadata({
             title: filename,
             artist: "Aloud (iOS Fork)",
@@ -137,6 +185,79 @@ export class AloudMediaSession {
     } catch {
       /* unsupported */
     }
+    this.syncPositionState();
+  }
+
+  private validPositionState(): ArticleMediaTimeline | undefined {
+    const value = this.article?.positionState();
+    if (
+      !value ||
+      !Number.isFinite(value.duration) ||
+      value.duration <= 0 ||
+      !Number.isFinite(value.position) ||
+      value.position < 0 ||
+      value.position > value.duration ||
+      !Number.isFinite(value.playbackRate) ||
+      value.playbackRate <= 0
+    )
+      return undefined;
+    return value;
+  }
+
+  private syncPositionState(): void {
+    const session = this.media;
+    if (!session || typeof session.setPositionState !== "function") return;
+    try {
+      const value = this.validPositionState();
+      if (!value) {
+        this.clearPositionState();
+        return;
+      }
+      // Only publish an article clock if its seek action can also use that
+      // clock. The native element's rolling buffer is not the article timeline.
+      if (!this.seekInstalled) {
+        session.setActionHandler("seekto", (details) => {
+          if (!this.ownsSession || session.metadata !== this.ownedMetadata)
+            return;
+          const current = this.validPositionState();
+          const target = details.seekTime;
+          if (
+            current &&
+            target !== undefined &&
+            Number.isFinite(target) &&
+            target >= 0 &&
+            target <= current.duration
+          ) {
+            this.sink.recordControlRequest?.("media-seekto", target);
+            this.article?.seek(target);
+          }
+        });
+        this.seekInstalled = true;
+      }
+      session.setPositionState(value);
+      this.positionPublished = true;
+    } catch {
+      this.clearPositionState();
+    }
+  }
+
+  private clearPositionState(): void {
+    if (this.seekInstalled) {
+      try {
+        this.media?.setActionHandler("seekto", null);
+      } catch {
+        /* unsupported */
+      }
+      this.seekInstalled = false;
+    }
+    if (this.positionPublished) {
+      try {
+        this.media?.setPositionState();
+      } catch {
+        /* unsupported */
+      }
+      this.positionPublished = false;
+    }
   }
 
   destroy(): void {
@@ -154,6 +275,8 @@ export class AloudMediaSession {
         "ended",
         "emptied",
         "error",
+        "seeked",
+        "ratechange",
       ]) {
         this.element.removeEventListener(name, this.onMediaEvent);
       }
@@ -167,6 +290,7 @@ export class AloudMediaSession {
       this.ownsSession &&
       this.media.metadata === this.ownedMetadata
     ) {
+      this.clearPositionState();
       for (const action of this.installed) {
         try {
           this.media.setActionHandler(action, null);
@@ -182,6 +306,8 @@ export class AloudMediaSession {
       }
     }
     this.installed.length = 0;
+    this.seekInstalled = false;
+    this.positionPublished = false;
     this.ownsSession = false;
     this.ownedMetadata = null;
   }

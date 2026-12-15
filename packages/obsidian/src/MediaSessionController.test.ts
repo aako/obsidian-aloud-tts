@@ -50,6 +50,7 @@ describe("Aloud Web Media Session", () => {
       audioElement: element,
       isPlaying: false,
       trackStatus: "paused",
+      recordControlRequest: vi.fn(),
     } as unknown as AudioSink;
     const controller = new AloudMediaSession(player, sink);
     controller.start();
@@ -62,15 +63,16 @@ describe("Aloud Web Media Session", () => {
       expect.any(Function),
     );
     expect(media.playbackState).toBe("paused");
-    expect((media.metadata as { title: string } | null)?.title).toBe(
-      "example.md",
-    );
+    expect((media.metadata as { title: string } | null)?.title).toBe("example");
     handlers.get("pause")?.();
     handlers.get("pause")?.();
     expect(track.isPlaying).toBe(false);
     handlers.get("play")?.();
     handlers.get("play")?.();
     expect(track.play).toHaveBeenCalledTimes(1);
+    handlers.get("previoustrack")?.();
+    expect(track.goToPrevious).toHaveBeenCalledOnce();
+    expect(sink.recordControlRequest).toHaveBeenCalledWith("media-previous", 0);
     Object.defineProperty(element, "paused", {
       configurable: true,
       value: false,
@@ -83,6 +85,74 @@ describe("Aloud Web Media Session", () => {
     controller.destroy();
     expect(handlers.get("play")).toBeNull();
     expect(handlers.get("pause")).toBeNull();
+  });
+
+  it("publishes the complete article clock and maps seekto without replacing skip handlers", () => {
+    const handlers = new Map<string, MediaSessionActionHandler | null>();
+    const media = {
+      playbackState: "none",
+      metadata: null,
+      setActionHandler: vi.fn(
+        (name: string, handler: MediaSessionActionHandler | null) => {
+          handlers.set(name, handler);
+        },
+      ),
+      setPositionState: vi.fn(),
+    };
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: media,
+    });
+    const element = document.createElement("audio");
+    const track = {
+      audio: { filename: "Article.md" },
+      position: 10,
+      goToNext: vi.fn(),
+    };
+    const player = { activeText: track } as unknown as AudioStore;
+    const sink = {
+      audioElement: element,
+      recordControlRequest: vi.fn(),
+    } as unknown as AudioSink;
+    const seek = vi.fn();
+    const positionState = vi.fn(
+      ():
+        | { duration: number; position: number; playbackRate: number }
+        | undefined => ({ duration: 2427, position: 1966, playbackRate: 1.4 }),
+    );
+    const controller = new AloudMediaSession(player, sink, {
+      positionState,
+      seek,
+    });
+    try {
+      controller.start();
+      expect(media.setPositionState).toHaveBeenLastCalledWith({
+        duration: 2427,
+        position: 1966,
+        playbackRate: 1.4,
+      });
+      handlers.get("seekto")?.({ action: "seekto", seekTime: 1200 });
+      expect(seek).toHaveBeenCalledWith(1200);
+      handlers.get("seekto")?.({ action: "seekto", seekTime: 3000 });
+      expect(seek).toHaveBeenCalledTimes(1);
+      expect(sink.recordControlRequest).toHaveBeenCalledWith(
+        "media-seekto",
+        1200,
+      );
+      expect(handlers.get("seekbackward")).toBeNull();
+      expect(handlers.get("seekforward")).toBeNull();
+      expect(seek).toHaveBeenCalledTimes(1);
+      handlers.get("nexttrack")?.({ action: "nexttrack" });
+      expect(track.goToNext).toHaveBeenCalledOnce();
+      positionState.mockReturnValue(undefined);
+      element.dispatchEvent(new Event("seeked"));
+      expect(handlers.get("seekto")).toBeNull();
+      expect(handlers.get("seekbackward")).toBeNull();
+      expect(handlers.get("seekforward")).toBeNull();
+      expect(media.setPositionState).toHaveBeenLastCalledWith();
+    } finally {
+      controller.destroy();
+    }
   });
 
   it("leaves other plugins' metadata alone when idle and after ownership changes", () => {

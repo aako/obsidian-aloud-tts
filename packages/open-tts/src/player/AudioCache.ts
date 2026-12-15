@@ -13,7 +13,7 @@ export interface AudioCache {
     text: string,
     settings: TTSModelOptions,
     audio: AudioData,
-  ): Promise<void>;
+  ): Promise<AudioData | void>;
   /** Optional crash-recovery guard (used by Obsidian Speechify only). */
   checkSynthesisAllowed?(
     text: string,
@@ -25,6 +25,8 @@ export interface AudioCache {
     settings: TTSModelOptions,
     retryInterruptedSpeechify?: boolean,
   ): Promise<void>;
+  /** Recovery stores must not automatically discard the only audio copy. */
+  readonly automaticExpiry?: boolean;
   expire(ageInMillis: number): Promise<void>;
 
   /** Get's the cache's usage in bytes */
@@ -51,6 +53,9 @@ export function hashAudioInputs(
     identity = `speechify-language-v1|${JSON.stringify([voice, format, plan.input, plan.language, plan.pronunciations])}`;
   } else if (plan.pronunciations.length) {
     identity = `speechify-native-v1|${JSON.stringify([voice, format, plan.input, plan.pronunciations])}`;
+  }
+  if (settings.audioPersistence === "temporary") {
+    identity = `local-audio-v1|${JSON.stringify([settings.modelProvider, identity])}`;
   }
   return hashString(identity, 64).toString(16);
 }

@@ -3,12 +3,16 @@ import { AudioTextChunk } from "./AudioTextChunk";
 import {
   getPositionAccordingToPlayback,
   hasPlaybackRunway,
+  loadCheckLoop,
   seekChunkWithDeadline,
   waitForRecoveryBufferDrain,
 } from "./ChunkPlayer";
 import { ActiveAudioText } from "./ActiveAudioText";
-import { AudioSink, DecodedAudioData } from "./AudioSink";
+import { AudioSink, DecodedAudioData, MediaAppendRange } from "./AudioSink";
+import type { AudioSystem } from "./AudioSystem";
+import type { ChunkLoader } from "./ChunkLoader";
 import { CancellablePromise } from "./CancellablePromise";
+import { indexesToLoad } from "./PlaybackPosition";
 
 function createChunk(index: number): AudioTextChunk {
   const chunk = new AudioTextChunk({
@@ -283,6 +287,43 @@ describe("getPositionAccordingToPlayback", () => {
     expect(result).toEqual({ type: "Position", position: 6 });
   });
 
+  it("ignores stale epochs and missing timeline mappings without changing boundaries", () => {
+    const chunks = Array.from({ length: 6 }, (_, i) => createChunk(i));
+    for (let i = 0; i < chunks.length; i++)
+      markChunkLoaded(chunks[i], {
+        duration: 10,
+        timelineStartSeconds: i * 10,
+        timelineEpoch: i < 2 ? 1 : 2,
+      });
+    chunks[3].timelineStartSeconds = undefined;
+    const active = createActiveAudioText(chunks);
+    active.position = 2;
+    expect(getPositionAccordingToPlayback(active, createAudioSink(15))).toEqual(
+      {
+        type: "BeforeLoaded",
+        position: 1,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(30))).toEqual(
+      {
+        type: "Position",
+        position: 2,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(35))).toEqual(
+      {
+        type: "BeforeLoaded",
+        position: 3,
+      },
+    );
+    expect(getPositionAccordingToPlayback(active, createAudioSink(61))).toEqual(
+      {
+        type: "AfterLoaded",
+        position: 6,
+      },
+    );
+  });
+
   it("returns BeforeLoaded when playback is before the first loaded timeline start", () => {
     const chunks = Array.from({ length: 12 }, (_, i) => createChunk(i));
     markChunkLoaded(chunks[6], { duration: 10, timelineStartSeconds: 60 });
@@ -294,5 +335,227 @@ describe("getPositionAccordingToPlayback", () => {
     const result = getPositionAccordingToPlayback(active, sink);
 
     expect(result).toEqual({ type: "BeforeLoaded", position: 5 });
+  });
+});
+
+describe("bounded recorded playback work", () => {
+  it("does not inspect loaded history when locating the next requested chunk", () => {
+    const chunks = Array.from({ length: 100 }, (_, index) =>
+      createChunk(index),
+    );
+    for (let i = 0; i < 90; i++)
+      markChunkLoaded(chunks[i], {
+        duration: 1,
+        timelineStartSeconds: i,
+      });
+    const active = createActiveAudioText(chunks);
+    active.position = 88;
+    const visited: number[] = [];
+    active.audio.chunks = new Proxy(chunks, {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property))
+          visited.push(Number(property));
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    expect(indexesToLoad(active, 4)).toEqual([90, 91]);
+    expect(visited).toEqual([88, 89, 90]);
+    visited.length = 0;
+    expect(indexesToLoad(active, 2)).toEqual([]);
+    expect(visited).toEqual([88, 89]);
+  });
+
+  it("returns only the requested lookahead indexes", () => {
+    const active = createActiveAudioText(
+      Array.from({ length: 20 }, (_, index) => createChunk(index)),
+    );
+    active.position = 3;
+    expect(indexesToLoad(active, 1000000, 2)).toEqual([3, 4]);
+    expect(indexesToLoad(active, 4)).toEqual([3, 4, 5, 6]);
+  });
+
+  it.each(["recorded", "live"])(
+    "prunes only appended %s chunks, preserving evicted timing",
+    async (mode) => {
+      const chunks = Array.from({ length: 100 }, (_, index) =>
+        createChunk(index),
+      );
+      const active = createActiveAudioText(chunks);
+      active.position = 0;
+      if (mode === "recorded")
+        active.audio.recording = {
+          id: "fixture",
+          path: "test.md",
+          count: chunks.length,
+          read: async () => ({ data: new ArrayBuffer(1), format: "mp3" }),
+        };
+      const sink = createAudioSink(0);
+      let end = 0;
+      sink.appendMedia = async () => ({ start: end, end: ++end });
+      Object.defineProperty(sink, "bufferedStart", {
+        get: () => Math.max(0, end - 1),
+      });
+      const uncache = vi.fn();
+      const loader = {
+        load: vi.fn(async () => ({
+          data: new ArrayBuffer(1),
+          format: "mp3",
+        })),
+        uncache,
+        expireBefore: vi.fn(),
+        discardPendingPreloads: vi.fn(),
+      } as unknown as ChunkLoader;
+      const system = {
+        audioStore: { activeText: active },
+        audioSink: sink,
+        config: { useNativeAppendTiming: true },
+        settings: { playbackSpeed: 1 },
+        ttsModel: { convertToOptions: () => ({ model: "fixture" }) },
+      } as unknown as AudioSystem;
+      const state = {};
+      const start = () =>
+        loadCheckLoop(
+          system,
+          loader,
+          1,
+          0,
+          (_active, _position, _duration, native) => ({
+            timelineStartSeconds: native!.start,
+            timelineEpoch: 1,
+          }),
+          () => undefined,
+          () => undefined,
+          state,
+          1,
+          () => 1,
+        );
+      await start();
+      active.position = 1;
+      await start();
+      expect(chunks[0].audio).toBeUndefined();
+      expect(chunks[0].timelineEndSeconds).toBe(1);
+      expect(chunks[1].audio).toBeDefined();
+      if (mode === "live") {
+        expect(uncache).toHaveBeenCalledExactlyOnceWith(chunks[0].text);
+      } else {
+        expect(uncache).not.toHaveBeenCalled();
+      }
+    },
+  );
+});
+
+describe("native append ownership", () => {
+  function fixture() {
+    const chunks = [createChunk(0), createChunk(1), createChunk(2)];
+    const active = createActiveAudioText(chunks);
+    active.position = 0;
+    const sink = createAudioSink(0);
+    const first = CancellablePromise.deferred<MediaAppendRange>();
+    const appended: number[] = [];
+    const append = vi.fn(async (data: ArrayBuffer) => {
+      const value = new Uint8Array(data)[0];
+      appended.push(value);
+      if (appended.length === 1) return first.promise;
+      return { start: value - 1, end: value };
+    });
+    sink.appendMedia = append;
+    const load = vi.fn(async (text: string) => ({
+      data: new Uint8Array([
+        chunks.findIndex((chunk) => chunk.text === text) + 1,
+      ]).buffer,
+      format: "mp3" as const,
+    }));
+    const loader = {
+      load,
+      preload: vi.fn(),
+      expireBefore: vi.fn(),
+      discardPendingPreloads: vi.fn(),
+    } as unknown as ChunkLoader;
+    const store = { activeText: active };
+    const system = {
+      audioStore: store,
+      audioSink: sink,
+      config: { useNativeAppendTiming: true },
+      ttsModel: { convertToOptions: () => ({ model: "fixture" }) },
+      settings: { playbackSpeed: 1 },
+    } as unknown as AudioSystem;
+    const state = {};
+    let epoch = 1;
+    const start = () =>
+      loadCheckLoop(
+        system,
+        loader,
+        8,
+        0,
+        (_active, _position, _duration, native) => ({
+          timelineStartSeconds: native!.start,
+          timelineEpoch: epoch,
+        }),
+        () => undefined,
+        () => undefined,
+        state,
+        epoch,
+        () => epoch,
+      );
+    return {
+      chunks,
+      store,
+      append,
+      appended,
+      load,
+      first,
+      start,
+      reset: () => epoch++,
+    };
+  }
+
+  it("does not append a sentence twice when demand restarts mid-append", async () => {
+    const f = fixture();
+    const previous = f.start();
+    await vi.waitFor(() => expect(f.append).toHaveBeenCalledTimes(1));
+    previous.cancel();
+    const next = f.start();
+    await Promise.resolve();
+    expect(f.load).toHaveBeenCalledTimes(1);
+    f.first.resolve({ start: 0, end: 1 });
+    await Promise.all([previous, next]);
+    expect(f.appended).toEqual([1, 2, 3]);
+    expect(f.chunks.map((chunk) => chunk.timelineStartSeconds)).toEqual([
+      0, 1, 2,
+    ]);
+  });
+
+  it("does not retry an ambiguous failed append in the same epoch", async () => {
+    const f = fixture();
+    const previous = f.start();
+    await vi.waitFor(() => expect(f.append).toHaveBeenCalledTimes(1));
+    previous.cancel();
+    const next = f.start();
+    f.first.reject(new Error("Native append failed"));
+    await Promise.all([previous, next]);
+    await f.start();
+    expect(f.appended).toEqual([1]);
+    expect(f.chunks[0].timelineStartSeconds).toBeUndefined();
+  });
+
+  it("does not publish timing from an invalidated native epoch", async () => {
+    const f = fixture();
+    const previous = f.start();
+    await vi.waitFor(() => expect(f.append).toHaveBeenCalledTimes(1));
+    previous.cancel();
+    f.reset();
+    f.chunks[0].reset();
+    f.first.resolve({ start: 0, end: 1 });
+    await previous;
+    expect(f.chunks[0].timelineStartSeconds).toBeUndefined();
+    expect(f.appended).toEqual([1]);
+  });
+
+  it("does not append a resolved load after its article was replaced", async () => {
+    const f = fixture();
+    const previous = f.start();
+    f.store.activeText = createActiveAudioText([createChunk(4)]);
+    await previous;
+    expect(f.append).not.toHaveBeenCalled();
   });
 });

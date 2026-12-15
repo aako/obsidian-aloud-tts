@@ -65,16 +65,17 @@ describe("restart recovery of already-written vault audio", () => {
     const key = addFinal(binaries, "Sentence with paid audio", audio);
     expect(
       await cache.getAudio("Sentence with paid audio", options, "mp3"),
-    ).toEqual({ format: "mp3", data: audio });
+    ).toEqual({ format: "mp3", data: audio, verifiedCacheKey: key });
     const reference = JSON.parse(
-      textFiles.get(`${folder}/${key}.a.json`) ?? "",
+      textFiles.get(`${folder}/${key}.b.json`) ?? "",
     );
     expect(reference.value).toEqual({
       file: `${key}-${checksum(audio)}.mp3`,
       digest: checksum(audio),
       size: audio.byteLength,
     });
-    expect(textFiles.has(`${folder}/${key}.b.json`)).toBe(true);
+    expect(textFiles.has(`${folder}/${key}.a.json`)).toBe(false);
+    expect(textFiles.size).toBe(1);
     const fresh = new PersistentVaultCache(
       adapter,
       () => folder,
@@ -82,7 +83,7 @@ describe("restart recovery of already-written vault audio", () => {
     );
     expect(
       await fresh.getAudio("Sentence with paid audio", options, "mp3"),
-    ).toEqual({ format: "mp3", data: audio });
+    ).toEqual({ format: "mp3", data: audio, verifiedCacheKey: key });
   });
 
   it("refuses ambiguous orphan MP3 candidates, without modifying either", async () => {
@@ -133,6 +134,27 @@ describe("restart recovery of already-written vault audio", () => {
     expect(await cache.getAudio("Not cached B", options, "mp3")).toBeNull();
     expect(await cache.getAudio("Not cached C", options, "mp3")).toBeNull();
     expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a valid binary referenced by the wrong chunk identity", async () => {
+    const { binaries, textFiles, cache, adapter } = fixture();
+    const other = addFinal(binaries, "Different sentence", otherAudio);
+    const key = hashAudioInputs("Expected sentence", options, "mp3");
+    const digest = checksum(otherAudio);
+    const value = {
+      file: `${other}-${digest}.mp3`,
+      digest,
+      size: otherAudio.byteLength,
+    };
+    textFiles.set(
+      `${folder}/${key}.a.json`,
+      JSON.stringify({ generation: 1, value }),
+    );
+    await expect(
+      cache.getAudio("Expected sentence", options, "mp3"),
+    ).rejects.toThrow("metadata is unavailable or corrupt");
+    expect(adapter.readBinary).not.toHaveBeenCalled();
+    expect(adapter.write).not.toHaveBeenCalled();
   });
 
   it("preserves a corrupt metadata fail-closed barrier rather than overriding it", async () => {

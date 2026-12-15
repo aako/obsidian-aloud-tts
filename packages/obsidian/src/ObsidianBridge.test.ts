@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { App, Editor, FileView, loadPdfJs, Notice, TFile } from "obsidian";
 import { ObsidianBridgeImpl } from "./ObsidianBridge";
+import { buildTrack } from "open-tts";
+import {
+  ReadingProgress,
+  readingKey,
+  readingFingerprint,
+} from "./ReadingProgress";
 import { createTestAudioStore, createTestSettingsStore } from "./test-utils";
 
 function stubActiveSelection(text: string, root?: HTMLElement): void {
@@ -72,6 +78,431 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("ObsidianBridge", () => {
+  it.each([false, true])(
+    "saves before switching the native leaf and ignores stale navigation (%s)",
+    async (navigateAway) => {
+      const file = Object.assign(new TFile(), {
+        path: "Articles/Native.md",
+        extension: "md",
+      });
+      let finishSave!: () => void;
+      const save = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishSave = resolve;
+          }),
+      );
+      const setViewState = vi.fn(async () => undefined);
+      const leaf = {
+        view: {
+          file,
+          getViewType: () => "markdown",
+          getMode: () => "source",
+          save,
+        },
+        getViewState: () => ({ type: "markdown", state: { file: file.path } }),
+        setViewState,
+      };
+      Object.assign(leaf.view, { leaf });
+      const workspace = {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => leaf.view),
+      };
+      const app = { workspace } as unknown as App;
+      const player = createTestAudioStore();
+      const settings = await createTestSettingsStore();
+      const bridge = new ObsidianBridgeImpl(app, player, settings);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        const pending = bridge.openNativeListeningView("manual");
+        await bridge.openNativeListeningView("auto");
+        expect(save).toHaveBeenCalledOnce();
+        expect(setViewState).not.toHaveBeenCalled();
+        if (navigateAway)
+          leaf.view.file = Object.assign(new TFile(), {
+            path: "Articles/Other.md",
+            extension: "md",
+          });
+        finishSave();
+        await pending;
+        if (navigateAway) {
+          expect(setViewState).not.toHaveBeenCalled();
+        } else {
+          expect(setViewState).toHaveBeenCalledExactlyOnceWith({
+            type: "aloud-native-listening",
+            state: { file: file.path },
+            active: true,
+          });
+        }
+        expect(player.activeText).toBeFalsy();
+      } finally {
+        hidden.mockRestore();
+        bridge.destroy();
+        player.destroy();
+      }
+    },
+  );
+
+  it("opens idle notes on navigation but respects explicit editing", async () => {
+    const file = Object.assign(new TFile(), {
+      path: "Articles/First.md",
+      extension: "md",
+    });
+    const view = {
+      file,
+      getViewType: () => "markdown",
+      getMode: () => "preview",
+    };
+    const leaf = {
+      view,
+      getViewState: () => ({
+        type: "markdown",
+        state: { file: view.file.path },
+      }),
+      setViewState: vi.fn(async () => undefined),
+    };
+    Object.assign(view, { leaf });
+    const app = {
+      workspace: {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => view),
+      },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: true });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      bridge.startNativeReaderNavigation();
+      expect(leaf.setViewState).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      expect(player.activeText).toBeFalsy();
+
+      bridge.keepNoteInEditor(file.path);
+      bridge._onFileOpen();
+      bridge._onLayoutChange();
+      await bridge.openNativeListeningView("resume");
+      expect(leaf.setViewState).toHaveBeenCalledOnce();
+
+      view.file = Object.assign(new TFile(), {
+        path: "Articles/Second.md",
+        extension: "md",
+      });
+      bridge._onFileOpen();
+      expect(leaf.setViewState).toHaveBeenCalledTimes(2);
+      await Promise.resolve();
+      expect(player.activeText).toBeFalsy();
+
+      await settings.updateSettings({ autoOpenListeningView: false });
+      view.file = Object.assign(new TFile(), {
+        path: "Articles/Third.md",
+        extension: "md",
+      });
+      bridge._onFileOpen();
+      expect(leaf.setViewState).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+      mobile.mockRestore();
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
+  it.each([false, true])(
+    "handles navigation during a pending save and plugin shutdown (%s)",
+    async (stop) => {
+      const first = Object.assign(new TFile(), {
+        path: "Articles/First.md",
+        extension: "md",
+      });
+      const second = Object.assign(new TFile(), {
+        path: "Articles/Second.md",
+        extension: "md",
+      });
+      let finishSave!: () => void;
+      const view = {
+        file: first,
+        getViewType: () => "markdown",
+        getMode: vi.fn(() => "source"),
+        save: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              finishSave = resolve;
+            }),
+        ),
+      };
+      const leaf = {
+        view,
+        getViewState: () => ({
+          type: "markdown",
+          state: { file: view.file.path },
+        }),
+        setViewState: vi.fn(async () => undefined),
+      };
+      Object.assign(view, { leaf });
+      const app = {
+        workspace: {
+          activeLeaf: leaf,
+          on: vi.fn(),
+          off: vi.fn(),
+          getActiveViewOfType: vi.fn(() => view),
+        },
+      } as unknown as App;
+      const player = createTestAudioStore();
+      const settings = await createTestSettingsStore();
+      await settings.updateSettings({ autoOpenListeningView: true });
+      const bridge = new ObsidianBridgeImpl(app, player, settings);
+      const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        bridge.startNativeReaderNavigation();
+        expect(view.save).toHaveBeenCalledOnce();
+        if (stop) {
+          bridge.stopNativeReaderNavigation();
+        } else {
+          view.file = second;
+          view.getMode.mockReturnValue("preview");
+          bridge._onFileOpen();
+        }
+        expect(leaf.setViewState).not.toHaveBeenCalled();
+        finishSave();
+        await Promise.resolve();
+        await Promise.resolve();
+        if (stop) {
+          expect(leaf.setViewState).not.toHaveBeenCalled();
+        } else {
+          expect(leaf.setViewState).toHaveBeenCalledExactlyOnceWith({
+            type: "aloud-native-listening",
+            state: { file: second.path },
+            active: true,
+          });
+        }
+        expect(player.activeText).toBeFalsy();
+      } finally {
+        hidden.mockRestore();
+        mobile.mockRestore();
+        bridge.destroy();
+        player.destroy();
+      }
+    },
+  );
+
+  it("restores a validated native reader bookmark without starting audio", async () => {
+    const text = Array.from(
+      { length: 8 },
+      (_, index) =>
+        `Sentence ${index} contains enough words to form a reading group.`,
+    ).join("\n\n");
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const app = {
+      workspace: {
+        activeLeaf: {
+          view: { file, getViewType: () => "aloud-native-listening" },
+        },
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: { configDir: ".obsidian", read: vi.fn(async () => text) },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    const opts = {
+      filename: file.path,
+      sourcePath: file.path,
+      text,
+      start: 0,
+      end: text.length,
+    };
+    const article = buildTrack(opts, settings.settings.chunkType);
+    expect(article.chunks.length).toBeGreaterThan(1);
+    const fingerprint = readingFingerprint(text);
+    const key = readingKey(file.path, 0, text.length, fingerprint);
+    const snapshot = {
+      version: 1,
+      generation: 1,
+      latestKey: key,
+      readings: {
+        [key]: {
+          path: file.path,
+          start: 0,
+          end: text.length,
+          fingerprint,
+          chunk: 1,
+          anchor: readingFingerprint(article.chunks[1].rawText),
+          updatedAt: 1,
+        },
+      },
+    };
+    const adapter = {
+      read: vi.fn(async () => JSON.stringify(snapshot)),
+      exists: vi.fn(async () => true),
+    } as unknown as App["vault"]["adapter"];
+    const progress = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud",
+    );
+    await progress.load();
+    const bridge = new ObsidianBridgeImpl(app, player, settings, progress);
+    try {
+      const saved = bridge.savedReaderState(file.path, text);
+      expect(saved?.position).toBe(1);
+      expect(saved?.article.chunks[1].rawText).toBe(article.chunks[1].rawText);
+      expect(
+        bridge.savedReaderState(file.path, text + " Changed."),
+      ).toBeUndefined();
+      expect(bridge.savedReaderState("Other.md", text)).toBeUndefined();
+      expect(player.activeText).toBeFalsy();
+      await bridge.playCurrentNote();
+      expect(player.activeText?.position).toBe(1);
+    } finally {
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
+  it("plays the native listening file without a Markdown editor", async () => {
+    const text = "The native reader has a saved article to play.";
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const view = {
+      file,
+      getViewType: () => "aloud-native-listening",
+    };
+    const app = {
+      workspace: {
+        activeLeaf: { view },
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: { read: vi.fn(async () => text) },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: true });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+    try {
+      expect(bridge.activeMarkdownPath).toBe(file.path);
+      expect(bridge.activeViewType).toBe("markdown");
+      await bridge.playCurrentNote();
+      expect(player.activeText?.audio.sourcePath).toBe(file.path);
+      expect(bridge.listeningViewRequest).toBe(0);
+    } finally {
+      mobile.mockRestore();
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
+  it("does not start native playback after navigating away during a vault read", async () => {
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const leaf = {
+      view: { file, getViewType: () => "aloud-native-listening" },
+    };
+    let finishRead!: (text: string) => void;
+    const app = {
+      workspace: {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: {
+        read: vi.fn(
+          () =>
+            new Promise<string>((resolve) => {
+              finishRead = resolve;
+            }),
+        ),
+      },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    try {
+      const pending = bridge.playCurrentNote();
+      leaf.view = {
+        file: Object.assign(new TFile(), {
+          path: "Articles/Other.md",
+          extension: "md",
+        }),
+        getViewType: () => "aloud-native-listening",
+      };
+      finishRead("The original article must not begin playing.");
+      await pending;
+      expect(player.activeText).toBeFalsy();
+    } finally {
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
+  it.each([true, false])(
+    "requests the reader after idle note playback only when enabled (%s)",
+    async (autoOpenListeningView) => {
+      const text = "The first sentence is sufficiently long for audio.";
+      const file = Object.assign(new TFile(), { path: "Article.md" });
+      const view = {
+        file,
+        getViewType: () => "markdown",
+        getMode: () => "preview",
+      };
+      const leaf = {
+        view,
+        getViewState: () => ({ type: "markdown", state: { file: file.path } }),
+        setViewState: vi.fn(async () => undefined),
+      };
+      Object.assign(view, { leaf });
+      const app = {
+        workspace: {
+          activeLeaf: leaf,
+          on: vi.fn(),
+          off: vi.fn(),
+          getActiveViewOfType: vi.fn(() => view),
+        },
+        vault: { read: vi.fn(async () => text) },
+      } as unknown as App;
+      const player = createTestAudioStore();
+      const settings = await createTestSettingsStore();
+      await settings.updateSettings({ autoOpenListeningView });
+      const bridge = new ObsidianBridgeImpl(app, player, settings);
+      const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        await bridge.playCurrentNote();
+        expect(player.activeText?.audio.sourcePath).toBe(file.path);
+        expect(bridge.listeningViewRequest).toBe(autoOpenListeningView ? 1 : 0);
+        expect(leaf.setViewState).toHaveBeenCalledTimes(
+          autoOpenListeningView ? 1 : 0,
+        );
+      } finally {
+        hidden.mockRestore();
+        mobile.mockRestore();
+        bridge.destroy();
+        player.destroy();
+      }
+    },
+  );
+
   it("uses saved-reading routing for the exact editor selection", async () => {
     const text = "First sentence. Second sentence.";
     const file = Object.assign(new TFile(), {
@@ -272,15 +703,15 @@ describe("ObsidianBridge", () => {
     bridge.destroy();
     player.destroy();
   });
-  it("recognizes Innermaze recording frontmatter and reacts across Markdown notes", async () => {
-    const innermaze = Object.assign(new TFile(), {
-      path: "Voice Archive/Notes/recording.md",
+  it("recognizes configured frontmatter exclusion and reacts across Markdown notes", async () => {
+    const excluded = Object.assign(new TFile(), {
+      path: "Private/recording.md",
     });
     const ordinary = Object.assign(new TFile(), { path: "Articles/read.md" });
-    let file = innermaze;
+    let file = excluded;
     let metadataChanged: ((file: TFile) => void) | undefined;
     const getFileCache = vi.fn((candidate: TFile) => ({
-      frontmatter: candidate === innermaze ? { voice_archive: true } : {},
+      frontmatter: candidate === excluded ? { private_audio: true } : {},
     }));
     const app = {
       workspace: {
@@ -298,16 +729,22 @@ describe("ObsidianBridge", () => {
       },
     } as unknown as App;
     const player = createTestAudioStore();
-    const bridge = new ObsidianBridgeImpl(
-      app,
-      player,
-      await createTestSettingsStore(),
-    );
-    expect(bridge.isInnermazeContext).toBe(true);
-    expect(bridge.activeMarkdownPath).toBe(innermaze.path);
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({
+      contextExclusions: "property: private_audio = true",
+    });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    expect(bridge.isExcludedContext).toBe(true);
+    expect(bridge.activeMarkdownPath).toBe(excluded.path);
+    await settings.updateSettings({ contextExclusions: "" });
+    expect(bridge.isExcludedContext).toBe(false);
+    await settings.updateSettings({
+      contextExclusions: "property: private_audio = true",
+    });
+    expect(bridge.isExcludedContext).toBe(true);
     file = ordinary;
     metadataChanged?.(ordinary);
-    expect(bridge.isInnermazeContext).toBe(false);
+    expect(bridge.isExcludedContext).toBe(false);
     expect(bridge.activeMarkdownPath).toBe(ordinary.path);
     const active = await player.startPlayer({
       text: "The ordinary article is playing.",
@@ -317,9 +754,9 @@ describe("ObsidianBridge", () => {
       end: 32,
     });
     expect(active.isPlaying).toBe(true);
-    file = innermaze;
-    metadataChanged?.(innermaze);
-    expect(bridge.isInnermazeContext).toBe(true);
+    file = excluded;
+    metadataChanged?.(excluded);
+    expect(bridge.isExcludedContext).toBe(true);
     expect(active.isPlaying).toBe(false);
     expect(player.activeText).toBeNull();
     file = ordinary;

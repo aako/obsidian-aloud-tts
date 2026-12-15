@@ -1,6 +1,7 @@
 import * as mobx from "mobx";
 import { action, computed, observable } from "mobx";
 import { readingFingerprint } from "./ReadingFingerprint";
+import { frontMatterEnd } from "../util/cleanMarkdown";
 import { randomId, splitParagraphs, splitSentences } from "../util/misc";
 import { AudioSystem } from "./AudioSystem";
 import { ChunkPlayer } from "./ChunkPlayer";
@@ -114,11 +115,13 @@ export class ActiveAudioTextImpl implements ActiveAudioText {
   }
 
   onTextChanged(position: number, type: "add" | "remove", text: string): void {
+    if (this.audio.recording) return;
     onMultiTextChanged([{ position, type, text }], this.audio.chunks);
   }
   onMultiTextChanged(
     changes: { position: number; type: "add" | "remove"; text: string }[],
   ): void {
+    if (this.audio.recording) return;
     onMultiTextChanged(changes, this.audio.chunks);
   }
 
@@ -169,14 +172,18 @@ export function buildTrack(
   opts: AudioTextOptions,
   chunkType: "sentence" | "paragraph" = "sentence",
 ): AudioText {
+  // Strip the properties block before splitting: a chunk may contain only
+  // part of that block. Keep the original source identity and offsets.
+  const bodyOffset = opts.start === 0 ? frontMatterEnd(opts.text) : 0;
+  const body = opts.text.slice(bodyOffset);
   const splits =
     chunkType === "sentence"
-      ? splitSentences(opts.text, {
+      ? splitSentences(body, {
           minLength: opts.minChunkLength ?? 20,
         })
-      : splitParagraphs(opts.text, { maxChunkSize: 1000 });
+      : splitParagraphs(body, { maxChunkSize: 1000 });
 
-  let start = opts.start;
+  let start = opts.start + bodyOffset;
   const chunks = [];
   for (const s of splits) {
     const end = start + s.length;
@@ -200,8 +207,8 @@ export function buildTrack(
     friendlyName:
       opts.filename +
       ": " +
-      splits[0].slice(0, 20) +
-      (splits[0].length > 20 ? "..." : ""),
+      (splits[0] ?? "").slice(0, 20) +
+      ((splits[0]?.length ?? 0) > 20 ? "..." : ""),
     created: new Date().valueOf(),
     sourcePath: opts.sourcePath,
     sourceStart: opts.start,
