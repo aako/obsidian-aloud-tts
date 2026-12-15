@@ -1,5 +1,8 @@
 import { EditorView } from "@codemirror/view";
-import { activeNativeListeningFile } from "./NativeListeningContext";
+import {
+  activeNativeListeningFile,
+  NATIVE_LISTENING_VIEW_TYPE,
+} from "./NativeListeningContext";
 import { isVaultFileExcluded, matchesExclusion } from "./ContextExclusions";
 import * as mobx from "mobx";
 import { SleepTimer } from "./SleepTimer";
@@ -128,6 +131,7 @@ export interface ObsidianBridge
   setListeningViewOpen?(open: boolean): void;
   readonly listeningViewRequest?: number;
   requestListeningViewForPlayback?(): void;
+  openNativeListeningView?(origin?: "manual" | "auto" | "resume"): Promise<void>;
   recordReaderEvent?(event: ReaderDiagnosticEvent): void;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;
@@ -576,6 +580,56 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       hidden: document.hidden,
     });
     if (this.readerHistory.length > 40) this.readerHistory.shift();
+  }
+
+  private openingNativeReader = false;
+
+  async openNativeListeningView(
+    origin: "manual" | "auto" | "resume" = "manual",
+  ): Promise<void> {
+    if (
+      this.openingNativeReader ||
+      activeNativeListeningFile(this.app) ||
+      this.isExcludedContext ||
+      document.hidden
+    )
+      return;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const file = view?.file;
+    if (!view || !file || this.isFileExcluded(file)) return;
+    const leaf = view.leaf;
+    this.openingNativeReader = true;
+    try {
+      // Commit any pending editor changes before replacing the Markdown view.
+      if (view.getMode() !== "preview") await view.save();
+      if (
+        this.app.workspace.activeLeaf !== leaf ||
+        leaf.view !== view ||
+        view.file !== file ||
+        this.isFileExcluded(file) ||
+        this.isExcludedContext ||
+        document.hidden
+      )
+        return;
+      await leaf.setViewState({
+        ...leaf.getViewState(),
+        type: NATIVE_LISTENING_VIEW_TYPE,
+        state: { file: file.path },
+        active: true,
+      });
+      this.recordReaderEvent(
+        origin === "manual"
+          ? "reader-open-manual"
+          : origin === "resume"
+            ? "reader-open-resume"
+            : "reader-open-auto",
+      );
+    } catch {
+      this.recordReaderEvent("reader-open-failed");
+      new Notice("Couldn't open native Listening View.");
+    } finally {
+      this.openingNativeReader = false;
+    }
   }
 
   requestListeningViewForPlayback(): void {
@@ -1115,7 +1169,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       synthesis: { provider, budget, gate: gate?.getDiagnostics() },
       playback: sink?.getPlaybackDiagnostics?.(),
       reader: {
-        open: this.isListeningViewOpen,
+        open: this.isListeningViewOpen || this.nativeListeningActive,
         events: this.readerHistory.slice(),
       },
     };

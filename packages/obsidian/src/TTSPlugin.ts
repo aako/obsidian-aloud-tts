@@ -324,7 +324,7 @@ export default class TTSPlugin extends Plugin {
       this.app,
     );
 
-    // Explicit opt-in until the real native reader passes device tests.
+    // The native reader owns the mobile note leaf; audio stays in the store.
     this.registerView(
       NATIVE_LISTENING_VIEW_TYPE,
       (leaf) =>
@@ -332,20 +332,13 @@ export default class TTSPlugin extends Plugin {
     );
     this.addCommand({
       id: "open-native-listening-view",
-      name: "Open native Listening View (test)",
+      name: "Open native Listening View",
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         const file = view?.file;
         if (!view || !file || this.bridge.isFileExcluded?.(file)) return false;
         if (!checking) {
-          void view.leaf
-            .setViewState({
-              ...view.leaf.getViewState(),
-              type: NATIVE_LISTENING_VIEW_TYPE,
-              state: { file: file.path },
-              active: true,
-            })
-            .catch(() => new Notice("Couldn't open native Listening View."));
+          void this.bridge.openNativeListeningView?.();
         }
         return true;
       },

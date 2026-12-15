@@ -205,6 +205,61 @@ describe("global phone dock", () => {
     }
   });
 
+  it("routes mobile Listening View to the native leaf without opening a modal", async () => {
+    const player = makeObservable(samplePlayer(false), {
+      activeText: observable.ref,
+    });
+    const bridge = {
+      ...phoneBridge(),
+      openNativeListeningView: vi.fn(async () => undefined),
+    };
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: true });
+    const app = {
+      workspace: {
+        getActiveViewOfType: () => ({
+          file: { path: bridge.activeMarkdownPath },
+        }),
+      },
+    } as unknown as App;
+    const open = vi.spyOn(ListeningViewModal.prototype, "open");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const view = render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        app={app}
+      />,
+    );
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open Listening View" }),
+      );
+      expect(bridge.openNativeListeningView).toHaveBeenCalledWith("manual");
+      expect(player.activeText).toBeNull();
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      expect(bridge.openNativeListeningView).toHaveBeenLastCalledWith("auto");
+      expect(open).not.toHaveBeenCalled();
+      expect(player.closePlayer).not.toHaveBeenCalled();
+      hidden.mockReturnValue(true);
+      act(() =>
+        runInAction(() => {
+          player.activeText = samplePlayer(true).activeText;
+        }),
+      );
+      expect(bridge.openNativeListeningView).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      hidden.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   it("opens Listening View directly from the idle dock without playing audio", async () => {
     const player = samplePlayer(false);
     const bridge = phoneBridge();

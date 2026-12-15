@@ -398,6 +398,10 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         return;
       }
       if (modal.current) return;
+      if (bridge.isMobile() && bridge.openNativeListeningView) {
+        void bridge.openNativeListeningView(origin);
+        return;
+      }
       try {
         const next = new ListeningViewModal(app, view, (reason) => {
           bridge.recordReaderEvent?.(reason);
