@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # filename: install_aloud_test.py
-# version: 1.3.0
-# timestamp: 2026-12-15 08:19:00
+# version: 1.4.0
+# timestamp: 2026-12-15 11:53:36
 
 """Install an explicitly selected successful Aloud PR artifact in the test vault."""
 import getpass
@@ -22,13 +22,13 @@ API = "https://api.github.com/repos/aako/obsidian-aloud-tts"
 VAULT = "Aloud V3 Test"
 PLUGIN = "aloud-ios-fork"
 FILES = ("main.js", "manifest.json", "styles.css")
-DEFAULT_ARTIFACT = 16826369265
-DEFAULT_SHA = "63cd8e25f6794118086b69a5e07086692e399cf9"
-DEFAULT_DIGEST = "6026b83023eda7278fd95f5ce903242d79811b3a36a53edee5b8b37a061971ef"
+DEFAULT_ARTIFACT = 16913040324
+DEFAULT_SHA = "5c95a5946afc83a3f03d10f7b6721c0f3566f9b5"
+DEFAULT_DIGEST = "db1ce95113331a63ac01764abe0d626f98d8b9e215e95f3e4a3a4761c0e96efb"
 DEFAULT_HASHES = {
-    "main.js": "b364094e82205bf3760e02e922641c2401fac6f710d6bdf463c6a628307c97aa",
+    "main.js": "a6bfde9b797527c79236658bd49969bca91d4f3345d6cd32ae847d3a921a7edc",
     "manifest.json": "9b48d21acd33a3281209258045faba7c594dbdc8d10aa963f371e510d65aec61",
-    "styles.css": "2c59301ce25e708e7c409012462c73d9145d514d3762c3c6f3e52935655b8e72",
+    "styles.css": "5a557ddb7384714e0954bb0cbdfcd5f7db59c689f52c63bfa801198023bfe4a9",
 }
 
 
