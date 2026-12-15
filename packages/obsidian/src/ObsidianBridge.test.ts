@@ -139,6 +139,72 @@ describe("ObsidianBridge", () => {
     },
   );
 
+  it("opens idle notes on navigation but respects explicit editing", async () => {
+    const file = Object.assign(new TFile(), {
+      path: "Articles/First.md",
+      extension: "md",
+    });
+    const view = {
+      file,
+      getViewType: () => "markdown",
+      getMode: () => "preview",
+    };
+    const leaf = {
+      view,
+      getViewState: () => ({ type: "markdown", state: { file: view.file.path } }),
+      setViewState: vi.fn(async () => undefined),
+    };
+    Object.assign(view, { leaf });
+    const app = {
+      workspace: {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => view),
+      },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    await settings.updateSettings({ autoOpenListeningView: true });
+    const bridge = new ObsidianBridgeImpl(app, player, settings);
+    const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      bridge.startNativeReaderNavigation();
+      expect(leaf.setViewState).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      expect(player.activeText).toBeFalsy();
+
+      bridge.keepNoteInEditor(file.path);
+      bridge._onFileOpen();
+      bridge._onLayoutChange();
+      await bridge.openNativeListeningView("resume");
+      expect(leaf.setViewState).toHaveBeenCalledOnce();
+
+      view.file = Object.assign(new TFile(), {
+        path: "Articles/Second.md",
+        extension: "md",
+      });
+      bridge._onFileOpen();
+      expect(leaf.setViewState).toHaveBeenCalledTimes(2);
+      await Promise.resolve();
+      expect(player.activeText).toBeFalsy();
+
+      await settings.updateSettings({ autoOpenListeningView: false });
+      view.file = Object.assign(new TFile(), {
+        path: "Articles/Third.md",
+        extension: "md",
+      });
+      bridge._onFileOpen();
+      expect(leaf.setViewState).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+      mobile.mockRestore();
+      bridge.destroy();
+      player.destroy();
+    }
+  });
+
   it("plays the native listening file without a Markdown editor", async () => {
     const text = "The native reader has a saved article to play.";
     const file = Object.assign(new TFile(), {

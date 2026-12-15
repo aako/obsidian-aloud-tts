@@ -330,6 +330,9 @@ export default class TTSPlugin extends Plugin {
       (leaf) =>
         new NativeListeningView(leaf, this.player, this.settings, this.bridge),
     );
+    this.app.workspace.onLayoutReady(() =>
+      this.bridge.startNativeReaderNavigation?.(),
+    );
     this.addCommand({
       id: "open-native-listening-view",
       name: "Open native Listening View",
@@ -528,6 +531,7 @@ export default class TTSPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    this.bridge?.stopNativeReaderNavigation?.();
     this.bridge?.cancelPendingReading?.();
     // Do not retain an Obsidian-specific transport after the plugin unloads.
     configureSpeechifyTransport();

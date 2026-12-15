@@ -70,6 +70,7 @@ export interface ObsidianBridgeSpecifics {
 
 export type ReaderDiagnosticEvent =
   | "reader-open"
+  | "reader-open-request"
   | "reader-open-manual"
   | "reader-open-auto"
   | "reader-open-resume"
@@ -131,6 +132,9 @@ export interface ObsidianBridge
   setListeningViewOpen?(open: boolean): void;
   readonly listeningViewRequest?: number;
   requestListeningViewForPlayback?(): void;
+  startNativeReaderNavigation?(): void;
+  stopNativeReaderNavigation?(): void;
+  keepNoteInEditor?(path: string): void;
   openNativeListeningView?(
     origin?: "manual" | "auto" | "resume",
   ): Promise<void>;
@@ -495,12 +499,14 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       this.activeEditorView = null;
       this.activeFilename = null;
     }
+    this.openReaderForNavigation();
   };
 
   _onLayoutChange = () => {
     this._syncActiveViewType();
     // The playback session outlives the leaf used for highlighting.
     this.activeFilename = this.active?.file?.name || null;
+    this.openReaderForNavigation();
   };
 
   _setFocusedEditor = () => {
@@ -508,6 +514,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.focusedEditorView =
       this.app.workspace.getActiveViewOfType(MarkdownView) ||
       this.focusedEditorView; // is sticky
+    this.openReaderForNavigation();
   };
 
   private readonly _onMetadataChanged = (file: TFile): void => {
@@ -585,6 +592,45 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
   }
 
   private openingNativeReader = false;
+  private readerNavigationEnabled = false;
+  private readerEditingPath?: string;
+
+  startNativeReaderNavigation(): void {
+    this.readerNavigationEnabled = true;
+    this._syncActiveViewType();
+    this.openReaderForNavigation();
+  }
+
+  stopNativeReaderNavigation(): void {
+    this.readerNavigationEnabled = false;
+  }
+
+  keepNoteInEditor(path: string): void {
+    this.readerEditingPath = path;
+  }
+
+  private openReaderForNavigation(): void {
+    if (!this.readerNavigationEnabled || !this.isMobile()) return;
+    const path = this.activeMarkdownPath;
+    if (path && path !== this.readerEditingPath)
+      this.readerEditingPath = undefined;
+    if (
+      !path ||
+      path === this.readerEditingPath ||
+      !this.settings.settings.autoOpenListeningView ||
+      this.nativeListeningActive ||
+      this.openingNativeReader ||
+      this.isExcludedContext ||
+      document.hidden
+    )
+      return;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (
+      view?.file?.path === path &&
+      view.leaf === this.app.workspace.activeLeaf
+    )
+      void this.openNativeListeningView("auto");
+  }
 
   async openNativeListeningView(
     origin: "manual" | "auto" | "resume" = "manual",
@@ -599,7 +645,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const file = view?.file;
     if (!view || !file || this.isFileExcluded(file)) return;
+    if (origin !== "manual" && this.readerEditingPath === file.path) return;
+    if (origin === "manual") this.readerEditingPath = undefined;
     const leaf = view.leaf;
+    this.recordReaderEvent("reader-open-request");
     this.openingNativeReader = true;
     try {
       // Commit any pending editor changes before replacing the Markdown view.
@@ -608,6 +657,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         this.app.workspace.activeLeaf !== leaf ||
         leaf.view !== view ||
         view.file !== file ||
+        (origin !== "manual" && this.readerEditingPath === file.path) ||
         this.isFileExcluded(file) ||
         this.isExcludedContext ||
         document.hidden
@@ -708,6 +758,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     this.disposeSleepSession?.();
     this.sleepTimer.cancel();
     this.disposeExclusions?.();
+    this.stopNativeReaderNavigation();
     this.cancelPendingReading();
     this.app.workspace?.off("active-leaf-change", this._setFocusedEditor);
     this.app.workspace?.off("layout-change", this._onLayoutChange);

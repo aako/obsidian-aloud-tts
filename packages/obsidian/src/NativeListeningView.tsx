@@ -100,6 +100,7 @@ export class NativeListeningView extends FileView {
 
   private async edit(file: TFile): Promise<void> {
     if (this.leaf.view !== this || this.file !== file) return;
+    this.bridge.keepNoteInEditor?.(file.path);
     try {
       await this.leaf.setViewState({
         ...this.leaf.getViewState(),
