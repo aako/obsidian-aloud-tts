@@ -59,3 +59,31 @@ until another note is selected or Listening View is opened manually.
 
 Automated tests are necessary but not physical-device acceptance. No new storage
 format, playback engine, timer, or provider behavior is introduced here.
+
+## Physical ios.71 feedback: resume regression (2026-12-15)
+
+Confirmed on iPhone: published ios.71, commit `e7a815c49624a1428cf8ad5dc5c6a0428843efbb`,
+release run 49635564922. The reader opened automatically (request to open:
+26 ms). The saved bookmark remains at sentence group 48, but the diagnostic
+shows no active reading, media at time zero, and no playback or pipeline events.
+The user reports resume failed. This snapshot does not identify whether a
+resume command was attempted, whether the intended behavior was automatic
+session restoration, or why no session was initialized.
+
+### Priority: restore resume before further architectural cleanup
+
+- Reproduce with a previously played note, including plugin update/relaunch.
+- Restore the correct saved position and paused/resumable session; verify the
+  explicit resume/Play path starts at the bookmark rather than at zero.
+- Confirm intended automatic resume semantics separately from reader opening;
+  do not introduce unsolicited playback merely on navigation.
+- Diagnose bookmark identity, session initialization, and cached-playback
+  entry points before changing the playback engine.
+- Test with existing cached audio, no new paid synthesis; preserve note
+  navigation, exclusions, explicit editing, and locked-screen controls.
+- Keep this regression open until verified on the physical iPhone.
+
+Remaining roadmap: tab preservation across updates (device verification),
+remove redundant reader-opening triggers, event-driven cross-device recording
+discovery, and cross-device billing-safety verification. Keep the released
+ios.71 build unchanged.
