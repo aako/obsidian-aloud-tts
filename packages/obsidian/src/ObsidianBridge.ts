@@ -648,6 +648,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     if (origin !== "manual" && this.readerEditingPath === file.path) return;
     if (origin === "manual") this.readerEditingPath = undefined;
     const leaf = view.leaf;
+    const navigationEnabled = this.readerNavigationEnabled;
     this.recordReaderEvent("reader-open-request");
     this.openingNativeReader = true;
     try {
@@ -657,12 +658,15 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         this.app.workspace.activeLeaf !== leaf ||
         leaf.view !== view ||
         view.file !== file ||
+        (navigationEnabled && !this.readerNavigationEnabled) ||
         (origin !== "manual" && this.readerEditingPath === file.path) ||
         this.isFileExcluded(file) ||
         this.isExcludedContext ||
         document.hidden
-      )
+      ) {
+        this.recordReaderEvent("reader-auto-skipped-context");
         return;
+      }
       await leaf.setViewState({
         ...leaf.getViewState(),
         type: NATIVE_LISTENING_VIEW_TYPE,
@@ -681,6 +685,14 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       new Notice("Couldn't open native Listening View.");
     } finally {
       this.openingNativeReader = false;
+      // Navigation during an awaited save must not lose the new note.
+      if (
+        this.readerNavigationEnabled &&
+        (this.app.workspace.activeLeaf !== leaf || view.file !== file)
+      ) {
+        this._syncActiveViewType();
+        this.openReaderForNavigation();
+      }
     }
   }
 

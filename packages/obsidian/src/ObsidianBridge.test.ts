@@ -151,7 +151,10 @@ describe("ObsidianBridge", () => {
     };
     const leaf = {
       view,
-      getViewState: () => ({ type: "markdown", state: { file: view.file.path } }),
+      getViewState: () => ({
+        type: "markdown",
+        state: { file: view.file.path },
+      }),
       setViewState: vi.fn(async () => undefined),
     };
     Object.assign(view, { leaf });
@@ -204,6 +207,85 @@ describe("ObsidianBridge", () => {
       player.destroy();
     }
   });
+
+  it.each([false, true])(
+    "handles navigation during a pending save and plugin shutdown (%s)",
+    async (stop) => {
+      const first = Object.assign(new TFile(), {
+        path: "Articles/First.md",
+        extension: "md",
+      });
+      const second = Object.assign(new TFile(), {
+        path: "Articles/Second.md",
+        extension: "md",
+      });
+      let finishSave!: () => void;
+      const view = {
+        file: first,
+        getViewType: () => "markdown",
+        getMode: vi.fn(() => "source"),
+        save: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              finishSave = resolve;
+            }),
+        ),
+      };
+      const leaf = {
+        view,
+        getViewState: () => ({
+          type: "markdown",
+          state: { file: view.file.path },
+        }),
+        setViewState: vi.fn(async () => undefined),
+      };
+      Object.assign(view, { leaf });
+      const app = {
+        workspace: {
+          activeLeaf: leaf,
+          on: vi.fn(),
+          off: vi.fn(),
+          getActiveViewOfType: vi.fn(() => view),
+        },
+      } as unknown as App;
+      const player = createTestAudioStore();
+      const settings = await createTestSettingsStore();
+      await settings.updateSettings({ autoOpenListeningView: true });
+      const bridge = new ObsidianBridgeImpl(app, player, settings);
+      const mobile = vi.spyOn(bridge, "isMobile").mockReturnValue(true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        bridge.startNativeReaderNavigation();
+        expect(view.save).toHaveBeenCalledOnce();
+        if (stop) {
+          bridge.stopNativeReaderNavigation();
+        } else {
+          view.file = second;
+          view.getMode.mockReturnValue("preview");
+          bridge._onFileOpen();
+        }
+        expect(leaf.setViewState).not.toHaveBeenCalled();
+        finishSave();
+        await Promise.resolve();
+        await Promise.resolve();
+        if (stop) {
+          expect(leaf.setViewState).not.toHaveBeenCalled();
+        } else {
+          expect(leaf.setViewState).toHaveBeenCalledExactlyOnceWith({
+            type: "aloud-native-listening",
+            state: { file: second.path },
+            active: true,
+          });
+        }
+        expect(player.activeText).toBeFalsy();
+      } finally {
+        hidden.mockRestore();
+        mobile.mockRestore();
+        bridge.destroy();
+        player.destroy();
+      }
+    },
+  );
 
   it("plays the native listening file without a Markdown editor", async () => {
     const text = "The native reader has a saved article to play.";
