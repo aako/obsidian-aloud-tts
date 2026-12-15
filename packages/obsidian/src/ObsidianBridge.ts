@@ -131,7 +131,9 @@ export interface ObsidianBridge
   setListeningViewOpen?(open: boolean): void;
   readonly listeningViewRequest?: number;
   requestListeningViewForPlayback?(): void;
-  openNativeListeningView?(origin?: "manual" | "auto" | "resume"): Promise<void>;
+  openNativeListeningView?(
+    origin?: "manual" | "auto" | "resume",
+  ): Promise<void>;
   recordReaderEvent?(event: ReaderDiagnosticEvent): void;
   readingProgressLabel(): string | undefined;
   preparationProgressLabel?(): string | undefined;

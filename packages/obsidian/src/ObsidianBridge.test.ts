@@ -72,6 +72,73 @@ vi.mock("obsidian", () => ({
 }));
 
 describe("ObsidianBridge", () => {
+  it.each([false, true])(
+    "saves before switching the native leaf and ignores stale navigation (%s)",
+    async (navigateAway) => {
+      const file = Object.assign(new TFile(), {
+        path: "Articles/Native.md",
+        extension: "md",
+      });
+      let finishSave!: () => void;
+      const save = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishSave = resolve;
+          }),
+      );
+      const setViewState = vi.fn(async () => undefined);
+      const leaf = {
+        view: {
+          file,
+          getViewType: () => "markdown",
+          getMode: () => "source",
+          save,
+        },
+        getViewState: () => ({ type: "markdown", state: { file: file.path } }),
+        setViewState,
+      };
+      Object.assign(leaf.view, { leaf });
+      const workspace = {
+        activeLeaf: leaf,
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => leaf.view),
+      };
+      const app = { workspace } as unknown as App;
+      const player = createTestAudioStore();
+      const settings = await createTestSettingsStore();
+      const bridge = new ObsidianBridgeImpl(app, player, settings);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        const pending = bridge.openNativeListeningView("manual");
+        await bridge.openNativeListeningView("auto");
+        expect(save).toHaveBeenCalledOnce();
+        expect(setViewState).not.toHaveBeenCalled();
+        if (navigateAway)
+          leaf.view.file = Object.assign(new TFile(), {
+            path: "Articles/Other.md",
+            extension: "md",
+          });
+        finishSave();
+        await pending;
+        if (navigateAway) {
+          expect(setViewState).not.toHaveBeenCalled();
+        } else {
+          expect(setViewState).toHaveBeenCalledExactlyOnceWith({
+            type: "aloud-native-listening",
+            state: { file: file.path },
+            active: true,
+          });
+        }
+        expect(player.activeText).toBeFalsy();
+      } finally {
+        hidden.mockRestore();
+        bridge.destroy();
+        player.destroy();
+      }
+    },
+  );
+
   it("plays the native listening file without a Markdown editor", async () => {
     const text = "The native reader has a saved article to play.";
     const file = Object.assign(new TFile(), {
