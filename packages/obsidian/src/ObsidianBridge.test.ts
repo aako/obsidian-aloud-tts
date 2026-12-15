@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { App, Editor, FileView, loadPdfJs, Notice, TFile } from "obsidian";
 import { ObsidianBridgeImpl } from "./ObsidianBridge";
+import { buildTrack } from "open-tts";
+import {
+  ReadingProgress,
+  readingKey,
+  readingFingerprint,
+} from "./ReadingProgress";
 import { createTestAudioStore, createTestSettingsStore } from "./test-utils";
 
 function stubActiveSelection(text: string, root?: HTMLElement): void {
@@ -286,6 +292,85 @@ describe("ObsidianBridge", () => {
       }
     },
   );
+
+  it("restores a validated native reader bookmark without starting audio", async () => {
+    const text = Array.from(
+      { length: 8 },
+      (_, index) => `Sentence ${index} contains enough words to form a reading group.`,
+    ).join("\n\n");
+    const file = Object.assign(new TFile(), {
+      path: "Articles/Native.md",
+      extension: "md",
+    });
+    const app = {
+      workspace: {
+        activeLeaf: {
+          view: { file, getViewType: () => "aloud-native-listening" },
+        },
+        on: vi.fn(),
+        off: vi.fn(),
+        getActiveViewOfType: vi.fn(() => null),
+      },
+      vault: { configDir: ".obsidian", read: vi.fn(async () => text) },
+    } as unknown as App;
+    const player = createTestAudioStore();
+    const settings = await createTestSettingsStore();
+    const opts = {
+      filename: file.path,
+      sourcePath: file.path,
+      text,
+      start: 0,
+      end: text.length,
+    };
+    const article = buildTrack(opts, settings.settings.chunkType);
+    expect(article.chunks.length).toBeGreaterThan(1);
+    const fingerprint = readingFingerprint(text);
+    const key = readingKey(file.path, 0, text.length, fingerprint);
+    const snapshot = {
+      version: 1,
+      generation: 1,
+      latestKey: key,
+      readings: {
+        [key]: {
+          path: file.path,
+          start: 0,
+          end: text.length,
+          fingerprint,
+          chunk: 1,
+          anchor: readingFingerprint(article.chunks[1].rawText),
+          updatedAt: 1,
+        },
+      },
+    };
+    const adapter = {
+      read: vi.fn(async () => JSON.stringify(snapshot)),
+      exists: vi.fn(async () => true),
+    } as unknown as App["vault"]["adapter"];
+    const progress = new ReadingProgress(
+      app,
+      adapter,
+      player,
+      settings,
+      "aloud",
+    );
+    await progress.load();
+    const bridge = new ObsidianBridgeImpl(app, player, settings, progress);
+    try {
+      const saved = bridge.savedReaderState(file.path, text);
+      expect(saved?.position).toBe(1);
+      expect(saved?.article.chunks[1].rawText).toBe(article.chunks[1].rawText);
+      expect(
+        bridge.savedReaderState(file.path, text + " Changed."),
+      ).toBeUndefined();
+      expect(bridge.savedReaderState("Other.md", text)).toBeUndefined();
+      expect(player.activeText).toBeFalsy();
+      await bridge.playCurrentNote();
+      expect(player.activeText?.position).toBe(1);
+    } finally {
+      bridge.destroy();
+      player.destroy();
+    }
+  });
 
   it("plays the native listening file without a Markdown editor", async () => {
     const text = "The native reader has a saved article to play.";

@@ -3,7 +3,7 @@ import { makeObservable, observable, runInAction } from "mobx";
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ListeningViewModal } from "./ListeningView";
-import type { AudioStore } from "open-tts";
+import { buildTrack, type AudioStore } from "open-tts";
 import type { App } from "obsidian";
 import {
   GlobalMobilePlayer,
@@ -95,6 +95,47 @@ beforeEach(() => {
 });
 
 describe("global phone dock", () => {
+  it("shows the restored bookmark while idle and resumes only on request", async () => {
+    const player = samplePlayer(false);
+    const settings = await createTestSettingsStore();
+    const path = "Articles/Whose Leash.md";
+    const text = "First sentence.\n\nSecond sentence.";
+    const article = buildTrack(
+      { filename: path, sourcePath: path, text, start: 0, end: text.length },
+      "paragraph",
+    );
+    const playCurrentNote = vi.fn(async () => undefined);
+    const bridge = {
+      ...phoneBridge(),
+      nativeListeningActive: true,
+      savedReaderState: () => ({ article, position: 1 }),
+      playCurrentNote,
+    };
+    const source = {
+      path,
+      title: "Whose Leash",
+      source: text,
+      contentStart: 0,
+      contentEl: document.createElement("div"),
+      editNote: vi.fn(),
+    };
+    render(
+      <GlobalMobilePlayer
+        player={player}
+        settings={settings}
+        bridge={bridge}
+        nativeSource={source}
+      />,
+    );
+    expect(
+      document.querySelector('[data-listening-current="true"]')?.textContent,
+    ).toContain("Second sentence.");
+    expect(playCurrentNote).not.toHaveBeenCalled();
+    expect(player.activeText).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(playCurrentNote).toHaveBeenCalledOnce();
+  });
+
   it("hides native reader navbar by default and lets More reveal it", async () => {
     const player = samplePlayer(false);
     const settings = await createTestSettingsStore();

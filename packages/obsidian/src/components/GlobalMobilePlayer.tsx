@@ -294,6 +294,13 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
     player.activeText?.audio.sourcePath === path
       ? player.activeText
       : undefined;
+  const savedReader = React.useMemo(
+    () =>
+      visible && !active && nativeSource
+        ? bridge.savedReaderState?.(nativeSource.path, nativeSource.source)
+        : undefined,
+    [active, bridge, nativeSource, visible, settings.settings.chunkType],
+  );
   const recorded = active?.audio.recording;
   const canReadNote = !recorded || recorded.path === path;
   const recordedTrack = React.useMemo(
@@ -550,7 +557,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           : undefined,
         availableOffline: playlist?.verifiedOffline,
       }
-    : idlePlayback;
+    : savedReader
+      ? {
+          ...idlePlayback,
+          position: savedReader.position,
+          count: savedReader.article.chunks.length,
+          restored: true,
+        }
+      : idlePlayback;
   const { phase, position, count } = state;
   const show = (
     page: PlaybackDisclosurePage,
@@ -595,7 +609,9 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         ? "Retry playback"
         : phase === "finished"
           ? "Replay"
-          : "Play";
+          : savedReader
+            ? "Resume"
+            : "Play";
 
   const minus = adjacentPlaybackRate(rate, -1);
   const plus = adjacentPlaybackRate(rate, 1);
@@ -1076,7 +1092,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
           type="button"
           className="tts-v3-sentence"
           data-disclosure="sentence"
-          disabled={position === undefined || !count}
+          disabled={!active || position === undefined || !count}
           aria-haspopup="dialog"
           aria-label={
             position === undefined
@@ -1110,14 +1126,14 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
         <IconButton
           icon="skip-back"
           label="Previous sentence"
-          disabled={position === undefined || count < 2}
+          disabled={!active || position === undefined || count < 2}
           run={() => step(-1)}
         />
         <IconButton icon={glyph} label={primaryLabel} primary run={primary} />
         <IconButton
           icon="skip-forward"
           label="Next sentence"
-          disabled={position === undefined || position >= count - 1}
+          disabled={!active || position === undefined || position >= count - 1}
           run={() => step(1)}
         />
         {nativeSource ? (
@@ -1245,7 +1261,7 @@ export const GlobalMobilePlayer = observer(function GlobalMobilePlayer({
   const highlightPosition =
     phase === "starting" || phase === "waiting" ? undefined : position;
   const readerProps = {
-    article: recorded ? recordedTrack : active?.audio,
+    article: recorded ? recordedTrack : (active?.audio ?? savedReader?.article),
     position: canFollowReader ? highlightPosition : undefined,
     timeForSentence:
       canFollowReader && state.duration ? timeForSentence : undefined,

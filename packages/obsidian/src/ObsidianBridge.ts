@@ -24,6 +24,7 @@ import {
   AudioStore,
   IncompatibleMp3Error,
   AudioTextOptions,
+  buildTrack,
   azureRequestGate,
   googleChirpRequestGate,
   speechifyRequestGate,
@@ -82,6 +83,9 @@ export type ReaderDiagnosticEvent =
   | "reader-close-context"
   | "reader-close-unmount"
   | "reader-open-failed"
+  | "reader-play-request"
+  | "reader-play-cancelled"
+  | "reader-play-failed"
   | "reader-follow-on"
   | "reader-follow-off-menu"
   | "reader-follow-off-scroll";
@@ -149,6 +153,10 @@ export interface ObsidianBridge
   observePlaylistTime?(listener: () => void): () => void;
   seekPlaylistTime?(seconds: number): void;
   readonly savedPositionInNote?: number;
+  savedReaderState?(
+    path: string,
+    source: string,
+  ): { article: ReturnType<typeof buildTrack>; position: number } | undefined;
 }
 
 interface PdfTextItem {
@@ -1008,6 +1016,25 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     return this.playbackSink?.isPlaybackStalled ?? false;
   }
 
+  /** Restore the reader cursor without allocating a player or requesting audio. */
+  savedReaderState(path: string, source: string) {
+    if (this.isExcludedContext || path !== this.activeMarkdownPath)
+      return undefined;
+    const opts = {
+      filename: path,
+      sourcePath: path,
+      text: source,
+      start: 0,
+      end: source.length,
+    };
+    const position = this.progress?.positionFor(opts);
+    if (position === undefined) return undefined;
+    return {
+      article: buildTrack(opts, this.settings.settings.chunkType),
+      position,
+    };
+  }
+
   get savedPositionInNote(): number | undefined {
     const saved = this.progress?.latest;
     return saved && saved.path === this.activeMarkdownPath
@@ -1100,7 +1127,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         return;
       }
       const file = this.app.vault.getAbstractFileByPath(opts.sourcePath!);
-      if (file instanceof TFile)
+      if (file instanceof TFile && activeNativeListeningFile(this.app) !== file)
         await this.app.workspace.getLeaf(false).openFile(file);
       if (request !== this.readingRequest) return;
       await this.playSavedReading({ ...opts, resumeChunkIndex: position });
@@ -1517,6 +1544,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const file = native ?? view?.file;
     if (this.isExcludedContext || !file) return;
+    if (native) this.recordReaderEvent("reader-play-request");
     const request = this.readingRequest;
     try {
       const text =
@@ -1528,8 +1556,10 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
         this.isExcludedContext ||
         this.activeMarkdownPath !== file.path ||
         (native && activeNativeListeningFile(this.app) !== native)
-      )
+      ) {
+        if (native) this.recordReaderEvent("reader-play-cancelled");
         return;
+      }
       if (!text.trim()) return;
       const opts = {
         text,
@@ -1544,6 +1574,7 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
       });
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
+      if (native) this.recordReaderEvent("reader-play-failed");
       console.warn("Aloud: current note could not start", error);
       new Notice("Couldn't start the current note. Check vault access.");
     }
