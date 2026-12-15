@@ -2037,10 +2037,9 @@ body.is-mobile
   ),
 body.is-mobile .workspace-leaf-content:has(> .aloud-native-listening-content),
 body.is-mobile .view-content.aloud-native-listening-content {
-  margin: 0 !important;
-  padding: 0 !important;
+  margin-inline: 0 !important;
+  padding-inline: 0 !important;
   border-radius: 0;
-  border: 0;
   min-width: 0;
 }
 
@@ -2048,8 +2047,7 @@ body.is-mobile
   .workspace-tab-container:has(
     > .workspace-leaf.mod-active .aloud-native-listening-content
   ) {
-  padding: 0;
-  gap: 0;
+  padding-inline: 0;
 }
 
 /* A real workspace leaf already sits below Obsidian's safe-area header. */
