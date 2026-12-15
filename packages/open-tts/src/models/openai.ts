@@ -163,7 +163,15 @@ export async function validate200OpenAI(response: Response) {
   const getErrorMessage = (body: unknown) => {
     return body as ErrorMessage;
   };
-  await validate200(response, getErrorMessage);
+  try {
+    await validate200(response, getErrorMessage);
+  } catch (error) {
+    if (error instanceof TTSErrorInfo && error.httpErrorCode === 401) {
+      error.message =
+        "TTS authentication rejected (HTTP 401). Check the selected provider's API key and endpoint in Aloud settings.";
+    }
+    throw error;
+  }
 }
 
 export interface OpenAIModel {
