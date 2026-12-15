@@ -87,3 +87,9 @@ Remaining roadmap: tab preservation across updates (device verification),
 remove redundant reader-opening triggers, event-driven cross-device recording
 discovery, and cross-device billing-safety verification. Keep the released
 ios.71 build unchanged.
+
+## Follow-on features: favorites and actual provider usage (2026-12-15)
+
+After the current stabilization roadmap, add user-managed Favorites for quick switching between provider/voice pairs. Switching preferences must not invalidate existing recordings or silently trigger synthesis. Preserve settings and existing audio.
+
+Add a compact provider usage dashboard, following the parallel chat proposal: retrieve authoritative Speechify account balance/usage where a supported API exists; verify endpoint and units before implementation. Refresh on settings/dashboard open and after rendering where appropriate. Distinguish provider-reported usage, local request ledger, and pre-render estimates; never present local estimates as account balance. Cached playback consumes no new synthesis credits. Show unavailable/stale data explicitly. User reports Speechify credits exhausted for this month; avoid paid Speechify synthesis during development and testing. Do not automatically switch providers or spend credits.
