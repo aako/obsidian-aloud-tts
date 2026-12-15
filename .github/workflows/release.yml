@@ -127,7 +127,7 @@ jobs:
       (github.ref == 'refs/heads/feat/ios66-listening-queue' && inputs.version == '0.15.1-ios.66') ||
       (github.ref == 'refs/heads/fix/ios67-reader-entry' && inputs.version == '0.15.1-ios.67') ||
       (github.ref == 'refs/heads/feat/ios68-render-progress' && inputs.version == '0.15.1-ios.68') ||
-      (github.ref == 'refs/heads/experiment/lean-native-integration' && inputs.version == '0.15.1-ios.69'))
+      (github.ref == 'refs/heads/experiment/lean-native-integration' && inputs.version == '0.15.1-ios.70'))
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
