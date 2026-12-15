@@ -2031,7 +2031,10 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
 }
 
 /* Fill the native mobile workspace without affecting Markdown or drawers. */
-body.is-mobile .workspace-leaf:has(> .workspace-leaf-content > .aloud-native-listening-content),
+body.is-mobile
+  .workspace-leaf:has(
+    > .workspace-leaf-content > .aloud-native-listening-content
+  ),
 body.is-mobile .workspace-leaf-content:has(> .aloud-native-listening-content),
 body.is-mobile .view-content.aloud-native-listening-content {
   margin: 0 !important;
@@ -2041,7 +2044,10 @@ body.is-mobile .view-content.aloud-native-listening-content {
   min-width: 0;
 }
 
-body.is-mobile .workspace-tab-container:has(> .workspace-leaf.mod-active .aloud-native-listening-content) {
+body.is-mobile
+  .workspace-tab-container:has(
+    > .workspace-leaf.mod-active .aloud-native-listening-content
+  ) {
   padding: 0;
   gap: 0;
 }
