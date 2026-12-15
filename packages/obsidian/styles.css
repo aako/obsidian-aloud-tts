@@ -2030,6 +2030,22 @@ body.is-mobile .tts-listening-header button:not([hidden]) {
   background: var(--aloud-accent);
 }
 
+/* Fill the native mobile workspace without affecting Markdown or drawers. */
+body.is-mobile .workspace-leaf:has(> .workspace-leaf-content > .aloud-native-listening-content),
+body.is-mobile .workspace-leaf-content:has(> .aloud-native-listening-content),
+body.is-mobile .view-content.aloud-native-listening-content {
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0;
+  border: 0;
+  min-width: 0;
+}
+
+body.is-mobile .workspace-tab-container:has(> .workspace-leaf.mod-active .aloud-native-listening-content) {
+  padding: 0;
+  gap: 0;
+}
+
 /* A real workspace leaf already sits below Obsidian's safe-area header. */
 .aloud-native-listening-content {
   display: flex;
@@ -2056,6 +2072,13 @@ body.is-mobile .aloud-native-listening-root .tts-listening-view {
   flex: 1 1 auto;
   padding-top: 0;
   padding-bottom: 0;
+}
+
+body.is-mobile .aloud-native-listening-root .tts-listening-view {
+  padding-bottom: max(
+    env(safe-area-inset-bottom, 0px),
+    var(--safe-area-inset-bottom, 0px)
+  );
 }
 
 /* Approved native-only dock: navigator, transport, render ring, action row. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AudioTextChunk } from "./AudioTextChunk";
+import { buildTrack } from "./ActiveAudioText";
 import { DecodedAudioData } from "./AudioSink";
 
 describe("AudioTextChunk.evictAudioData", () => {
@@ -51,5 +52,47 @@ describe("AudioTextChunk.reset", () => {
     expect(chunk.timelineEpoch).toBeUndefined();
     expect(chunk.timelineStartSeconds).toBeUndefined();
     expect(chunk.timelineEndSeconds).toBeUndefined();
+  });
+});
+
+describe("whole-note metadata exclusion", () => {
+  it.each(["sentence", "paragraph"] as const)(
+    "skips a complete YAML block before %s chunking",
+    (chunkType) => {
+      const metadata =
+        "---\r\ntags:\r\n  - philosophy\r\ncreated: 2026-12-15\r\n" +
+        "description: A long metadata sentence. Another metadata sentence.\r\n---\r\n";
+      const body =
+        "# The title\r\n\r\nThe first real sentence is long enough to read.";
+      const text = metadata + body;
+      const track = buildTrack(
+        { text, filename: "Note.md", start: 0, end: text.length },
+        chunkType,
+      );
+      expect(track.chunks.length).toBeGreaterThan(0);
+      const spoken = track.chunks.map((chunk) => chunk.text).join(" ");
+      expect(spoken).toContain("The title");
+      expect(spoken).toContain("The first real sentence");
+      expect(spoken).not.toMatch(/metadata|philosophy|2026-12-15|created:/);
+      expect(track.chunks[0].start).toBe(metadata.length);
+      for (const chunk of track.chunks)
+        expect(text.slice(chunk.start, chunk.end)).toBe(chunk.rawText);
+    },
+  );
+
+  it("creates no audio chunks for a properties-only note", () => {
+    const text = "---\ntags: [private]\ncreated: 2026-12-15\n---";
+    expect(
+      buildTrack({ text, filename: "Note.md", start: 0, end: text.length })
+        .chunks,
+    ).toHaveLength(0);
+  });
+
+  it("does not discard an unfinished leading block", () => {
+    const text = "---\nA real sentence with enough words for speech.";
+    expect(
+      buildTrack({ text, filename: "Note.md", start: 0, end: text.length })
+        .chunks[0].text,
+    ).toContain("A real sentence");
   });
 });

@@ -997,6 +997,7 @@ export class ArticleCache {
         state: "missing" as const,
       }),
     );
+    if (!chunks.length) throw new Error("This note has no readable text.");
     const keys = chunks.map((chunk) => chunk.key);
     const equivalent = this.jobs.filter(
       (job) =>

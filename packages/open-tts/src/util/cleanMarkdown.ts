@@ -88,49 +88,19 @@ export default function cleanMarkup(md: string) {
   return output;
 }
 
-/**
- * Removes frontmatter blocks from markdown documents.
- * Handles YAML frontmatter (---) at the beginning of a document.
- *
- * @param md - The markdown content to process
- * @returns The markdown content with frontmatter removed
- */
+/** Offset of the body following a complete leading YAML properties block. */
+export function frontMatterEnd(md: string): number {
+  const opening = /^\uFEFF?---[ \t]*\r?\n/.exec(md);
+  if (!opening) return 0;
+  const closing = /^---[ \t]*(?:\r?\n|$)/gm;
+  closing.lastIndex = opening[0].length;
+  const match = closing.exec(md);
+  return match ? match.index + match[0].length : 0;
+}
+
 function removeFrontMatter(md: string): string {
-  if (!md) {
-    return "";
-  }
-
-  // Split the content into lines for easier processing
-  const lines = md.split("\n");
-
-  // If there aren't enough lines for frontmatter, return unchanged
-  if (lines.length < 3) {
-    return md;
-  }
-
-  // Check if the first line is exactly "---" (YAML frontmatter delimiter)
-  // It must be exactly "---" with no other characters
-  if (lines[0].trim() !== "---") {
-    return md;
-  }
-
-  // Look for the closing delimiter (must be exactly "---" on its own line)
-  let closingLineIndex = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim() === "---") {
-      closingLineIndex = i;
-      break;
-    }
-  }
-
-  // If we found a closing delimiter, remove the frontmatter block
-  if (closingLineIndex > 0) {
-    // Return everything after the closing delimiter
-    return "\n" + lines.slice(closingLineIndex + 1).join("\n");
-  }
-
-  // No valid frontmatter found
-  return md;
+  const end = frontMatterEnd(md);
+  return end ? "\n" + md.slice(end) : md;
 }
 
 /** LaTeX command → speakable text. Looked up with word-boundary matching. */
