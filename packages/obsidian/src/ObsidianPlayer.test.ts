@@ -87,7 +87,7 @@ describe("ObsidianPlayer", () => {
         await cache.expire(604_800_000);
         expect(open).not.toHaveBeenCalled();
         await cache.expire(0);
-        expect(open).toHaveBeenCalledOnce();
+        expect(open).toHaveBeenCalledExactlyOnceWith(false);
       } finally {
         await cache.destroy();
       }

@@ -39,7 +39,7 @@ export class IndexedDBAudioStorage implements AudioCache {
     return this._db;
   }
 
-  constructor() {
+  constructor(private readonly trackReads = true) {
     this.dbRequest = openDB<AudioCacheDB>("tts-aloud-db", 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains("audio")) {
@@ -80,7 +80,7 @@ export class IndexedDBAudioStorage implements AudioCache {
     const hash = hashAudioInputs(text, settings, format);
     const got = await this.db.get("audio", hash);
     const buff = await got?.blob.arrayBuffer();
-    if (got && buff) {
+    if (this.trackReads && got && buff) {
       const now = Date.now().valueOf();
       const metadata =
         (await this.db.get("audioMetadata", hash)) ||
@@ -103,17 +103,21 @@ export class IndexedDBAudioStorage implements AudioCache {
   ): Promise<void> {
     await this.dbRequest;
     const hash = hashAudioInputs(text, settings, audio.format);
-    await this.db.put("audio", {
-      hash,
-      blob: new Blob([audio.data]),
-      format: audio.format,
-    });
-    await this.db.put("audioMetadata", {
-      hash,
-      size: audio.data.byteLength,
-      lastread: Date.now().valueOf(),
-      format: audio.format,
-    });
+    const tx = this.db.transaction(["audio", "audioMetadata"], "readwrite");
+    await Promise.all([
+      tx.objectStore("audio").put({
+        hash,
+        blob: new Blob([audio.data]),
+        format: audio.format,
+      }),
+      tx.objectStore("audioMetadata").put({
+        hash,
+        size: audio.data.byteLength,
+        lastread: Date.now().valueOf(),
+        format: audio.format,
+      }),
+      tx.done,
+    ]);
   }
   async expire(ageInMillis: number = 1000 * 60 * 60 * 24 * 30): Promise<void> {
     await this.dbRequest;

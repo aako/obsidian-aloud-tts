@@ -25,7 +25,7 @@ export function configurableAudioCache(
   const recoveryCache = (): AudioCache =>
     settings.settings.cacheType === "vault"
       ? legacyVault
-      : (indexedDB ??= new IndexedDBAudioStorage());
+      : (indexedDB ??= new IndexedDBAudioStorage(!persistent));
   // The persistent store owns serialization. Track outstanding promises
   // here only to settle recovery markers and drain on normal unload.
   const pendingShared = new Map<
