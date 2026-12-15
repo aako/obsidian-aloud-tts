@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # filename: install_aloud_test.py
-# version: 1.1.1
-# timestamp: 2026-12-14 11:35:00
+# version: 1.3.0
+# timestamp: 2026-12-15 08:19:00
 
 """Install an explicitly selected successful Aloud PR artifact in the test vault."""
 import getpass
@@ -22,9 +22,14 @@ API = "https://api.github.com/repos/aako/obsidian-aloud-tts"
 VAULT = "Aloud V3 Test"
 PLUGIN = "aloud-ios-fork"
 FILES = ("main.js", "manifest.json", "styles.css")
-DEFAULT_ARTIFACT = 16781029252
-DEFAULT_SHA = "0ef467a6bdb810ac25c165eadd4eb6994fc3d5f1"
-DEFAULT_DIGEST = "b7882318856303d1045d35fc35ec42401a417c3cb8d481ed03b658fb07ff5ea4"
+DEFAULT_ARTIFACT = 16826369265
+DEFAULT_SHA = "63cd8e25f6794118086b69a5e07086692e399cf9"
+DEFAULT_DIGEST = "6026b83023eda7278fd95f5ce903242d79811b3a36a53edee5b8b37a061971ef"
+DEFAULT_HASHES = {
+    "main.js": "b364094e82205bf3760e02e922641c2401fac6f710d6bdf463c6a628307c97aa",
+    "manifest.json": "9b48d21acd33a3281209258045faba7c594dbdc8d10aa963f371e510d65aec61",
+    "styles.css": "2c59301ce25e708e7c409012462c73d9145d514d3762c3c6f3e52935655b8e72",
+}
 
 
 def fetch(path, token, limit=20_000_000):
@@ -77,7 +82,7 @@ def main():
         args.remove("--stdin")
     if len(args) > 1 or (args and not args[0].isdigit()):
         raise ValueError("Usage: python install_aloud_test.py [--stdin] [PR_NUMBER]")
-    vault = Path.cwd()
+    vault = Path.cwd().resolve()
     print("[1/6] Checking test vault", flush=True)
     if vault.name != VAULT or not (vault / ".obsidian").is_dir():
         raise RuntimeError(f"Expected {VAULT!r}; current folder: {vault}")
@@ -114,6 +119,10 @@ def main():
         if sorted(z.namelist()) != sorted((*FILES, "LICENSE.txt")):
             raise RuntimeError("Unexpected artifact contents. Nothing changed.")
         payload = {name: z.read(name) for name in FILES}
+    if not args:
+        for name, expected in DEFAULT_HASHES.items():
+            if hashlib.sha256(payload[name]).hexdigest() != expected:
+                raise RuntimeError(f"CI file SHA-256 mismatch: {name}")
     manifest = json.loads(payload["manifest.json"])
     if (manifest.get("id") != PLUGIN
             or not re.fullmatch(r"\d+\.\d+\.\d+-ios\.\d+", manifest.get("version", ""))
@@ -124,6 +133,10 @@ def main():
     target = vault / ".obsidian" / "plugins" / PLUGIN
     backup = (vault / ".obsidian" / "aloud-test-backups"
               / datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    if not target.resolve().is_relative_to(vault) or not backup.resolve().is_relative_to(vault):
+        raise RuntimeError("Plugin or backup destination resolves outside test vault.")
+    if any((target / name).is_symlink() for name in FILES):
+        raise RuntimeError("Refusing symlinked plugin files.")
     backup.mkdir(parents=True)
     for name in FILES:
         source = target / name
