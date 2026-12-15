@@ -36,3 +36,23 @@ If basic playback or native navigation regresses, fix that narrow regression bef
 
 ## Postmortem checkpoint
 The parallel retrospective identified incremental symptom fixes, growth in storage/bridge/sink code, dual-engine prepared-audio complexity, and treating CI as device evidence. Use that lesson to constrain scope. This branch is a convergence point, not permission to introduce another subsystem.
+
+## ios.71 navigation acceptance (2026-12-15)
+
+The intended mobile experience is the native Listening View by default on note
+navigation, independent of playback. Keep the existing auto-open preference and
+context exclusions. An explicit Edit note action keeps that note in Markdown
+until another note is selected or Listening View is opened manually.
+
+- After updating or restarting, select a note without pressing Play. The reader
+  should open with no new synthesis, including for a previously unheard note.
+- Select another note while the current note has unsaved edits. Verify that the
+  latest selection wins and edits survive the transition.
+- Return to editing, interact with the keyboard and drawer, and verify that
+  ordinary layout events do not reopen the reader.
+- Verify the disabled preference, excluded notes, and desktop behavior.
+- Repeat the ios.70 lock-screen directional and absolute-scrubbing checks.
+- Verify desktop-rendered audio discovered on iPhone without paid synthesis.
+
+Automated tests are necessary but not physical-device acceptance. No new storage
+format, playback engine, timer, or provider behavior is introduced here.

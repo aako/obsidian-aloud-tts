@@ -77,7 +77,8 @@ const ListeningViewSetting = observer(function ListeningViewSetting({
         Open Listening View automatically
       </label>
       <p>
-        On mobile, open the reader when starting or resuming playback in Aloud.
+        On mobile, open the reader when selecting a note. Choose Edit note to
+        return to the Markdown editor.
       </p>
       <p role="status">{error}</p>
     </section>
