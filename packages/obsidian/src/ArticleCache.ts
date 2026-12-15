@@ -1184,7 +1184,9 @@ export class ArticleCache {
       missing: chunks.length - cached,
       requests: missingKeys.size,
       additionalCharacters,
-      approximateBytes: bytes + additionalCharacters * 800,
+      approximateBytes:
+        bytes +
+        Math.round(additionalCharacters * (speechify ? 800 * (64 / 96) : 800)),
       remaining,
       exceedsBudget:
         (azure || google || speechify) && additionalCharacters > remaining,

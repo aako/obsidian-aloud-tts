@@ -925,7 +925,7 @@ export const ArticleCacheView = observer(
                   {estimate.additionalCharacters.toLocaleString()} additional
                   characters · about{" "}
                   {(estimate.approximateBytes / 1048576).toFixed(1)} MB. Audio
-                  size is a rough 96 kbps speech estimate.
+                  size is a rough {speechify ? 64 : 96} kbps speech estimate.
                 </p>
               </>
             )}

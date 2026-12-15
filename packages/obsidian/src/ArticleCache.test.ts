@@ -1241,6 +1241,28 @@ describe("article pre-caching", () => {
     expect(job.chunks.every((chunk) => chunk.size === 8)).toBe(true);
   });
 
+  it("estimates missing Speechify audio at 64 kbps without synthesis", async () => {
+    const { manager, call } = fixture();
+    managers.push(manager);
+    Object.assign(manager.system.settings, {
+      modelProvider: "speechify",
+      speechifyMonthlyBudget: 500_000,
+    });
+    const job = await manager.prepare({
+      text,
+      filename: "Article.md",
+      sourcePath: "Article.md",
+      start: 0,
+      end: text.length,
+    });
+    const estimate = await manager.estimate(job);
+    expect(estimate.additionalCharacters).toBeGreaterThan(0);
+    expect(estimate.approximateBytes).toBe(
+      Math.round(estimate.additionalCharacters * 800 * (64 / 96)),
+    );
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("reuses the explicit estimate's verified audio without reading it twice", async () => {
     const { manager, call, cached } = fixture();
     managers.push(manager);
