@@ -296,7 +296,8 @@ describe("ObsidianBridge", () => {
   it("restores a validated native reader bookmark without starting audio", async () => {
     const text = Array.from(
       { length: 8 },
-      (_, index) => `Sentence ${index} contains enough words to form a reading group.`,
+      (_, index) =>
+        `Sentence ${index} contains enough words to form a reading group.`,
     ).join("\n\n");
     const file = Object.assign(new TFile(), {
       path: "Articles/Native.md",
