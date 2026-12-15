@@ -23,6 +23,7 @@ vi.mock("open-tts", () => ({
     settings: { modelProvider: "openai" },
   })),
   ChunkLoader: vi.fn(),
+  configureSpeechifyTransport: vi.fn(),
   pluginSettingsStore: vi.fn(() =>
     Promise.resolve({
       settings: { modelProvider: "openai" },
@@ -112,6 +113,39 @@ describe("TTSPlugin", () => {
 
     expect(plugin).toBeDefined();
     expect(plugin).toBeInstanceOf(TTSPlugin);
+  });
+
+  it("unloads playback resources without detaching native reader tabs", async () => {
+    const detachLeavesOfType = vi.fn();
+    const app = { workspace: { detachLeavesOfType } } as any;
+    const manifest = {
+      id: "test-plugin",
+      name: "Test Plugin",
+      version: "1.0.0",
+      author: "Test Author",
+      minAppVersion: "0.12.0",
+      description: "Test plugin description",
+    };
+    const plugin = new TTSPlugin(app, manifest);
+    const stopNativeReaderNavigation = vi.fn();
+    const destroyBridge = vi.fn();
+    const destroyPlayer = vi.fn();
+    const destroyAudio = vi.fn();
+    Object.assign(plugin, {
+      bridge: { stopNativeReaderNavigation, destroy: destroyBridge },
+      system: {
+        audioStore: { destroy: destroyPlayer },
+        audioSink: { destroy: destroyAudio },
+      },
+    });
+
+    await plugin.onunload();
+
+    expect(stopNativeReaderNavigation).toHaveBeenCalledOnce();
+    expect(destroyBridge).toHaveBeenCalledOnce();
+    expect(destroyPlayer).toHaveBeenCalledOnce();
+    expect(destroyAudio).toHaveBeenCalledOnce();
+    expect(detachLeavesOfType).not.toHaveBeenCalled();
   });
 
   it("should have required plugin methods", () => {

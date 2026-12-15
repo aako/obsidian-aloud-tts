@@ -541,7 +541,7 @@ export default class TTSPlugin extends Plugin {
     this.readingHighlight?.destroy();
     this.detachedPlayerHost?.destroy();
     this.globalMobilePlayerHost?.destroy();
-    this.app.workspace.detachLeavesOfType(NATIVE_LISTENING_VIEW_TYPE);
+    // Obsidian restores registered view leaves on updates. Do not detach them.
     this.editorAction?.destroy();
     this._playerSyncDisposer?.();
     this.player?.destroy();

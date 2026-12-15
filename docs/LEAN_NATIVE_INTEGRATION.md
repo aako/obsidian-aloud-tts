@@ -51,6 +51,9 @@ until another note is selected or Listening View is opened manually.
 - Return to editing, interact with the keyboard and drawer, and verify that
   ordinary layout events do not reopen the reader.
 - Verify the disabled preference, excluded notes, and desktop behavior.
+- With multiple reader tabs open, update or disable/re-enable the plugin. Verify
+  Obsidian preserves their positions and files. Follow the official plugin
+  guidelines: never detach leaves on unload; each view owns its own cleanup.
 - Repeat the ios.70 lock-screen directional and absolute-scrubbing checks.
 - Verify desktop-rendered audio discovered on iPhone without paid synthesis.
 
