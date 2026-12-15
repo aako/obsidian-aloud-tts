@@ -51,6 +51,8 @@ jobs:
       - name: Test
         run: pnpm test
       - name: Build
+        env:
+          ALOUD_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: pnpm build
       - name: Verify release asset inputs
         run: |
@@ -58,6 +60,7 @@ jobs:
           test -s packages/obsidian/styles.css
           test -s manifest.json
           grep -Fq "Copyright (c) 2023 Adrian Lyjak" packages/obsidian/main.js
+          grep -Fq "${{ github.event.pull_request.head.sha || github.sha }}:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" packages/obsidian/main.js
 
       - name: Stage verified PR test plugin
         if: github.event_name == 'pull_request'

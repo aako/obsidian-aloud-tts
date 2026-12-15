@@ -3,6 +3,7 @@ import type { ObsidianBridge } from "../ObsidianBridge";
 
 export interface PlaybackDashboardSnapshot {
   pluginVersion: string;
+  buildId?: string;
   actualEngine: "playlist";
   reading?: string;
   activeReading?: boolean;
@@ -68,6 +69,7 @@ export function PlaybackDashboard({
         Aloud {snapshot?.pluginVersion ?? bridge.version ?? "Unknown"} ·
         Playlist
       </p>
+      {snapshot?.buildId && <p>Build: {snapshot.buildId}</p>}
       <h3>Listening</h3>
       <p>{snapshot?.reading ?? "No active reading or saved position."}</p>
       {snapshot?.activeReading === false && (

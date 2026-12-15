@@ -17,10 +17,19 @@ ${license.trim()}
 `;
 
 const prod = process.argv[2] === "production";
+const source = process.env.ALOUD_SOURCE_SHA || process.env.GITHUB_SHA;
+const buildId = source
+  ? [source, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT]
+      .filter(Boolean)
+      .join(":")
+  : "local-unidentified";
 
 const context = await esbuild.context({
   banner: {
     js: banner,
+  },
+  define: {
+    __ALOUD_BUILD_ID__: JSON.stringify(buildId),
   },
   entryPoints: ["main.ts"],
   bundle: true,

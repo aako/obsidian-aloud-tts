@@ -53,6 +53,8 @@ import {
   readingViewSelection,
 } from "./ReadingViewPlayback";
 
+declare const __ALOUD_BUILD_ID__: string;
+
 /** A selection snapshot bound to its original note, before the menu steals focus. */
 export interface ReadingSelectionAnchor {
   sourcePath: string;
@@ -1096,6 +1098,8 @@ export class ObsidianBridgeImpl implements ObsidianBridge {
             : undefined;
     return {
       pluginVersion: this.version ?? "unknown",
+      buildId:
+        typeof __ALOUD_BUILD_ID__ === "string" ? __ALOUD_BUILD_ID__ : undefined,
       actualEngine: "playlist",
       reading: this.readingProgressLabel(),
       activeReading: !!this.audio.activeText,

@@ -141,7 +141,10 @@ describe("Aloud Web Media Session", () => {
         "media-seekto",
         1200,
       );
-      handlers.get("seekbackward")?.({ action: "seekbackward", seekOffset: 15 });
+      handlers.get("seekbackward")?.({
+        action: "seekbackward",
+        seekOffset: 15,
+      });
       expect(seek).toHaveBeenLastCalledWith(1951);
       expect(sink.recordControlRequest).toHaveBeenLastCalledWith(
         "media-seekbackward",
@@ -149,7 +152,10 @@ describe("Aloud Web Media Session", () => {
       );
       handlers.get("seekforward")?.({ action: "seekforward", seekOffset: 900 });
       expect(seek).toHaveBeenLastCalledWith(2427);
-      handlers.get("seekbackward")?.({ action: "seekbackward", seekOffset: -1 });
+      handlers.get("seekbackward")?.({
+        action: "seekbackward",
+        seekOffset: -1,
+      });
       expect(seek).toHaveBeenCalledTimes(3);
       handlers.get("nexttrack")?.({ action: "nexttrack" });
       expect(track.goToNext).toHaveBeenCalledOnce();
