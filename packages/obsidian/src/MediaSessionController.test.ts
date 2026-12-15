@@ -63,9 +63,7 @@ describe("Aloud Web Media Session", () => {
       expect.any(Function),
     );
     expect(media.playbackState).toBe("paused");
-    expect((media.metadata as { title: string } | null)?.title).toBe(
-      "example",
-    );
+    expect((media.metadata as { title: string } | null)?.title).toBe("example");
     handlers.get("pause")?.();
     handlers.get("pause")?.();
     expect(track.isPlaying).toBe(false);
